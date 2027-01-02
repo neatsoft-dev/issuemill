@@ -5,6 +5,7 @@ import { Provider } from "@domain/engine"
 import { holdRecheck, holdStore } from "@server/engine-queue/+lib.ts"
 import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
 import { QUOTA_POOL_ALL, QuotaSource, recordQuota } from "@server/engine-runs/quota-history.ts"
+import { saveUsage } from "@server/engine-runs/usage.ts"
 import { readQuotaPools } from "@server/engine-runs/quota-pools.ts"
 import { accountInGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
@@ -448,4 +449,321 @@ Deno.test(`a pause made during the read survives the lift`, () =>
     expect(after.held).toBe(false)
     expect(after.usage.weekly).toBe(2)
     expect(await sql`SELECT account FROM engine_account_pauses`).toHaveLength(1)
+  }))
+
+const sameResetAllowed = (percent: number): Extract<RateLimitsRead, { success: true }> => ({
+  success: true,
+  output: {
+    limits: {
+      ordinaryUsageAllowed: true,
+      main: {
+        windows: [{ percent, durationMins: 10080, resetsAt: UNTIL }],
+        limitReached: false,
+        spendControlReached: false,
+      },
+      others: [],
+    },
+    reading: { session: null, weekly: { percent, resetsAt: UNTIL } },
+  },
+})
+
+Deno.test(`#36 an unverified HostFiles drop at the same reset leaves usage and history intact`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES ('codex', ${Provider.Codex})`
+    await saveUsage(
+      sql,
+      `codex`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      NOW,
+      QuotaSource.PlanRead,
+    )
+    expect(
+      await saveUsage(
+        sql,
+        `codex`,
+        { session: null, weekly: { percent: 10, resetsAt: UNTIL } },
+        minutes(1),
+        QuotaSource.HostFiles,
+      ),
+    ).toBe(false)
+    expect(await sql`SELECT weekly, weekly_resets_at, read_at FROM engine_usage`).toEqual([
+      { weekly: 80, weekly_resets_at: UNTIL, read_at: NOW },
+    ])
+    expect(await sql`SELECT percent, source, refill FROM engine_quota_history`).toEqual([
+      { percent: 80, source: QuotaSource.PlanRead, refill: false },
+    ])
+  }))
+
+Deno.test(`#36 unheld Codex poll confirms a lower weekly reading at the same reset and keeps session`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES ('codex', ${Provider.Codex})`
+    await live(sql, `codex`)
+    await saveUsage(
+      sql,
+      `codex`,
+      {
+        session: { percent: 45, resetsAt: minutes(120) },
+        weekly: { percent: 80, resetsAt: UNTIL },
+      },
+      minutes(-10),
+      QuotaSource.PlanRead,
+    )
+    const { state, poll } = polling(sql)
+    state.answer = sameResetAllowed(15)
+    await poll()
+    expect(
+      await sql`SELECT session, session_resets_at, weekly, weekly_resets_at, read_at
+        FROM engine_usage WHERE account = 'codex'`,
+    ).toEqual([{
+      session: 45,
+      session_resets_at: minutes(120),
+      weekly: 15,
+      weekly_resets_at: UNTIL,
+      read_at: NOW,
+    }])
+    expect(
+      await sql`SELECT percent, first_at, source, refill FROM engine_quota_history ORDER BY first_at`,
+    ).toEqual([
+      { percent: 80, first_at: minutes(-10), source: QuotaSource.PlanRead, refill: false },
+      { percent: 15, first_at: NOW, source: QuotaSource.PlanRead, refill: true },
+    ])
+  }))
+
+Deno.test(`#36 failed Codex confirmation leaves usage and history intact and retries`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES ('codex', ${Provider.Codex})`
+    await live(sql, `codex`)
+    await saveUsage(
+      sql,
+      `codex`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      minutes(-10),
+      QuotaSource.PlanRead,
+    )
+    const { state, poll } = polling(sql)
+    state.answer = { success: false, error: `timeout` }
+    await poll()
+    expect(await sql`SELECT weekly, read_at FROM engine_usage`).toEqual([
+      { weekly: 80, read_at: minutes(-10) },
+    ])
+    expect(await sql`SELECT percent, refill FROM engine_quota_history`).toEqual([
+      { percent: 80, refill: false },
+    ])
+    state.now = minutes(1)
+    state.answer = sameResetAllowed(15)
+    await poll()
+    expect(state.calls).toHaveLength(2)
+    expect(await sql`SELECT weekly FROM engine_usage`).toEqual([{ weekly: 15 }])
+  }))
+
+for (
+  const [label, modify] of [
+    [`ordinaryUsageAllowed null`, (a: Extract<RateLimitsRead, { success: true }>) => {
+      a.output.limits.ordinaryUsageAllowed = null
+    }],
+    [`ordinaryUsageAllowed false`, (a: Extract<RateLimitsRead, { success: true }>) => {
+      a.output.limits.ordinaryUsageAllowed = false
+    }],
+    [`limitReached true`, (a: Extract<RateLimitsRead, { success: true }>) => {
+      a.output.limits.main.limitReached = true
+    }],
+    [`spendControlReached true`, (a: Extract<RateLimitsRead, { success: true }>) => {
+      a.output.limits.main.spendControlReached = true
+    }],
+    [`weekly missing`, (a: Extract<RateLimitsRead, { success: true }>) => {
+      a.output.reading.weekly = null
+    }],
+    [`weekly reset null`, (a: Extract<RateLimitsRead, { success: true }>) => {
+      a.output.reading.weekly!.resetsAt = null
+    }],
+    [`weekly reset expired`, (a: Extract<RateLimitsRead, { success: true }>) => {
+      a.output.reading.weekly!.resetsAt = NOW
+    }],
+  ] as const
+) {
+  Deno.test(`#36 Codex confirmation rejects partial or disallowed reading: ${label}`, () =>
+    withSchema(async (sql) => {
+      await sql`INSERT INTO engine_accounts (account, provider) VALUES ('codex', ${Provider.Codex})`
+      await live(sql, `codex`)
+      await saveUsage(
+        sql,
+        `codex`,
+        { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+        minutes(-10),
+        QuotaSource.PlanRead,
+      )
+      const { state, poll } = polling(sql)
+      const answer = structuredClone(sameResetAllowed(15)) as Extract<
+        RateLimitsRead,
+        { success: true }
+      >
+      modify(answer)
+      state.answer = answer
+      await poll()
+      expect(await sql`SELECT weekly, weekly_resets_at, read_at FROM engine_usage`).toEqual([
+        { weekly: 80, weekly_resets_at: UNTIL, read_at: minutes(-10) },
+      ])
+      expect(await sql`SELECT percent, refill FROM engine_quota_history`).toEqual([
+        { percent: 80, refill: false },
+      ])
+    }))
+}
+
+Deno.test(`#36 stale Codex confirmation is rejected when a newer account or alias reading arrived`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider, quota_primary)
+      VALUES ('codex', ${Provider.Codex}, NULL), ('alias', ${Provider.Codex}, 'codex')`
+    await live(sql, `codex`)
+    await saveUsage(
+      sql,
+      `codex`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      minutes(-10),
+      QuotaSource.PlanRead,
+    )
+    const { state, poll } = polling(sql)
+    state.answer = sameResetAllowed(15)
+    state.during = async () => {
+      await saveUsage(
+        sql,
+        `alias`,
+        { session: null, weekly: { percent: 85, resetsAt: UNTIL } },
+        NOW,
+        QuotaSource.HostFiles,
+      )
+    }
+    await poll()
+    expect(await sql`SELECT weekly, read_at FROM engine_usage WHERE account = 'codex'`).toEqual([
+      { weekly: 80, read_at: minutes(-10) },
+    ])
+    expect(
+      await sql`SELECT percent, last_at, refill FROM engine_quota_history ORDER BY first_at`,
+    ).toEqual([
+      { percent: 80, last_at: minutes(-10), refill: false },
+      { percent: 85, last_at: NOW, refill: false },
+    ])
+  }))
+
+Deno.test(`#36 duplicate Codex confirmations record exactly one refill row`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES ('codex', ${Provider.Codex})`
+    await live(sql, `codex`)
+    await saveUsage(
+      sql,
+      `codex`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      minutes(-10),
+      QuotaSource.PlanRead,
+    )
+    const store = holdStore(sql)
+    const [target] = await store.due(NOW)
+    const { limits, reading } = sameResetAllowed(15).output
+    await Promise.all([
+      store.save(target, `codex`, reading, NOW, limits),
+      store.save(target, `codex`, reading, NOW, limits),
+    ])
+    await store.save(target, `codex`, reading, minutes(1), limits)
+    expect(await sql`SELECT weekly, read_at FROM engine_usage`).toEqual([
+      { weekly: 15, read_at: minutes(1) },
+    ])
+    expect(
+      await sql`SELECT percent, first_at, last_at, refill FROM engine_quota_history ORDER BY first_at`,
+    ).toEqual([
+      { percent: 80, first_at: minutes(-10), last_at: minutes(-10), refill: false },
+      { percent: 15, first_at: NOW, last_at: minutes(1), refill: true },
+    ])
+  }))
+
+Deno.test(`#36 active hold appearing during Codex confirmation blocks the refill`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES ('codex', ${Provider.Codex})`
+    await live(sql, `codex`)
+    await saveUsage(
+      sql,
+      `codex`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      minutes(-10),
+      QuotaSource.PlanRead,
+    )
+    const { state, poll } = polling(sql)
+    state.answer = sameResetAllowed(15)
+    state.during = async () => {
+      await sql`INSERT INTO engine_account_holds (account, until, run_id, created_at)
+        VALUES ('codex', ${UNTIL}, ${RUN}, ${NOW})`
+    }
+    await poll()
+    expect(await sql`SELECT weekly, read_at FROM engine_usage`).toEqual([
+      { weekly: 80, read_at: minutes(-10) },
+    ])
+    expect(await sql`SELECT percent, refill FROM engine_quota_history`).toEqual([
+      { percent: 80, refill: false },
+    ])
+    expect(await sql`SELECT account FROM engine_account_holds`).toEqual([{ account: `codex` }])
+  }))
+
+Deno.test(`#36 held Codex where holdRefilled is false cannot confirm a refill via save`, () =>
+  withSchema(async (sql) => {
+    await heldAtLimit(sql)
+    await live(sql, `codex`)
+    const { state, poll } = polling(sql)
+    state.answer = sameResetAllowed(15)
+    expect(await poll()).toBe(false)
+    expect(await usage(sql)).toEqual([full])
+    expect(await sql`SELECT account FROM engine_account_holds`).toHaveLength(1)
+    expect(await sql`SELECT * FROM engine_quota_history`).toEqual([])
+  }))
+
+Deno.test(`#36 Codex confirmation isolates groups and shared aliases`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider, quota_primary)
+      VALUES ('codex-a', ${Provider.Codex}, NULL),
+             ('codex-a-alias', ${Provider.Codex}, 'codex-a'),
+             ('codex-b', ${Provider.Codex}, NULL)`
+    await live(sql, `codex-a`)
+    const groupB = await otherGroup(sql)
+    await accountInGroup(sql, `codex-a-alias`, groupB)
+    await accountInGroup(sql, `codex-b`, groupB)
+    await saveUsage(
+      sql,
+      `codex-a`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      minutes(-10),
+      QuotaSource.PlanRead,
+    )
+    await saveUsage(
+      sql,
+      `codex-a-alias`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      minutes(-10),
+      QuotaSource.PlanRead,
+    )
+    await saveUsage(
+      sql,
+      `codex-b`,
+      { session: null, weekly: { percent: 70, resetsAt: UNTIL } },
+      minutes(-10),
+      QuotaSource.PlanRead,
+    )
+    const { state, poll } = polling(sql)
+    state.answer = sameResetAllowed(15)
+    await poll()
+    expect(
+      await sql`SELECT account, weekly FROM engine_usage ORDER BY account`,
+    ).toEqual([
+      { account: `codex-a`, weekly: 15 },
+      { account: `codex-a-alias`, weekly: 80 },
+      { account: `codex-b`, weekly: 70 },
+    ])
+    const [aliasGroup] =
+      await sql`SELECT group_id FROM account_groups WHERE account = 'codex-a-alias'`
+    const scope = { groups: new Set<string>([aliasGroup.group_id]), unassigned: false }
+    expect(
+      (await readQuotaPools(sql, scope, NOW)).pools.map((p) => [
+        p.accounts,
+        p.history.map((h) => [h.percent, h.refill]),
+      ]),
+    ).toEqual([
+      [[`codex-a-alias`], [[80, false], [15, true]]],
+      [[`codex-b`], [[70, false]]],
+    ])
   }))

@@ -81,10 +81,10 @@ Deno.test(`overlapping Codex polls select accounts and read the plan once`, asyn
 Deno.test(`live Codex polls discard missing and expired weeks, then save a valid week alone`, async () => {
   const answer = structuredClone(refilled)
   const run = setup([], async () => answer)
-  const saved: number[] = []
+  const saved: { at: number; limits: unknown }[] = []
   run.store.due = async () => [{ account: `codex`, subscription: `codex`, previous: null }]
-  run.store.save = async () => {
-    saved.push(run.clock.at)
+  run.store.save = async (_target, _source, _reading, _at, limits) => {
+    saved.push({ at: run.clock.at, limits })
     return true
   }
   const weekly = answer.output.reading.weekly
@@ -97,7 +97,7 @@ Deno.test(`live Codex polls discard missing and expired weeks, then save a valid
   answer.output.reading.weekly = weekly
   await run.recheck()
   expect(run.reads).toEqual([`codex`, `codex`, `codex`])
-  expect(saved).toEqual([NOW.getTime() + 120_000])
+  expect(saved).toEqual([{ at: NOW.getTime() + 120_000, limits: refilled.output.limits }])
 })
 
 // https://github.com/spy4x/issuemill/issues/2483

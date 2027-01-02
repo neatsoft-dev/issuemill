@@ -112,6 +112,17 @@ export interface PlanLimits {
 }
 
 /**
+ * Whether `limits` report an allowed plan with no limit or spend control reached in any snapshot.
+ * Codex requires `ordinaryUsageAllowed === true` before a lower weekly reading counts as a refill.
+ */
+export function codexRefillAllowed(limits: PlanLimits): boolean {
+  return limits.ordinaryUsageAllowed === true &&
+    [limits.main, ...limits.others].every((snapshot) =>
+      !snapshot.limitReached && !snapshot.spendControlReached
+    )
+}
+
+/**
  * Whether `limits`, read at `now`, end the wait of a hold until `until` early. The provider must say
  * ordinary use is allowed: Codex's source says an unknown answer must not be read as a recovery from
  * percentages or resets. The main limit must have a weekly window that resets after `until`, and
@@ -119,9 +130,8 @@ export interface PlanLimits {
  * window also ends when the provider allows use and no longer lists that window.
  */
 export function holdRefilled(limits: PlanLimits, until: Date, now: Date): boolean {
-  if (limits.ordinaryUsageAllowed !== true) return false
+  if (!codexRefillAllowed(limits)) return false
   const open = [limits.main, ...limits.others].every((snapshot) =>
-    !snapshot.limitReached && !snapshot.spendControlReached &&
     snapshot.windows.every(({ percent, resetsAt }) =>
       percent < WEEKLY_FULL && resetsAt !== null && resetsAt > now &&
       // A window ending with the hold is still the one that refused.
