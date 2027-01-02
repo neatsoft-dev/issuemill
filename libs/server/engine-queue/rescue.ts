@@ -7,7 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { Provider } from "@domain/engine"
+import { Provider, RunPlace } from "@domain/engine"
 import { agentFor } from "@server/engine-runs/agent.ts"
 import { checkoutOf } from "@server/engine-settings/install.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
@@ -383,7 +383,9 @@ export async function rescueRun(
 ): Promise<Rescued> {
   const read = (id: string, provider?: Provider) => readToolInput(deps.readEvents, id, provider)
   const others = await deps.sql<{ id: string; cwd: string; provider?: Provider }[]>`
-    SELECT id, cwd, provider FROM runs WHERE status = ${RunStatus.Running} AND id != ${run.id}`
+    SELECT id, cwd, provider FROM runs
+    WHERE status = ${RunStatus.Running} AND id != ${run.id}
+      AND worker_node IS NULL AND place = ${RunPlace.Local}`
     .catch(() => null)
   const active: ActiveRun[] = others
     ? await Promise.all(others.map(async ({ id, cwd, provider }) => ({

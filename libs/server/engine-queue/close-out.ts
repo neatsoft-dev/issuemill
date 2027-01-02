@@ -19,6 +19,7 @@ import { atomicWriteJson, readJsonFile } from "@spy4x/platform/server/atomic-jso
 import { processId } from "@spy4x/platform/server/process"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { STATE_DIR } from "@domain/engine"
+import { RunPlace } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { type Exec, GH_TIMEOUT_MS, type GitHub, type MergeView } from "./github.ts"
 import { readOwnProjects } from "./own-settings.ts"
@@ -742,7 +743,8 @@ export async function runningRuns(
   readEvents: (id: string) => Promise<string | null>,
 ): Promise<ActiveRun[]> {
   const rows = await sql<{ id: string; cwd: string; provider: number }[]>`
-    SELECT id, cwd, provider FROM runs WHERE status = ${RunStatus.Running}`
+    SELECT id, cwd, provider FROM runs
+    WHERE status = ${RunStatus.Running} AND worker_node IS NULL AND place = ${RunPlace.Local}`
   return Promise.all(rows.map(async ({ id, cwd, provider }) => ({
     id,
     cwd,

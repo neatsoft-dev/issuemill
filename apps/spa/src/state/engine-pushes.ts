@@ -6,6 +6,7 @@
  */
 import { signal } from "@preact/signals"
 import type { EnginePushStatus, TestPushRequest } from "@domain/engine"
+import { createReadLifetime } from "@spy4x/realtime/read-cache"
 import { LIMITS_TEXT } from "@ui/limits-text.ts"
 import { callCommand, type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
@@ -60,16 +61,14 @@ export function createEnginePushesStore(
   const testMessage = signal<string | null>(null)
   /** Whether the status shown is an answer or a copy, so a copy never replaces an answer. */
   let shown = false
-  let opened = 0
-  const isOpen = () => opened > 0
-  let reads = 0
+  const lifetime = createReadLifetime()
+  const isOpen = () => lifetime.isOpen
   // Counts resets, so an ask that answers after the person signed out changes nothing.
   let resets = 0
 
   async function refresh(): Promise<void> {
     if (!isOpen()) return
-    const read = ++reads
-    const current = () => read === reads && opened > 0
+    const current = lifetime.begin()
     try {
       const answer = await device.through(
         READ_KEYS.enginePushes,
@@ -99,14 +98,9 @@ export function createEnginePushesStore(
 
   /** The page opened: read now and on every refresh, until the returned close runs. */
   function open(): () => void {
-    opened++
+    const close = lifetime.open()
     void refresh()
-    let closed = false
-    return () => {
-      if (closed) return
-      closed = true
-      opened--
-    }
+    return close
   }
 
   /** Asks for a test push and shows the request the API answered. */
@@ -114,12 +108,12 @@ export function createEnginePushesStore(
     if (testPending.value) return
     testPending.value = true
     testMessage.value = null
-    const read = reads
+    const current = lifetime.snapshot()
     const session = resets
     try {
       const request = await dependencies.test()
       // A read that began since the ask knows as much or more, so it wins.
-      if (read === reads && status.value) status.value = { ...status.value, test: request }
+      if (current() && status.value) status.value = { ...status.value, test: request }
     } catch (cause) {
       if (session === resets) testMessage.value = refusal(cause, LIMITS_TEXT.pushesFailed).message
     } finally {
@@ -128,7 +122,7 @@ export function createEnginePushesStore(
   }
 
   function reset(): void {
-    reads++
+    lifetime.invalidate()
     resets++
     shown = false
     status.value = null

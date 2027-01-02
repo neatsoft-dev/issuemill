@@ -2729,6 +2729,13 @@ CREATE TABLE runs (
     closing_steps INT2[] NOT NULL DEFAULT '{}',
     -- The machine a run belongs to; NULL is the engine's own host.
     worker_node UUID,
+    -- Where the run executes: 1 local systemd unit, 2 cloud session.
+    place INT2 NOT NULL DEFAULT 1
+        CONSTRAINT runs_place_check CHECK (place IN (1, 2)),
+    -- The branch a cloud run pushes to; NULL for local runs.
+    cloud_branch TEXT,
+    -- The cloud session id or identifier; NULL for local runs.
+    cloud_session TEXT,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 11),
@@ -2954,7 +2961,9 @@ CREATE TABLE queue_projects (
     -- The checks that stay red until a named person approves a PR's head.
     approval_checks TEXT[] NOT NULL DEFAULT '{}',
     -- The deno task name for local trunk-based landings; NULL when disabled.
-    trunk_check TEXT
+    trunk_check TEXT,
+    -- Whether leads in this project may run in cloud sessions.
+    cloud_enabled BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- The mirror views that read the new engine's tables too (migrations
@@ -4677,3 +4686,17 @@ CREATE TABLE billing_founding_places (
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
     UNIQUE (plan_id, group_id)
 );
+
+-- Group-scoped calendar-day digest records computed without an AI model call.
+CREATE TABLE daily_digests (
+    engine_date DATE NOT NULL,
+    group_id UUID NOT NULL REFERENCES groups (id) ON DELETE CASCADE,
+    window_start TIMESTAMPTZ(3) NOT NULL,
+    window_end TIMESTAMPTZ(3) NOT NULL,
+    generated_at TIMESTAMPTZ(3) NOT NULL,
+    record JSONB NOT NULL,
+    PRIMARY KEY (engine_date, group_id),
+    CHECK (window_end > window_start)
+);
+
+CREATE INDEX daily_digests_by_group_date ON daily_digests (group_id, engine_date DESC);
