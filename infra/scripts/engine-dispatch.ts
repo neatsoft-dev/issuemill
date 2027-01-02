@@ -502,7 +502,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       hostSeedSyncDeps(sql, tick.github, console.log, signal),
     )
     const libraryUpgrades = hourlyLibraryUpgrades(
-      hostLibraryUpgradeDeps(sql, tick.github, console.log, signal),
+      hostLibraryUpgradeDeps(sql, tick.github, scratch, console.log, signal),
     )
     // An install takes minutes, so no pass waits for it.
     const libraryUnlinks = hourlyLibraryUnlinks(
@@ -553,7 +553,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       pass: async () => {
         for (const line of await sweep()) console.log(`sweep: ${line}`)
         await seedSyncs()
-        await libraryUpgrades()
+        libraryUpgrades.start()
         libraryUnlinks.start()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
@@ -575,6 +575,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       try {
         await dispatch(deps, stop)
       } finally {
+        await libraryUpgrades.idle()
         await libraryUnlinks.idle()
       }
     }
