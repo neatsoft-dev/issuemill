@@ -234,6 +234,82 @@ describe(`Projects' rows`, () => {
     )
   }
 
+  it(`replaces the group element when a project transitions between a named group and none`, async () => {
+    const team = { id: `01900000-0000-7000-8000-0000000000a2`, name: `Team` }
+    root = document.createElement(`div`)
+    document.body.append(root)
+    const rerender = async (projects: ProjectListRow[]) => {
+      await act(() =>
+        render(
+          <I18nContext.Provider value={ENGLISH}>
+            <FormatContext.Provider value={formats}>
+              <ProjectsScreen
+                online
+                canEdit
+                leadLimitOf={() => ({ value: null, message: null })}
+                onLeadLimit={() => {}}
+                liveMessageOf={() => null}
+                onLive={() => Promise.resolve()}
+                projects={projects}
+                failure={null}
+                onRetry={() => {}}
+                projectHref={projectPath}
+                navigate={() => {}}
+              />
+            </FormatContext.Provider>
+          </I18nContext.Provider>,
+          root!,
+        )
+      )
+    }
+    const groupNodes = () =>
+      [...rows()[0].querySelectorAll(`[data-e2e="projects-row-group"]`)] as HTMLElement[]
+
+    // Named group -> missing group: fresh <bdi> without reusing the translate={false} node.
+    // happy-dom omits HTMLElement.prototype.translate, so node identity guards the bug here;
+    // e2e/projects.e2e.ts asserts `translate="no"` is absent in Chromium.
+    await rerender([row(`shop`, { group: PERSONAL })])
+    const namedNodes = groupNodes()
+    expect(namedNodes).toHaveLength(2)
+    for (const node of namedNodes) {
+      expect(node.tagName).toBe(`BDI`)
+      expect(node.textContent).toBe(`Personal`)
+    }
+
+    await rerender([row(`shop`, { group: null })])
+    const missingNodes = groupNodes()
+    expect(missingNodes).toHaveLength(2)
+    for (let i = 0; i < missingNodes.length; i++) {
+      const node = missingNodes[i]
+      expect(node.tagName).toBe(`BDI`)
+      expect(node).not.toBe(namedNodes[i])
+      expect(node.getAttribute(`translate`)).toBeNull()
+      expect(node.textContent).toBe(
+        `No active group. New runs can’t start. Open the project to choose a group.`,
+      )
+    }
+
+    // Missing group -> named group: fresh <bdi> with the group name.
+    await rerender([row(`shop`, { group: PERSONAL })])
+    const restoredNodes = groupNodes()
+    expect(restoredNodes).toHaveLength(2)
+    for (let i = 0; i < restoredNodes.length; i++) {
+      const node = restoredNodes[i]
+      expect(node.tagName).toBe(`BDI`)
+      expect(node).not.toBe(missingNodes[i])
+      expect(node.textContent).toBe(`Personal`)
+    }
+
+    // Named group A -> named group B: updates text on the named branch.
+    await rerender([row(`shop`, { group: team })])
+    const teamNodes = groupNodes()
+    expect(teamNodes).toHaveLength(2)
+    for (const node of teamNodes) {
+      expect(node.tagName).toBe(`BDI`)
+      expect(node.textContent).toBe(`Team`)
+    }
+  })
+
   it(`shows a renamed project's current name while its link and switch keep the saved one`, async () => {
     const changed: [string, boolean][] = []
     const limits: [string, number, number][] = []
