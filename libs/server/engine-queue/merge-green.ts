@@ -71,6 +71,7 @@ import {
   type TrainHelpers,
   type TrainReservation,
 } from "./merge-train.ts"
+import type { MergeCleanups } from "./merge-cleanup.ts"
 import { NO_VERIFY_PUSH_MS, PUSH_MS } from "./scratch-tree.ts"
 import type { Inputs } from "./mirror.ts"
 import { closeNarrowed } from "./narrowed.ts"
@@ -1022,6 +1023,8 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
   updates?: Map<string, Promise<void>>
   /** Local checkouts for repair holds and cleanup after a merge, when available. */
   checkouts: CheckoutPorts | null
+  /** Persisted post-merge issue cleanup recovery, when wired. */
+  cleanups?: MergeCleanups
   /** A fresh read used for a decision, excluding confirmation reads after a merge. */
   inspected?(pr: string, view: MergeView): void
   /** Facts learned inside the pass that its ports alone cannot show. */
@@ -2848,11 +2851,16 @@ async function settlePull(
   const now = pr.listedAs ? ` (now ${underRepo(pr.pr, pr.listedAs, repoOf(pr.pr))})` : ``
   const merged = `${pr.pr} merged at ${head}${now}`
   const closed = { pr: pr.pr, head: pr.head, branch: view.headRefName, issues }
-  return [
-    merged,
-    ...await closeOut(deps.github, deps.checkouts, closed),
-    ...await closeNarrowed(deps.github, pr.pr, pr.builtFor, view.body),
-  ]
+  const cleanup = deps.cleanups
+    ? await deps.cleanups.finish(
+      { ...closed, builtFor: pr.builtFor, body: view.body },
+      deps.checkouts,
+    )
+    : [
+      ...await closeOut(deps.github, deps.checkouts, closed),
+      ...await closeNarrowed(deps.github, pr.pr, pr.builtFor, view.body),
+    ]
+  return [merged, ...cleanup]
 }
 
 /** The reasons an issue closes with that say its work is not wanted, as the hold names them. */

@@ -11,6 +11,9 @@ name: ci
 on:
   pull_request:
     branches: [main]
+    # Skip runs on empty pull requests (such as issue claims); `**` matches any added, changed,
+    # or deleted file, and stays quoted because `*` starts a YAML alias.
+    paths: ["**"]
 
 permissions:
   contents: read

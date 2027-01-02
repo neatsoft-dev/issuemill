@@ -339,6 +339,28 @@ for (
   })
 }
 
+Deno.test(`dispatcher wakes when cleanupRetryAt passes after restart with no other signal change`, async () => {
+  const controller = new AbortController()
+  const polls = [10_000, 60_000]
+  let now = 0
+  const starts: number[] = []
+  await dispatch({
+    refreshUsage: async () => {},
+    cleanupRetryAt: () => 50_000,
+    read: async () => signals([]),
+    pass: async () => {
+      starts.push(now)
+    },
+    now: () => now,
+    sleep: async () => {
+      if (!polls.length) controller.abort()
+      else now = polls.shift()!
+    },
+    log: () => {},
+  }, controller.signal)
+  expect(starts).toEqual([0, 60_000])
+})
+
 Deno.test(`the loop runs one pass at a time and goes on after a failure`, async () => {
   const controller = new AbortController()
   let now = 0
