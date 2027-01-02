@@ -35,7 +35,8 @@ export async function readProjectChecks(
   const [row] = await sql<ProjectChecks[]>`
     SELECT required_checks AS required, merge_without_ci AS "withoutCi", merge_on_green AS merging,
            merge_all AS "mergeAll", manual_only AS "manualOnly", restart_main AS "restartMain",
-           approval_checks AS approvals, trunk_check AS "trunkCheck"
+           reserve_files AS "reserveFiles", approval_checks AS approvals,
+           trunk_check AS "trunkCheck"
       FROM queue_projects WHERE project = ${project}`
   return row
     ? {
@@ -45,6 +46,7 @@ export async function readProjectChecks(
       ...(row.mergeAll && { mergeAll: true }),
       ...(row.manualOnly && { manualOnly: true }),
       ...(row.restartMain && { restartMain: true }),
+      ...(row.reserveFiles && { reserveFiles: true }),
       ...(row.approvals?.length && { approvals: row.approvals }),
       ...(row.trunkCheck && { trunkCheck: row.trunkCheck }),
     }
@@ -57,7 +59,7 @@ const sameNames = (a: readonly string[], b: readonly string[]) =>
 const same = (a: ProjectChecks, b: ProjectChecks) =>
   a.withoutCi === b.withoutCi && a.merging === b.merging && a.mergeAll === b.mergeAll &&
   a.manualOnly === b.manualOnly && a.restartMain === b.restartMain &&
-  a.trunkCheck === b.trunkCheck &&
+  a.reserveFiles === b.reserveFiles && a.trunkCheck === b.trunkCheck &&
   sameNames(a.required, b.required) && sameNames(a.approvals ?? [], b.approvals ?? [])
 
 /** The fields of a check rule a set changes; a missing field keeps the project's value. */
@@ -68,6 +70,7 @@ export interface CheckRuleChange {
   mergeAll?: boolean
   manualOnly?: boolean
   restartMain?: boolean
+  reserveFiles?: boolean
   approvals?: readonly string[]
   trunkCheck?: string | null
 }
@@ -102,6 +105,7 @@ export async function setProjectChecks(
       ...((rule.mergeAll ?? previous.mergeAll) && { mergeAll: true }),
       ...((rule.manualOnly ?? previous.manualOnly) && { manualOnly: true }),
       ...((rule.restartMain ?? previous.restartMain) && { restartMain: true }),
+      ...((rule.reserveFiles ?? previous.reserveFiles) && { reserveFiles: true }),
       ...(approvals.length && { approvals }),
       ...(trunkCheck && { trunkCheck }),
     }
@@ -110,16 +114,17 @@ export async function setProjectChecks(
     await db`
       INSERT INTO queue_projects
         (project, updated_at, required_checks, merge_without_ci, merge_on_green, merge_all,
-         manual_only, restart_main, approval_checks, trunk_check)
+         manual_only, restart_main, reserve_files, approval_checks, trunk_check)
       VALUES (${project}, now(), ${next.required}::text[], ${next.withoutCi}, ${next.merging},
                 ${next.mergeAll ?? false}, ${next.manualOnly ?? false}, ${
       next.restartMain ?? false
-    }, ${approvals}::text[], ${next.trunkCheck ?? null})
+    }, ${next.reserveFiles ?? false}, ${approvals}::text[], ${next.trunkCheck ?? null})
       ON CONFLICT (project) DO UPDATE SET required_checks = EXCLUDED.required_checks,
         merge_without_ci = EXCLUDED.merge_without_ci, merge_on_green = EXCLUDED.merge_on_green,
         merge_all = EXCLUDED.merge_all, manual_only = EXCLUDED.manual_only,
-        restart_main = EXCLUDED.restart_main, approval_checks = EXCLUDED.approval_checks,
-        trunk_check = EXCLUDED.trunk_check, updated_at = EXCLUDED.updated_at`
+        restart_main = EXCLUDED.restart_main, reserve_files = EXCLUDED.reserve_files,
+        approval_checks = EXCLUDED.approval_checks, trunk_check = EXCLUDED.trunk_check,
+        updated_at = EXCLUDED.updated_at`
     await db`
       INSERT INTO audit_events (event_kind, actor_user_id, request_id, entity_type, details)
       VALUES (
