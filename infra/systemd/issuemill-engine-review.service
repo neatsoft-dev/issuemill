@@ -1,5 +1,6 @@
 # The daily product review (docs/engine-review.md): for each project whose review is on, runs its
-# checkout's `deno task signals` and, unless a stop holds, starts one read run in the checkout on
+# checkout's `bun run signals` (when `package.json` defines `scripts.signals`) or `deno task signals`
+# and, unless a stop holds, starts one read run in the checkout on
 # its own self-improve brief. Each run lives in a unit of its own with its own deadline, so this job
 # only starts them and exits. Started by the timer of the same name; install and check it as
 # docs/homelab-engine-jobs.md, "The daily product review", says.

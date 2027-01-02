@@ -349,7 +349,8 @@ retro is untouched either way.
 
 A systemd user timer runs the daily product review at 07:00 every day
 ([engine-review.md](engine-review.md)). For each project whose review is on, unless a stop holds,
-it runs the project checkout's `deno task signals` and starts one read-only run in that checkout on
+it runs the project checkout's `bun run signals` (when `package.json` defines `scripts.signals`)
+or `deno task signals` and starts one read-only run in that checkout on
 the checkout's own brief, in a unit of its own with a 30-minute deadline. Each signals task may
 take 5 minutes. The job's unit allows 135 minutes for a deploy and 30 for the work.
 What a product's signals read is set in that

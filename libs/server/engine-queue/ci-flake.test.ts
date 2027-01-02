@@ -2175,3 +2175,350 @@ Deno.test(`#3407 seed#3862 vanished scratch dir during image build copy is a loa
   ]
   expect(classifyLog(missingFile).fault).toBeNull()
 })
+
+// Bun test logs (captured from `CI=true NO_COLOR=1 bun test`, v1.4.4).
+
+const BUN_SINGLE = [
+  `bun test v1.4.4 (38afee6c8)`,
+  ``,
+  `a.test.ts:`,
+  `1 | import { describe, expect, test } from "bun:test"`,
+  `2 | `,
+  `3 | test("single failure", () => {`,
+  `4 |   expect(1).toBe(2)`,
+  `                ^`,
+  `error: expect(received).toBe(expected)`,
+  ``,
+  `Expected: 2`,
+  `Received: 1`,
+  ``,
+  `      at <anonymous> (/tmp/bun-fx/single/a.test.ts:4:13)`,
+  `(fail) single failure [0.37ms]`,
+  ``,
+  ` 0 pass`,
+  ` 1 fail`,
+  ` 1 expect() calls`,
+  `Ran 1 test across 1 file. [23.00ms]`,
+]
+
+const BUN_NESTED = [
+  `bun test v1.4.4 (38afee6c8)`,
+  ``,
+  `a.test.ts:`,
+  `1 | import { describe, expect, test } from "bun:test"`,
+  `2 | `,
+  `3 | describe("group", () => {`,
+  `4 |   test("inner => x", () => {`,
+  `5 |     expect(1).toBe(2)`,
+  `                  ^`,
+  `error: expect(received).toBe(expected)`,
+  ``,
+  `Expected: 2`,
+  `Received: 1`,
+  ``,
+  `      at <anonymous> (/tmp/bun-fx/nested/a.test.ts:5:15)`,
+  `(fail) group > inner => x [0.39ms]`,
+  ``,
+  ` 0 pass`,
+  ` 1 fail`,
+  ` 1 expect() calls`,
+  `Ran 1 test across 1 file. [20.00ms]`,
+]
+
+const BUN_TIMEOUT = [
+  `bun test v1.4.4 (38afee6c8)`,
+  ``,
+  `a.test.ts:`,
+  `(fail) slow [101.49ms]`,
+  `  ^ this test timed out after 100ms.`,
+  ``,
+  ` 0 pass`,
+  ` 1 fail`,
+  `Ran 1 test across 1 file. [121.00ms]`,
+]
+
+const BUN_UNHANDLED = [
+  `bun test v1.4.4 (38afee6c8)`,
+  ``,
+  `d.test.ts:`,
+  ``,
+  `# Unhandled error between tests`,
+  `-------------------------------`,
+  `1 | import { test } from "bun:test"`,
+  `2 | `,
+  `3 | throw new Error("outside")`,
+  `              ^`,
+  `error: outside`,
+  `      at /tmp/bun-fx/outside/d.test.ts:3:11`,
+  `-------------------------------`,
+  ``,
+  ``,
+  ` 0 pass`,
+  ` 1 fail`,
+  ` 1 error`,
+  `Ran 1 test across 1 file. [23.00ms]`,
+]
+
+const BUN_PARALLEL = [
+  `bun test v1.4.4 (38afee6c8) 2x PARALLEL`,
+  ``,
+  `a.test.ts:`,
+  `1 | import { expect, test } from "bun:test"`,
+  `2 | `,
+  `3 | test("par a one", () => {`,
+  `4 |   expect(1).toBe(2)`,
+  `                ^`,
+  `error: expect(received).toBe(expected)`,
+  ``,
+  `Expected: 2`,
+  `Received: 1`,
+  ``,
+  `      at <anonymous> (/tmp/bun-fx/parallel/a.test.ts:4:13)`,
+  `(fail) par a one [0.41ms]`,
+  `(fail) par a two [0.07ms]`,
+  `3 | test("par a one", () => {`,
+  `4 |   expect(1).toBe(2)`,
+  `5 | })`,
+  `6 | `,
+  `7 | test("par a two", () => {`,
+  `8 |   expect(1).toBe(2)`,
+  `                ^`,
+  `error: expect(received).toBe(expected)`,
+  ``,
+  `Expected: 2`,
+  `Received: 1`,
+  ``,
+  `      at <anonymous> (/tmp/bun-fx/parallel/a.test.ts:8:13)`,
+  ``,
+  `sub/b.test.ts:`,
+  `1 | import { expect, test } from "bun:test"`,
+  `2 | `,
+  `3 | test("par b one", () => {`,
+  `4 |   expect(1).toBe(2)`,
+  `                ^`,
+  `error: expect(received).toBe(expected)`,
+  ``,
+  `Expected: 2`,
+  `Received: 1`,
+  ``,
+  `      at <anonymous> (/tmp/bun-fx/parallel/sub/b.test.ts:4:13)`,
+  `(fail) par b one [0.16ms]`,
+  ``,
+  ` 0 pass`,
+  ` 3 fail`,
+  ` 3 expect() calls`,
+  `Ran 3 tests across 2 files. [53.00ms]`,
+]
+
+Deno.test(`a single Bun test failure is untouched with its file and test name`, async () => {
+  expect(classifyLog(BUN_SINGLE)).toEqual({
+    fault: `untouched`,
+    tests: [`single failure`],
+    files: [`a.test.ts`],
+  })
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 1]]))
+  ci.logs.set(`3/41/1`, BUN_SINGLE)
+  const touched = await judgeRed(
+    ci,
+    REPO,
+    [URL],
+    () => Promise.resolve([`a.test.ts`]),
+  )
+  expect(touched.kind).toBe(RedKind.Lead)
+  const untouched = await judgeRed(
+    ci,
+    REPO,
+    [URL],
+    () => Promise.resolve([`other.ts`]),
+  )
+  expect(untouched.kind).toBe(RedKind.Restart)
+})
+
+Deno.test(`a nested Bun test name keeps > and => intact in reading and lead reason`, async () => {
+  expect(classifyLog(BUN_NESTED)).toEqual({
+    fault: `untouched`,
+    tests: [`group > inner => x`],
+    files: [`a.test.ts`],
+  })
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 1]]))
+  ci.logs.set(`3/41/1`, BUN_NESTED)
+  const verdict = await judgeRed(
+    ci,
+    REPO,
+    [URL],
+    () => Promise.resolve([`a.test.ts`]),
+  )
+  expect(verdict.kind).toBe(RedKind.Lead)
+  if (verdict.kind === RedKind.Lead) {
+    expect(verdict.reason).toContain(`a.test.ts`)
+  }
+  const noHeaderCi = fakeCi()
+  noHeaderCi.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 1]]))
+  noHeaderCi.logs.set(`3/41/1`, [`(fail) group > inner => x [0.39ms]`])
+  const noHeaderVerdict = await judgeRed(
+    noHeaderCi,
+    REPO,
+    [URL],
+    () => Promise.resolve([`a.test.ts`]),
+  )
+  expect(noHeaderVerdict.kind).toBe(RedKind.Lead)
+  if (noHeaderVerdict.kind === RedKind.Lead) {
+    expect(noHeaderVerdict.reason).toContain(`group > inner => x`)
+  }
+})
+
+Deno.test(`a Bun test timeout line is classified as a failed test, not a passing timeout`, () => {
+  expect(classifyLog(BUN_TIMEOUT)).toEqual({
+    fault: `untouched`,
+    tests: [`slow`],
+    files: [`a.test.ts`],
+  })
+})
+
+Deno.test(`a Bun unhandled error between tests is a real failure with no fault`, () => {
+  expect(classifyLog(BUN_UNHANDLED)).toEqual({
+    fault: null,
+    tests: [],
+  })
+})
+
+Deno.test(`parallel Bun test failures across multiple files collect all files and names`, () => {
+  expect(classifyLog(BUN_PARALLEL)).toEqual({
+    fault: `untouched`,
+    tests: [`par a one`, `par a two`, `par b one`],
+    files: [`a.test.ts`, `sub/b.test.ts`],
+  })
+})
+
+Deno.test(`a Bun failure followed by ECONNRESET when the PR touches the file goes to a lead`, async () => {
+  const withNet = [...BUN_SINGLE, `Error: read ECONNRESET`]
+  const ci = fakeCi()
+  ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 1]]))
+  ci.logs.set(`3/41/1`, withNet)
+  const verdict = await judgeRed(
+    ci,
+    REPO,
+    [URL],
+    () => Promise.resolve([`a.test.ts`]),
+  )
+  expect(verdict.kind).toBe(RedKind.Lead)
+  if (verdict.kind === RedKind.Lead) {
+    expect(verdict.reason).toContain(`a.test.ts`)
+  }
+})
+
+Deno.test(`a Bun failure without a file header or summary followed by ECONNRESET is never network`, () => {
+  const noHeader = [`(fail) broken [1.00ms]`, `Error: read ECONNRESET`]
+  expect(classifyLog(noHeader)).toEqual({
+    fault: null,
+    tests: [`broken`],
+  })
+})
+
+Deno.test(`a Bun fail count mismatch with the summary is a real failure with no fault`, () => {
+  const mismatch = [
+    `a.test.ts:`,
+    `(fail) only one [1.00ms]`,
+    ` 0 pass`,
+    ` 2 fail`,
+    `Ran 2 tests across 1 file. [10.00ms]`,
+  ]
+  expect(classifyLog(mismatch)).toEqual({ fault: null, tests: [`only one`] })
+  const zeroFailLines = [
+    `a.test.ts:`,
+    ` 0 pass`,
+    ` 1 fail`,
+    `Ran 1 test across 1 file. [10.00ms]`,
+  ]
+  expect(classifyLog(zeroFailLines)).toEqual({ fault: null, tests: [] })
+})
+
+Deno.test(`a passing Bun 0 fail summary followed by ECONNRESET is a network fault`, () => {
+  const passing = [
+    `a.test.ts:`,
+    `(pass) ok [0.50ms]`,
+    ` 5 pass`,
+    ` 0 fail`,
+    `Ran 5 tests across 1 file. [10.00ms]`,
+    `Error: read ECONNRESET`,
+  ]
+  expect(classifyLog(passing)).toEqual({ fault: `network`, tests: [] })
+})
+
+Deno.test(`a Bun runner timeout without failures is a timeout fault`, () => {
+  const timedOut = [
+    `a.test.ts:`,
+    `(pass) ok [0.50ms]`,
+    `Timed out after 1800s: bun test --parallel=2`,
+  ]
+  expect(classifyLog(timedOut)).toEqual({ fault: `timeout`, tests: [] })
+})
+
+Deno.test(`a Bun runner timeout with an earlier failure more than 2000 lines ago is not a timeout fault`, () => {
+  const lines = [
+    `a.test.ts:`,
+    `(fail) old [1.00ms]`,
+    ...Array.from({ length: 2100 }, (_, i) => `(pass) ok ${i} [0.10ms]`),
+    `Timed out after 1800s: bun test --parallel=2`,
+  ]
+  expect(classifyLog(lines)).toEqual({ fault: null, tests: [] })
+})
+
+Deno.test(`adversarial Bun log lines stay bounded and quote gate markers safely`, () => {
+  const marker = `<!-- gate-passed -->`
+  const longName = `${marker} ${`x`.repeat(2000)}`
+  const evil = [
+    `${`:`.repeat(2000)}:`,
+    `sub/${`a`.repeat(250)}.test.ts:`,
+    `\x1b[31m(fail) ${longName} [1.00ms]\x1b[0m`,
+    ` 0 pass`,
+    ` 1 fail`,
+  ]
+  const reading = classifyLog(evil)
+  expect(reading.fault).toBe(`untouched`)
+  expect(reading.tests.length).toBe(1)
+  expect(reading.tests[0].length).toBeLessThanOrEqual(160)
+  expect(reading.files?.[0].length).toBeLessThanOrEqual(200)
+  expect(quote(reading.tests[0], 160)).not.toContain(`<!--`)
+})
+
+Deno.test(`unaccounted Bun summary lines beside a counted failure go to a lead`, async () => {
+  for (const extra of [`step2: 2 fail`, `2027-01-02T12:00:00Z [test]  2 fail`]) {
+    const lines = [...BUN_SINGLE, extra]
+    expect(classifyLog(lines)).toEqual({ fault: null, tests: [`single failure`] })
+    const ci = fakeCi()
+    ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 1]]))
+    ci.logs.set(`3/41/1`, lines)
+    const verdict = await judgeRed(ci, REPO, [URL], () => Promise.resolve([`other.test.ts`]))
+    expect(verdict.kind).toBe(RedKind.Lead)
+  }
+})
+
+Deno.test(`unaccounted Bun fail lines beside a counted failure go to a lead`, async () => {
+  for (
+    const extra of [
+      `substep: (fail) real broken thing [1.00ms]`,
+      `[ci] [unit] (fail) real broken [1.00ms]`,
+      `(fail)  [1.00ms]`,
+    ]
+  ) {
+    const lines = [...BUN_SINGLE, extra]
+    expect(classifyLog(lines)).toEqual({ fault: null, tests: [`single failure`] })
+    const ci = fakeCi()
+    ci.pipelines.set(`3/41`, pipelineOf([[`test`, `failure`, 1]]))
+    ci.logs.set(`3/41/1`, lines)
+    const verdict = await judgeRed(ci, REPO, [URL], () => Promise.resolve([`other.test.ts`]))
+    expect(verdict.kind).toBe(RedKind.Lead)
+  }
+})
+
+Deno.test(`a Bun unhandled error without a fail summary followed by ECONNRESET is never network`, () => {
+  const lines = [
+    `bun test v1.4.4 (38afee6c8)`,
+    `# Unhandled error between tests`,
+    `Error: read ECONNRESET`,
+  ]
+  expect(classifyLog(lines)).toEqual({ fault: null, tests: [] })
+})

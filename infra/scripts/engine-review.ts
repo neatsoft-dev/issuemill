@@ -1,9 +1,10 @@
 /**
  * `deno task engine:review`: the daily product review's trigger (docs/engine-review.md). Wires the
  * command to Postgres from the `DB_*` variables and the run lifecycle `engine:run` uses. It may run
- * `systemctl` (the old engine's state), `systemd-run` (a review run's unit), `deno` (a product's
- * `deno task signals`, in its checkout) and, for a dry run only, `claude` in the foreground. Both
- * `deno` and `claude` get a cleared environment, so the database password never reaches a
+ * `systemctl` (the old engine's state), `systemd-run` (a review run's unit), `bun` or `deno` (a
+ * product's `bun run signals` or `deno task signals`, in its checkout) and, for a dry run only,
+ * `claude` in the foreground. `bun`, `deno` and `claude` get a cleared environment, so the database
+ * password never reaches a
  * product's task or an agent; `claude` also gets the sign-in of the account a real read run
  * there uses. It reads one setting of a product's `infra/envs/.env.signals`, its site's host
  * ({@link siteHost}). When a review cannot start, the daily job sends the owner one ntfy notice
@@ -28,6 +29,7 @@ import {
   reviewReads,
   SIGNALS_ENV,
   SIGNALS_TIMEOUT_MS,
+  signalsArgv,
   SITE_HOST_KEY,
 } from "../../libs/server/engine-review/+lib.ts"
 import { parseEnvValues } from "./env-file.ts"
@@ -58,7 +60,7 @@ export const PERMISSIONS = [
   `-N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts)`,
   `-R`,
   `-W=$HOME/${RUNS_DIR}`,
-  `--allow-run=systemctl,systemd-run,deno,gh,claude,claude-as,gitleaks`,
+  `--allow-run=systemctl,systemd-run,deno,bun,gh,claude,claude-as,gitleaks`,
 ] as const
 
 /** How long the read of the old engine's state may take. */
@@ -209,8 +211,8 @@ export async function main(args: string[]): Promise<number> {
       readText: (path) => runtimeFileSystem.readText(path),
       siteHost: (cwd) => siteHost(cwd, (path) => runtimeFileSystem.readText(path)),
       exists: (path) => runtimeFileSystem.exists(path),
-      signals: (cwd, out) =>
-        answer([`deno`, `task`, `signals`, `--days`, `1`, `--out`, out], cwd, SIGNALS_TIMEOUT_MS),
+      signals: (cwd, out, runner = `deno`) =>
+        answer(signalsArgv(runner, out), cwd, SIGNALS_TIMEOUT_MS),
       ensureLabels: (repo, labels) =>
         ghCli((argv, { signal }) => runCommand(argv, { signal })).ensureLabels(repo, labels),
       start: (input) => start(getEngine(), input),

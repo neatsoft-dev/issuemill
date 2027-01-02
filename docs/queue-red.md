@@ -68,7 +68,8 @@ but for the kinds of failed test below. An
 uncaught `TimeoutError` whose stack frames all lie inside Deno (`ext:`), as when a smoke or e2e
 step's server misses its boot deadline under load, is a timeout too; one frame of the project's
 own code makes it a real failure. The
-test runner's own line `Timed out after <n>s: deno …` in those last 50 lines is a timeout as well,
+test runner's own line `Timed out after <n>s: deno …` or `Timed out after <n>s: bun …` in those
+last 50 lines is a timeout as well,
 but only when no line of the whole log, however old, shows a failed test, step or test file, or a
 real failure; with one, it goes to a lead run, whatever else the last lines show. One
 kind of failed test is a passing fault too, a clock miss: every failing test in Deno's `ERRORS`
@@ -88,7 +89,9 @@ Two more kinds of failed test are restarted once per head, read from the failing
 accounts for: preact-components' harness lines `  FAIL <check> — <message>` (every `FAIL ` line
 counts, the message may be missing), Deno's `ERRORS` sections (as many as its summary's
 failures, so a test file that failed
-to load makes it a real failure) and Playwright's list of failures (a section for each test its
+to load makes it a real failure), Bun's `(fail)` lines paired with their file header above (as many
+as its non-zero `N fail` summaries add up to, with no `# Unhandled error between tests`) and
+Playwright's list of failures (a section for each test its
 `N failed` summary names, matched by spec file and title, since one title can repeat in two specs).
 Any other real failure in the log, such as a type error or a refused connection, rules both out.
 A load timeout is one whose every failing check timed out reaching the browser on a loaded host,
