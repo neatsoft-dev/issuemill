@@ -11,7 +11,7 @@ import { capturingLogger, loggingProcessor } from "./job-logs.ts"
 
 /**
  * The cancel a transfer of ownership queues for the previous owner's subscription, against
- * a real Postgres built from schema.sql: what `handOverBilling` queues, and what the worker's job
+ * a real Postgres built from the migrations: what `handOverBilling` queues, and what the worker's job
  * asks the provider. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME"
  * (`test:integration:throwaway`); it fails when they are missing.
  */

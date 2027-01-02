@@ -154,7 +154,7 @@ Deno.test("a changed text under the same file name gives the next copy the new s
   })
 })
 
-Deno.test("the migrations and schema.sql are named by the hash that covers their text", async () => {
+Deno.test("the migrations are named by the hash that covers their text", async () => {
   const files = async (paths: string[]) =>
     Object.fromEntries(
       await Promise.all(paths.map(async (path) => [path, await Deno.readTextFile(path)])),
@@ -162,11 +162,9 @@ Deno.test("the migrations and schema.sql are named by the hash that covers their
   const hash = async (given: Record<string, string>) =>
     (await templateName({ given })).split(`_`).at(-1)
   const migrations = await files(migrationNames().map((name) => `${MIGRATIONS_DIR}/${name}`))
-  const schema = await files([`libs/server/db/schema.sql`])
   expect((await templateName(`migrations`)).split(`_`).at(-1)).toBe(
     await hash({ ...migrations, "time zone": TEST_INSTALL.timeZone }),
   )
-  expect((await templateName(`schema.sql`)).split(`_`).at(-1)).toBe(await hash(schema))
 })
 
 Deno.test("a copy holds what its template holds and shares no later write with another copy", async () => {

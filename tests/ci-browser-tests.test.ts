@@ -454,7 +454,8 @@ Deno.test(`#2580 ready PRs run light checks and reserve integration for schema a
         `infra/scripts/migration-run.ts`,
         `infra/scripts/rollback-newsletter.sh`,
         `libs/server/db/migrations/m.sql`,
-        `libs/server/db/schema.sql`,
+        `libs/server/engine-lessons/retro-brief.md`,
+        `infra/backup/end-access.sql`,
         `tests/integration/db.integration.test.ts`,
         `tests/integration/fixtures/setup.ts`,
       ]

@@ -222,6 +222,7 @@ describe("Issuemill's routes", () => {
     expect(routeFor("/spend")).toBe("/spend")
     expect(routeFor("/digests")).toBe("/digests")
     expect(routeFor("/digests/abc")).toBe("/digests/:id")
+    expect(routeFor("/days/2026-12-16")).toBe("/days/:date")
     expect(routeFor("/weekly")).toBe("/weekly")
     expect(routeFor("/weekly/abc")).toBe("/weekly/:id")
   })
@@ -237,6 +238,7 @@ describe("Issuemill's routes", () => {
         "/spend",
         "/digests",
         "/digests/abc",
+        "/days/2026-12-16",
         "/weekly",
         "/weekly/abc",
       ]
