@@ -118,7 +118,7 @@ function deltaLine(current: number, previous: number | null): string | null {
   return diff > 0 ? DAY_TEXT.moreThanYesterday(formatted) : DAY_TEXT.lessThanYesterday(formatted)
 }
 
-function spendWidget(day: DailyDigestPage): JSX.Element {
+function SpendWidget({ day }: { day: DailyDigestPage }): JSX.Element {
   const format = useFormat()
   const { spend, groups, providers } = day
   const usedUsd = spend.spendMicros / MICROS_PER_USD
@@ -487,7 +487,7 @@ export function DayScreen(props: DayScreenProps): JSX.Element {
           ? <HistoryError dataE2E="day-error" message={DAY_TEXT.error} onRetry={onRetry} />
           : null}
         <div class="grid grid-cols-1 gap-4 lg:grid-cols-2" data-e2e="day-top-row">
-          {spendWidget(day)}
+          <SpendWidget day={day} />
           {day.providers.length > 0
             ? (
               <div
