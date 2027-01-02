@@ -225,6 +225,16 @@ export interface FakeGh {
    */
   compares: Map<string, string>
   /**
+   * What `gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha` prints, keyed by
+   * `owner/repo:branch`; missing fails with 404, key or repo in `failing` fails with 502.
+   */
+  branchRefs: Map<string, string>
+  /**
+   * What `gh api repos/<repo>/compare/<base>...<head>?per_page=...&page=...` returns, keyed by
+   * `owner/repo:base...head`; missing fails with 404, key or repo in `failing` fails with 502.
+   */
+  compareCommits: Map<string, { totalCommits: number; commits: { sha: string; message: string }[] }>
+  /**
    * What `gh api repos/<repo>/git/trees/<sha>?recursive=1` prints with `--jq` (the `truncated`
    * flag, then paths, one a line), by `owner/repo:sha`; a missing one fails with a 404, one whose
    * key or repository is in `failing` with a 502.
@@ -403,6 +413,8 @@ export function fakeGh(): FakeGh {
     branchHeads: new Map(),
     mainFiles: new Map(),
     compares: new Map(),
+    branchRefs: new Map(),
+    compareCommits: new Map(),
     trees: new Map(),
     stepHits: new Map(),
     recent: new Map(),
@@ -1092,6 +1104,33 @@ function answer(fake: FakeGh, args: string[]): RunCommandResult {
     if (fake.failing.has(contents[1])) return failed(`HTTP 502: Bad Gateway`)
     const file = fake.mainFiles.get(`${contents[1]}:${contents[2]}`)
     return file === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(file)
+  }
+  const gitRef = /^repos\/([^/]+\/[^/]+)\/git\/ref\/heads\/(.+)$/.exec(path)
+  if (gitRef && args[2] === `--jq` && args[3] === `.object.sha`) {
+    const branch = gitRef[2].split(`/`).map(decodeURIComponent).join(`/`)
+    const key = `${gitRef[1]}:${branch}`
+    if (fake.failing.has(gitRef[1]) || fake.failing.has(key)) return failed(`HTTP 502: Bad Gateway`)
+    const oid = fake.branchRefs.get(key)
+    return oid === undefined ? failed(`gh: Not Found (HTTP 404)`) : done(`${oid}\n`)
+  }
+  const comparePaged = /^repos\/([^/]+\/[^/]+)\/compare\/([^?]+)\?(.+)$/.exec(path)
+  if (comparePaged && args.length === 2) {
+    const spec = comparePaged[2].split(`/`).map(decodeURIComponent).join(`/`)
+    const key = `${comparePaged[1]}:${spec}`
+    if (fake.failing.has(comparePaged[1]) || fake.failing.has(key)) {
+      return failed(`HTTP 502: Bad Gateway`)
+    }
+    const entry = fake.compareCommits.get(key)
+    if (!entry) return failed(`gh: Not Found (HTTP 404)`)
+    const params = new URLSearchParams(comparePaged[3])
+    const perPage = Number(params.get(`per_page`) ?? `100`)
+    const page = Number(params.get(`page`) ?? `1`)
+    const start = (page - 1) * perPage
+    const slice = entry.commits.slice(start, start + perPage)
+    return json({
+      total_commits: entry.totalCommits,
+      commits: slice.map((c) => ({ sha: c.sha, commit: { message: c.message } })),
+    })
   }
   const compare = /^repos\/([^/]+\/[^/]+)\/compare\/(.+)$/.exec(path)
   const answers = [`.status`, `.ahead_by`, `.base_commit.sha, .merge_base_commit.sha`]

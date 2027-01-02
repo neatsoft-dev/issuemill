@@ -60,6 +60,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
   - [A conflicting PR](queue-conflicts.md)
   - [Answered review questions](queue-review.md)
   - [Limit full CI per repository](queue-limits.md)
+  - [Trunk-based landings](queue-trunk.md)
   - [Tables and code](queue-tables.md)
 - [The lead brief](engine-lead-brief.md): the rules a one-issue lead reads only for some kinds of
   change, and the reasons behind its brief's rules.

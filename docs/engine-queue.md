@@ -76,6 +76,8 @@ Edit the topic that describes the change.
   <a id="set-the-cpu-limit"></a>[Set the CPU limit](queue-limits.md#set-the-cpu-limit) ·
   <a id="set-the-priorities"></a>[Set the priorities](queue-limits.md#set-the-priorities) ·
   <a id="the-ranking"></a>[The ranking](queue-limits.md#the-ranking)
+- <a id="trunk-based-landings"></a>**[Trunk-based landings](queue-trunk.md)** Land reviewed
+  branches onto `trunk` with `engine:land`, trailers and `readTrunkLandings`.
 - <a id="tables"></a>**[Tables and code](queue-tables.md)** Find queue tables, parked and planning
   runs, and their source files.
   <a id="parked-runs-on-a-live-project"></a>[Parked runs on a live
