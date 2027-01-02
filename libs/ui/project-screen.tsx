@@ -69,7 +69,6 @@ import {
   WaitingLine,
   waitingTarget,
 } from "./engine-rows.tsx"
-import { AccountLabel } from "./account-label.tsx"
 import { useAppText } from "./shell/i18n.ts"
 import { useWaited } from "./notes/notes-screen.tsx"
 import {
@@ -102,14 +101,14 @@ export interface LeadLimitState {
   message: string | null
 }
 
-/** The id of the account picker's group, its help pointing at it. */
-export const ACCOUNT_ID = `project-account`
+/** The id of the group picker's fieldset, its help pointing at it. */
+export const GROUP_ID = `project-group`
 
-/** Where the project's account stands while the page changes it. */
-export interface AccountState {
-  /** The account shown while a change is being saved; `null` shows the page's own. */
+/** Where the project's group stands while the page moves it. */
+export interface GroupState {
+  /** The target group id while a move is being saved; `null` when idle. */
   value: string | null
-  /** Why the last change was not saved, or `null`. */
+  /** Why the last move was not saved, or `null`. */
   message: string | null
 }
 
@@ -147,12 +146,10 @@ export interface ProjectScreenProps {
   leadLimit: LeadLimitState
   /** Sets the lead limit to `next`, at once. */
   onLeadLimit: (next: number) => void
-  /** The project's account while the page changes it; absent before the page wires it. */
-  account?: AccountState
-  /** Sets the project's account to `next`, at once. */
-  onAccount?: (next: string) => void
-  /** Puts a project of no group on `account` of `group`, at once; it joins that group. */
-  onGroup?: (group: string, account: string) => void
+  /** Where the project's group stands while the page moves it; absent before the page wires it. */
+  group?: GroupState
+  /** Moves the project to `group`, once confirmed by button. */
+  onGroup?: (group: string) => void | Promise<{ ok: boolean; conflict: boolean } | void>
   /** Where the daily review stands while the page changes it; absent before the page wires it. */
   review?: ReviewState
   /** Turns the project's daily review on (`true`) or off. */
@@ -550,34 +547,26 @@ function SavedSettings({ overview }: { overview: EngineOverview }): JSX.Element 
         <dd>{leadLimit || t.t(`Project.unlimited`)}</dd>
       </div>
       {account && (
-        <div class={row} data-e2e="project-account">
-          <dt class="font-medium">{t.t(`Project.account`)}</dt>
-          {account.name && (
-            <dd>
-              <AccountLabel
-                name={account.name}
-                agent={account.agents?.[account.name]}
-                group={account.group?.name}
-              />
-            </dd>
-          )}
-          {!account.group || !account.name
+        <div class={row} data-e2e="project-group">
+          <dt class="font-medium">{t.t(`Project.group`)}</dt>
+          {account.group
             ? (
-              <dd class="text-danger" data-e2e="project-no-group">
+              <>
+                <dd data-e2e="project-group-current">
+                  <bdi>{account.group.name}</bdi>
+                </dd>
+                {account.problem && (
+                  <dd class="text-danger" dir="auto" data-e2e="project-account-problem">
+                    {account.problem}
+                  </dd>
+                )}
+              </>
+            )
+            : (
+              <dd class="text-danger wrap-anywhere" data-e2e="project-no-group">
                 {account.deletedGroup === null
                   ? t.t(`Project.noGroupTitle`)
                   : t.t(`Project.groupDeletedTitle`, { name: isolate(account.deletedGroup) })}
-              </dd>
-            )
-            : !account.signedIn
-            ? (
-              <dd class="text-danger" data-e2e="project-no-sign-in">
-                {t.t(`Project.noSignInTitle`, { name: account.name })}
-              </dd>
-            )
-            : account.problem && (
-              <dd class="text-danger" dir="auto" data-e2e="project-account-problem">
-                {account.problem}
               </dd>
             )}
         </div>
@@ -718,216 +707,187 @@ function Review(
 }
 
 /**
- * The account control laid out like the lead limit's: "Account" on the left, the chips on
- * the right, which wrap under it on a phone. The chips' fieldset keeps its own legend for screen
- * readers, so the visible label is hidden from them rather than read twice.
+ * The group control laid out like the lead limit's: "Group" on the left, the chips (or current
+ * group text) on the right, which wrap under it on a phone.
  */
-function AccountRow({ children }: { children: ComponentChildren }): JSX.Element {
+function GroupRow({ children }: { children: ComponentChildren }): JSX.Element {
   const t = useAppText()
   return (
     <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <span class="font-medium" aria-hidden="true">{t.t(`Project.account`)}</span>
+      <span class="font-medium" aria-hidden="true">{t.t(`Project.group`)}</span>
       {children}
     </div>
   )
 }
 
 /**
- * The account the project's runs sign in as: one chip per account of the project's group
- * the host has a sign-in for, plus the project's own when it has none, applied at once like the
- * lead limit, and the group under them. An account with no sign-in, or one outside the project's
- * group, says in the danger tone that no run starts. A project of no group says so and offers
- * every account of the person's groups, each with its group; a pick waits for "Put in <group>",
- * then focus goes to the now-checked chip. A grouped pick saves at once; once that save lands or is
- * refused, focus on any chip moves to the checked one, so an arrow pressed while it saved does not
- * leave focus on a chip that is not the account. Offline
- * the chips are inert and say why; a refused change shows why under them.
+ * The group the project belongs to: lists every permitted live group (including empty ones).
+ * Selecting a chip (mouse or arrow keys) updates local `picked` state only; the confirm button
+ * appears only when a different group is picked while online (or while pending).
  */
 function Account(
-  { project, overview, online, account: state, onAccount, onGroup }: ProjectScreenProps & {
+  { project, overview, online, group: state, onGroup }: ProjectScreenProps & {
     overview: EngineOverview
   },
 ): JSX.Element | null {
   const t = useAppText()
   const account = overview.account
   const box = useRef<HTMLDivElement>(null)
-  // The first account's pick waits for the button, so an arrow key moves nothing on its own.
+  const currentRef = useRef<HTMLSpanElement>(null)
   const [picked, setPicked] = useState<string | null>(null)
-  // Set when the button applies the pick: once the project has its group, focus goes to its chip.
   const applied = useRef(false)
-  const grouped = account !== null && account.name !== null && account.group !== null
+  const currentGroupId = account?.group?.id ?? null
+  const pending = state?.value !== null && state?.value !== undefined
   useEffect(() => {
-    if (!grouped || !applied.current) return
+    if (!applied.current || pending) return
     applied.current = false
     setPicked(null)
-    box.current?.querySelector<HTMLInputElement>(`input:checked`)?.focus()
-  }, [grouped])
-  // The chips stay enabled while a grouped pick saves, so an arrow can move focus to a chip the
-  // save leaves unchecked; once it settles, focus inside the chips goes to the checked one.
-  const saving = state?.value ?? null
-  const before = useRef(saving)
-  useEffect(() => {
-    const was = before.current
-    before.current = saving
-    const chips = box.current
-    if (!grouped || was === null || saving !== null || chips === null) return
-    if (!chips.contains(chips.ownerDocument.activeElement)) return
-    chips.querySelector<HTMLInputElement>(`input:checked`)?.focus()
-  }, [saving])
+    const root = box.current
+    if (!root || !root.contains(root.ownerDocument.activeElement)) return
+    const target = root.querySelector<HTMLInputElement>(`input:checked`) ?? currentRef.current
+    target?.focus()
+  }, [currentGroupId, pending])
   if (account === null) return null
+  const choices = account.groups
   const described = [
-    `${ACCOUNT_ID}-help`,
-    online ? null : `${ACCOUNT_ID}-offline`,
-    state?.message ? `${ACCOUNT_ID}-message` : null,
+    `${GROUP_ID}-help`,
+    online ? null : `${GROUP_ID}-offline`,
+    state?.message ? `${GROUP_ID}-message` : null,
   ].filter(Boolean).join(` `)
-  const footer = (
-    <>
-      {online
-        ? null
-        : (
-          <p id={`${ACCOUNT_ID}-offline`} class="text-sm text-muted" data-e2e="account-offline">
-            {t.t(`Project.accountOffline`)}
-          </p>
-        )}
-      <div id={`${ACCOUNT_ID}-message`}>
-        <ErrorState message={state?.message ?? null} dataE2E="account-message" />
-      </div>
-    </>
-  )
-  if (account.name === null || account.group === null) {
-    const choices = account.groups.flatMap((group) =>
-      group.accounts.map((name) => ({ group, name, value: `${group.id} ${name}` }))
-    )
-    const pending = state?.value ?? null
-    const choice = choices.find((item) => item.value === (pending ?? picked))
-    const inert = !online || onGroup === undefined
-    const deleted = account.deletedGroup
-    return (
-      <div class="flex flex-col gap-2" data-e2e="project-account" ref={box}>
-        <Notice
-          tone="danger"
-          title={deleted === null
-            ? t.t(`Project.noGroupTitle`)
-            : t.t(`Project.groupDeletedTitle`, { name: isolate(deleted) })}
-          class={`${NOTICE_SPACE} wrap-anywhere`}
-          data-e2e="project-no-group"
-        >
-          {deleted === null ? t.t(`Project.noGroupBody`) : (
-            <Isolated
-              message={(name) => t.t(`Project.groupDeletedBody`, { name })}
-              value={deleted}
-            />
-          )}
-        </Notice>
-        <AccountRow>
-          <RadioChips
-            legend={t.t(`Project.account`)}
-            hideLegend
-            class="min-w-0"
-            name={ACCOUNT_ID}
-            value={pending ?? picked ?? ``}
-            onChange={(next) => setPicked(next)}
-            options={choices.map((item) => ({
-              value: item.value,
-              label: (
-                <AccountLabel
-                  name={item.name}
-                  agent={item.group.agents?.[item.name]}
-                  group={item.group.name}
+  const selectedId = pending ? state!.value! : (picked ?? currentGroupId ?? ``)
+  const chosen = choices.find((item) => item.id === picked)
+  const showConfirm = ((picked !== null && picked !== currentGroupId && online) || pending) &&
+    chosen !== undefined
+  const deleted = account.deletedGroup
+  const inert = !online || onGroup === undefined
+  const helpText = account.group === null
+    ? choices.length === 0
+      ? t.t(`Project.noGroupNone`)
+      : t.t(`Project.noGroupHelp`, { name: projectLabel(project) })
+    : choices.length <= 1
+    ? t.t(`Project.groupHelpOnly`, { name: projectLabel(project) })
+    : t.t(`Project.groupHelp`, { name: projectLabel(project) })
+  const onSubmit = () => {
+    if (!online || pending || chosen === undefined || chosen.id === currentGroupId) return
+    applied.current = true
+    const result = onGroup?.(chosen.id)
+    if (result && typeof (result as Promise<unknown>).then === `function`) {
+      void (result as Promise<{ ok: boolean; conflict: boolean } | void>).then((outcome) => {
+        if (!outcome) return
+        if (outcome.conflict) {
+          applied.current = false
+          setPicked(null)
+        } else if (!outcome.ok) {
+          applied.current = false
+        }
+      })
+    }
+  }
+  return (
+    <ScreenForm pending={pending} onSubmit={onSubmit}>
+      <div class="flex flex-col gap-2" data-e2e="project-group" ref={box}>
+        {account.group === null
+          ? (
+            <Notice
+              tone="danger"
+              live={false}
+              title={deleted === null
+                ? t.t(`Project.noGroupTitle`)
+                : t.t(`Project.groupDeletedTitle`, { name: isolate(deleted) })}
+              class={`${NOTICE_SPACE} wrap-anywhere`}
+              data-e2e="project-no-group"
+            >
+              {deleted === null ? t.t(`Project.noGroupBody`) : (
+                <Isolated
+                  message={(name) => t.t(`Project.groupDeletedBody`, { name })}
+                  value={deleted}
                 />
-              ),
-              disabled: inert || pending !== null,
-              inputAttributes: {
-                "aria-describedby": described,
-                "data-e2e": `project-group-${item.name}`,
-              },
-            }))}
-          />
-        </AccountRow>
-        <p id={`${ACCOUNT_ID}-help`} class="text-sm text-muted" dir="auto">
-          {choices.length === 0
-            ? t.t(`Project.noGroupNone`)
-            : t.t(`Project.accountHelp`, { name: projectLabel(project) })}
-        </p>
-        {choices.length === 0 ? null : (
-          <div>
+              )}
+            </Notice>
+          )
+          : account.problem !== null
+          ? (
+            <Notice
+              tone="danger"
+              live={false}
+              title={t.t(`Project.notStartingTitle`)}
+              class={NOTICE_SPACE}
+              data-e2e="project-account-problem"
+            >
+              <span dir="auto">{account.problem}</span>
+            </Notice>
+          )
+          : null}
+        <GroupRow>
+          {account.group === null && choices.length === 0
+            ? null
+            : account.group !== null && choices.length <= 1
+            ? (
+              <span tabIndex={-1} ref={currentRef} data-e2e="project-group-current">
+                <bdi>{account.group.name}</bdi>
+              </span>
+            )
+            : (
+              <RadioChips
+                legend={t.t(`Project.group`)}
+                hideLegend
+                class="min-w-0"
+                name={GROUP_ID}
+                value={selectedId}
+                onChange={(next) => setPicked(next)}
+                options={choices.map((item) => ({
+                  value: item.id,
+                  label: (
+                    <span class="min-w-0 whitespace-normal wrap-anywhere text-start">
+                      <bdi>{item.name}</bdi>
+                      {item.accounts.length === 0 && (
+                        <span class="font-normal">
+                          {` · `}
+                          {t.t(`Project.groupNoAccountsTag`)}
+                        </span>
+                      )}
+                    </span>
+                  ),
+                  disabled: inert || pending,
+                  inputAttributes: {
+                    "aria-describedby": described,
+                    "data-e2e": `project-group-${item.id}`,
+                  },
+                }))}
+              />
+            )}
+        </GroupRow>
+        <p id={`${GROUP_ID}-help`} class="text-sm text-muted" dir="auto">{helpText}</p>
+        {showConfirm && (
+          <div class="flex sm:justify-end">
             <Button
               variant="primary"
-              class={TOUCH_HEIGHT}
-              disabled={inert || pending !== null || choice === undefined}
-              onClick={() => {
-                if (choice === undefined) return
-                applied.current = true
-                onGroup?.(choice.group.id, choice.name)
-              }}
+              type="submit"
+              class={`${TOUCH_HEIGHT} w-full sm:w-auto h-auto max-w-full whitespace-normal`}
+              busy={pending}
               data-e2e="project-group-apply"
             >
-              <bdi>
-                {choice
-                  ? t.t(`Project.groupApply`, { group: choice.group.name })
-                  : t.t(`Project.groupApplyNone`)}
-              </bdi>
+              <bdi>{t.t(`Project.groupApply`, { group: chosen.name })}</bdi>
             </Button>
           </div>
         )}
-        {footer}
+        {online
+          ? null
+          : (
+            <p id={`${GROUP_ID}-offline`} class="text-sm text-muted" data-e2e="group-offline">
+              {t.t(`Project.groupOffline`)}
+            </p>
+          )}
+        <div id={`${GROUP_ID}-message`}>
+          <ErrorState
+            message={state?.message ?? null}
+            focusOnAppear
+            class="mx-0 max-w-none text-start"
+            dataE2E="group-message"
+          />
+        </div>
       </div>
-    )
-  }
-  const value = state?.value ?? account.name
-  const names = account.offered.includes(account.name)
-    ? account.offered
-    : [...account.offered, account.name].sort()
-  return (
-    <div class="flex flex-col gap-2" data-e2e="project-account" ref={box}>
-      {account.signedIn ? null : (
-        <Notice
-          tone="danger"
-          title={t.t(`Project.noSignInTitle`, { name: account.name })}
-          class={NOTICE_SPACE}
-          data-e2e="project-no-sign-in"
-        >
-          <span dir="auto">{t.t(`Project.noSignInBody`, { name: account.name })}</span>
-        </Notice>
-      )}
-      {account.problem === null || !account.signedIn ? null : (
-        <Notice
-          tone="danger"
-          title={t.t(`Project.notStartingTitle`)}
-          class={NOTICE_SPACE}
-          data-e2e="project-account-problem"
-        >
-          <span dir="auto">{account.problem}</span>
-        </Notice>
-      )}
-      <AccountRow>
-        <RadioChips
-          legend={t.t(`Project.account`)}
-          hideLegend
-          class="min-w-0"
-          name={ACCOUNT_ID}
-          value={value}
-          onChange={(next) => onAccount?.(next)}
-          options={names.map((name) => ({
-            value: name,
-            label: <AccountLabel name={name} agent={account.agents?.[name]} />,
-            disabled: !online || onAccount === undefined,
-            inputAttributes: {
-              "aria-describedby": described,
-              "data-e2e": `project-account-${name}`,
-            },
-          }))}
-        />
-      </AccountRow>
-      <p id={`${ACCOUNT_ID}-help`} class="text-sm text-muted" dir="auto">
-        {account.offered.length === 0
-          ? t.t(`Project.groupNoAccounts`, { group: account.group.name })
-          : `${t.t(`Project.accountHelp`, { name: projectLabel(project) })} ${
-            t.t(`Project.groupAccounts`, { group: account.group.name })
-          }`}
-      </p>
-      {footer}
-    </div>
+    </ScreenForm>
   )
 }
 

@@ -141,6 +141,12 @@ Deno.test(`engine:settings group move-account moves the account with its project
         ('shop', 'neatsoft', ${personal}, ${owner}),
         ('ringmaster', 'neatsoft', ${personal}, ${owner}),
         ('seed', 'personal', ${personal}, ${owner})`
+    await sql`
+      INSERT INTO projects_added (name, repo) VALUES
+        ('shop', 'acme/shop'), ('ringmaster', 'acme/ringmaster'), ('seed', 'acme/seed')`
+    await sql`
+      INSERT INTO queue_projects (project, shadow, updated_at) VALUES
+        ('shop', false, now()), ('ringmaster', false, now()), ('seed', false, now())`
 
     const moved = output<{ outcome: string; change: unknown }>(
       await run(sql, `group move-account neatsoft NeatSoft`),
@@ -151,38 +157,50 @@ Deno.test(`engine:settings group move-account moves the account with its project
         account: `neatsoft`,
         group: neatsoft,
         previous: personal,
-        projects: [`ringmaster`, `shop`],
       },
     })
+    // Moving the account leaves its previously linked projects in their original group.
     expect(await sql`SELECT project, account, group_id FROM project_accounts ORDER BY project`)
       .toEqual([
-        { project: `ringmaster`, account: `neatsoft`, group_id: neatsoft },
+        { project: `ringmaster`, account: `neatsoft`, group_id: personal },
         { project: `seed`, account: `personal`, group_id: personal },
-        { project: `shop`, account: `neatsoft`, group_id: neatsoft },
+        { project: `shop`, account: `neatsoft`, group_id: personal },
       ])
-    // No project is on an account of another group.
-    expect(
-      await sql`
-        SELECT p.project FROM project_accounts p JOIN account_groups a ON a.account = p.account
-         WHERE a.group_id <> p.group_id`,
-    ).toEqual([])
     expect([await count(sql, `account.group_set`), await count(sql, `project.group_set`)])
-      .toEqual([1, 2])
+      .toEqual([1, 0])
 
     const again = output<{ outcome: string }>(
       await run(sql, `group move-account neatsoft NeatSoft`),
     )
     expect(again.outcome).toBe(`unchanged`)
     expect([await count(sql, `account.group_set`), await count(sql, `project.group_set`)])
-      .toEqual([1, 2])
+      .toEqual([1, 0])
+
+    const empty = output<{ group: { id: string } }>(await run(sql, `group create Sandbox`))
+      .group.id
+    // Move a project independently to an empty live group (no account required).
+    const movedProject = output<{ outcome: string; change: unknown }>(
+      await run(sql, `group move-project shop Sandbox`),
+    )
+    expect(movedProject).toEqual({
+      outcome: `set`,
+      change: { name: `shop`, group: empty, previous: personal },
+    })
+    expect([await count(sql, `account.group_set`), await count(sql, `project.group_set`)])
+      .toEqual([1, 1])
 
     const read = output<{ groups: { name: string; accounts: string[]; projects: string[] }[] }>(
       await run(sql, ``),
     )
     expect(read.groups.map(({ name, accounts, projects }) => [name, accounts, projects])).toEqual([
-      [`NeatSoft`, [`neatsoft`], [`ringmaster`, `shop`]],
-      [`Personal`, [`personal`], [`seed`]],
+      [`NeatSoft`, [`neatsoft`], []],
+      [`Personal`, [`personal`], [`ringmaster`, `seed`]],
+      [`Sandbox`, [], [`shop`]],
     ])
+
+    const refused = await run(sql, `set account personal --project shop`)
+    expect(refused.code).toBe(1)
+    expect((refused.body as { error: string }).error).toContain(`unknown setting "account"`)
 
     const unknown = await run(sql, `group move-account nobody NeatSoft`)
     expect(unknown.code).toBe(1)

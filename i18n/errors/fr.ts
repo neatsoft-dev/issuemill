@@ -261,23 +261,16 @@ export default {
     "Choisissez un compte : minuscules, chiffres et tirets, jusqu’à 40 caractères. Rien n’a été enregistré.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":
     "Ce compte n’est pas connecté sur cette machine. Lancez d’abord claude-as <account> --setup. Rien n’a été enregistré.",
-  "Reason.ACCOUNT_CHANGED":
-    "Le compte a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
-  "Reason.GROUP_INVALID": "Choisissez un groupe et l'un de ses comptes. Rien n'a été enregistré.",
+  "Reason.GROUP_INVALID":
+    "Choisissez un groupe. Pour déplacer un compte, choisissez aussi le compte. Rien n'a été enregistré.",
   "Reason.GROUP_CHANGED":
     "Le groupe a changé depuis que vous avez ouvert cette page. Rien n'a été enregistré.",
   "Reason.GROUP_LIMIT_INVALID":
     "Choisissez un groupe et un nombre entier de dollars, 0 ou plus. Rien n’a été enregistré.",
   "Reason.GROUP_LIMIT_CHANGED":
     "La limite quotidienne du groupe a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
-  "Reason.ACCOUNT_OTHER_GROUP":
-    "Ce compte appartient à un autre groupe que le projet. Choisissez un compte de son groupe. Rien n'a été enregistré.",
   "Reason.ACCOUNT_NO_GROUP":
     "Ce compte n'appartient encore à aucun groupe. Attribuez-le d'abord à un groupe dans Limits. Rien n'a été enregistré.",
-  "Reason.PROJECT_NO_GROUP":
-    "Ce projet n'appartient encore à aucun groupe. Placez-le d'abord sur un compte d'un groupe. Rien n'a été enregistré.",
-  "Reason.ACCOUNT_IN_USE":
-    "Un projet tourne encore sur ce compte. Passez d'abord ce projet sur un autre compte. Rien n'a été enregistré.",
   "Reason.PERIOD_NOT_OFFERED":
     "Ce forfait n’est pas proposé pour cette période de facturation. Choisissez l’autre.",
   "Reason.PERSONAL_PLAN_EXISTS": "Vous avez déjà un forfait personnel.",

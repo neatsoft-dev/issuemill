@@ -3491,15 +3491,27 @@ export default {
   },
   "Project.raised": "Das Tageslimit seiner Gruppe gilt weiterhin.",
   "Project.undo": "Rückgängig",
-  "Project.account": "Konto",
-  "Project.accountHelp":
-    "Läufe in {name} melden sich mit diesem Konto an und werden auf sein Sitzungs- und Wochenlimit angerechnet.",
-  "Project.accountOffline": "Verbinde dich, um das Konto zu ändern.",
-  "Project.accountFailed":
-    "Das Konto konnte nicht geändert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
-  "Project.accountSet": "Konto auf {name} gesetzt.",
-  "Project.accountNext":
-    "Aktuelle Läufe behalten ihr Konto. Der nächste Lauf meldet sich mit diesem an.",
+  "Project.group": "Gruppe",
+  "Project.groupNoAccountsTag": "keine Konten",
+  "Project.groupHelp":
+    "Läufe in {name} nutzen die Konten dieser Gruppe und zählen gegen ihr Tageslimit. Wähle eine andere Gruppe und bestätige zum Verschieben.",
+  "Project.groupHelpOnly":
+    "Läufe in {name} nutzen die Konten dieser Gruppe und zählen gegen ihr Tageslimit. Du gehörst keiner anderen aktiven Gruppe an.",
+  "Project.groupOffline": "Verbinde dich, um die Gruppe zu ändern.",
+  "Project.groupFailed":
+    "Die Gruppe konnte nicht geändert werden. Prüfe deine Verbindung und versuche es erneut.",
+  "Project.groupSet": "Projekt nach {group} verschoben.",
+  "Project.groupNext":
+    "Laufende Läufe werden beendet. Neue Läufe nutzen die Konten und das Tageslimit dieser Gruppe.",
+  "Project.noGroupBody":
+    "Es startet kein Lauf dieses Projekts, bis du es in eine aktive Gruppe verschiebst.",
+  "Project.noGroupHelp":
+    "Wähle eine Gruppe und bestätige, um {name} zu verschieben. Leere Gruppen sind erlaubt, aber Läufe warten auf ein angemeldetes Konto.",
+  "Project.groupApply": "Nach {group} verschieben",
+  "Project.groupDeletedBody":
+    "Es startet kein Lauf dieses Projekts, bis du es in eine aktive Gruppe verschiebst oder {name} wiederherstellst.",
+  "Project.noGroupNone":
+    "Du gehörst keiner aktiven Gruppe an. Erstelle oder tritt zuerst einer Gruppe bei und verschiebe dieses Projekt dann dorthin.",
   "Project.review": "Tägliche Prüfung",
   "Project.reviewOn": "An",
   "Project.reviewOff": "Aus",
@@ -3512,24 +3524,9 @@ export default {
     "Die tägliche Prüfung konnte nicht geändert werden. Prüfe deine Verbindung und versuche es dann noch einmal.",
   "Project.reviewSetOn": "Tägliche Prüfung an.",
   "Project.reviewSetOff": "Tägliche Prüfung aus.",
-  "Project.noSignInTitle": "Keine Anmeldung für das Konto {name}",
-  "Project.noSignInBody":
-    "Kein Lauf dieses Projekts startet, bis du auf diesem Rechner claude-as {name} --setup ausführst oder ein anderes Konto wählst.",
-  "Project.groupAccounts": "In der Gruppe {group}. Nur ihre Konten stehen zur Auswahl.",
-  "Project.groupNoAccounts":
-    "In der Gruppe {group}, die kein Konto mit Anmeldung hat. Weise ihr unter Limits eines zu.",
   "Project.notStartingTitle": "Kein Lauf dieses Projekts startet",
   "Project.noGroupTitle": "Dieses Projekt gehört zu keiner Gruppe",
-  "Project.noGroupBody":
-    "Kein Lauf startet, bis es ein Konto hat. Wähle eines und bestätige: Das Projekt kommt dann in die Gruppe dieses Kontos.",
-  "Project.groupApply": "In {group} verschieben",
-  "Project.groupApplyNone": "Wähle zuerst ein Konto",
   "Project.groupDeletedTitle": "Die Gruppe {name} wurde gelöscht",
-  "Project.groupDeletedBody":
-    "Kein Lauf dieses Projekts startet, bis du es unten in eine Gruppe verschiebst oder {name} wiederherstellst.",
-  "Project.noGroupNone":
-    "Keine deiner Gruppen hat ein Konto mit Anmeldung. Weise zuerst unter Limits eines zu.",
-  "Project.groupSet": "Projekt nach {group} verschoben.",
   "Project.queuePartial": "{shown} von {total} offenen Issues werden angezeigt.",
   "Project.queueTitle": {
     "one": "Warteschlange · {count}",

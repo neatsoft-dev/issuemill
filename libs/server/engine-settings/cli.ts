@@ -8,8 +8,9 @@
  *   `merge-on-green`, `merge-all`, `manual-only`, `restart-main`, `approval-checks`, `trunk-check`
  *   and `command` take none). `--until` ends a `pause` or an
  *   `account-pause`;
- * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
- *   moves an account with every project on it into a group.
+ * - `group create <name>` makes a group the owner owns, `group move-account <account> <group>`
+ *   moves an account into a group, and `group move-project <project> <group>` moves a project into
+ *   a group.
  *
  * A set checks its value with the API's body and refuses with the API's messages, and the setter
  * writes the same row, audit row and change notice as a set from the page. A per-project set on
@@ -23,15 +24,14 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import {
   ACCOUNT_COMMAND_MAX,
-  AccountBody,
   AccountCommand,
-  accountOf,
   CeilingBody,
   commandArgv,
   EngineError,
   type EngineFixedCode,
   GroupLimitBody,
   GroupPauseBody,
+  type GroupRef,
   LeadLimitBody,
   type LoadLimits,
   LoadLimitsBody,
@@ -63,13 +63,7 @@ import {
   readActivePause,
   readOwnProjects,
 } from "@server/engine-queue/+lib.ts"
-import {
-  readAccountProviders,
-  readOfferedAccounts,
-  readProjectAccounts,
-  type SetAccountOutcome,
-  setProjectAccount,
-} from "./account.ts"
+import { readAccountProviders, readOfferedAccounts } from "./account.ts"
 import {
   type AccountCommandChange,
   readAccountCommands,
@@ -86,11 +80,14 @@ import type { ProjectActor } from "./add-project.ts"
 import {
   createGroup,
   type CreateGroupOutcome,
+  moveAccount,
   type MoveAccountOutcome,
-  moveAccountWithProjects,
   readGroupSummaries,
+  readProjectGroups,
   setGroupLimit,
   type SetGroupLimitOutcome,
+  setProjectGroup,
+  type SetProjectGroupOutcome,
 } from "./groups.ts"
 import { readCeiling, setCeiling, type SetCeilingOutcome } from "./ceiling.ts"
 import { readLeadLimit, setLeadLimit, type SetLeadLimitOutcome } from "./lead-limit.ts"
@@ -124,8 +121,8 @@ export interface ProjectSettings {
   /** Why the project is stopped; `null` when it is not. */
   stop: string | null
   leadLimit: number
-  /** Its account; `null` when it has none, so it belongs to no group and runs nothing. */
-  account: string | null
+  /** Its live group; `null` when it belongs to no group or its group is deleted. */
+  group: GroupRef | null
 }
 
 /** One account's last usage reading and how old it is. */
@@ -230,12 +227,6 @@ export interface SettingsStore {
     expected: number,
     actor: ProjectActor,
   ): Promise<SetLeadLimitOutcome>
-  setProjectAccount(
-    project: string,
-    value: string,
-    expected: string,
-    actor: ProjectActor,
-  ): Promise<SetAccountOutcome>
   /** Sets `account`'s command, or clears it with `null`. */
   setAccountCommand(
     account: string,
@@ -269,8 +260,15 @@ export interface SettingsStore {
   ): Promise<SetGroupPauseOutcome>
   /** Makes group `name` owned by `ownerId`, or answers the live one of that name. */
   createGroup(name: string, ownerId: number, requestId: string): Promise<CreateGroupOutcome>
-  /** Moves `account` and every project on it into `group`, by id. */
+  /** Moves `account` into `group`, by id. */
   moveAccount(account: string, group: string, actor: ProjectActor): Promise<MoveAccountOutcome>
+  /** Moves `project` into `group`, by id, when its group now is `expected`. */
+  moveProject(
+    project: string,
+    group: string,
+    expected: string | null,
+    actor: ProjectActor,
+  ): Promise<SetProjectGroupOutcome>
 }
 
 /** What the command needs. */
@@ -303,11 +301,12 @@ export type SettingsAction =
   }
   | { create: string }
   | { move: { account: string; group: string } }
+  | { moveProject: { project: string; group: string } }
   | { refused: string }
 
 const USAGE = `usage: engine:settings [set <name> <value> [--project <name>] [--group <name>] ` +
   `[--account <name>] [--until <time>] | group create <name> | ` +
-  `group move-account <account> <group>]`
+  `group move-account <account> <group> | group move-project <project> <group>]`
 
 /**
  * Reads the arguments: none is a read, `set` a change, `group` a group command. Flags take the
@@ -322,6 +321,9 @@ export function settingsAction(args: readonly string[]): SettingsAction {
     if (args[1] === `create` && args.length > 2) return { create: args.slice(2).join(` `) }
     if (args[1] === `move-account` && args.length > 3) {
       return { move: { account: args[2], group: args.slice(3).join(` `) } }
+    }
+    if (args[1] === `move-project` && args.length > 3) {
+      return { moveProject: { project: args[2], group: args.slice(3).join(` `) } }
     }
     return { refused: USAGE }
   }
@@ -574,32 +576,6 @@ export const SETTINGS: Record<string, Setting> = {
       return result.change
     },
   },
-  account: {
-    perProject: true,
-    async set({ store, state, value, project, actor }) {
-      const expected = projectIn(state, project).account
-      // A project with no account belongs to no group; it gets one by a move, not here.
-      if (expected === null) throw new EngineError(`PROJECT_NO_GROUP`)
-      const payload = { value, expected }
-      const body = checked(AccountBody, payload, `ACCOUNT_INVALID`)
-      const result = await store.setProjectAccount(project, body.value, body.expected, actor)
-      switch (result.outcome) {
-        case `set`:
-        case `unchanged`:
-          return result.change
-        case `not_found`:
-          throw new EngineError(`PROJECT_NOT_FOUND`)
-        case `no_group`:
-          throw new EngineError(`PROJECT_NO_GROUP`)
-        case `changed`:
-          throw new EngineError(`ACCOUNT_CHANGED`, result.current)
-        case `other_group`:
-          throw new EngineError(`ACCOUNT_OTHER_GROUP`)
-        case `not_offered`:
-          throw new EngineError(`ACCOUNT_NOT_SIGNED_IN`)
-      }
-    },
-  },
   command: {
     perProject: false,
     perAccount: true,
@@ -731,7 +707,7 @@ async function create(deps: SettingsCliDeps, text: string): Promise<SettingsCliO
   return { code: 0, body: { success: true, output: result } }
 }
 
-/** `group move-account <account> <group>`: the account and its projects in the group. */
+/** `group move-account <account> <group>`: moves only the account into the group. */
 async function move(
   deps: SettingsCliDeps,
   account: string,
@@ -748,6 +724,42 @@ async function move(
   }
   if (result.outcome === `group_not_found`) return fail(new EngineError(`GROUP_NOT_FOUND`).message)
   return { code: 0, body: { success: true, output: result } }
+}
+
+/** `group move-project <project> <group>`: moves only the project into the group. */
+async function moveProject(
+  deps: SettingsCliDeps,
+  project: string,
+  name: string,
+  now: Date,
+): Promise<SettingsCliOutcome> {
+  const userId = await deps.store.owner()
+  if (userId === null) return fail(NO_OWNER)
+  const state = await deps.store.read(now)
+  const group = findGroup(state, name)
+  if (typeof group === `string`) return fail(group)
+  const found = state.projects.find((one) => one.name === project || one.repo === project)
+  if (!found) {
+    const known = state.projects.map((one) => one.name).join(`, `)
+    return fail(`unknown project "${project}"; one of: ${known}`)
+  }
+  const alias = await aliasRefusal(deps, state.projects, found)
+  if (alias !== null) return fail(alias)
+  const result = await deps.store.moveProject(found.name, group.id, found.group?.id ?? null, {
+    userId,
+    requestId: uuidV7(),
+  })
+  switch (result.outcome) {
+    case `set`:
+    case `unchanged`:
+      return { code: 0, body: { success: true, output: result } }
+    case `not_found`:
+      return fail(new EngineError(`PROJECT_NOT_FOUND`).message, `PROJECT_NOT_FOUND`)
+    case `group_not_found`:
+      return fail(new EngineError(`GROUP_NOT_FOUND`).message, `GROUP_NOT_FOUND`)
+    case `changed`:
+      return fail(new EngineError(`GROUP_CHANGED`, result.current).message, `GROUP_CHANGED`)
+  }
 }
 
 const NO_OWNER = `no live administrator to act as: make one with operator:create`
@@ -774,6 +786,9 @@ export async function main(
   }
   if (`create` in action) return await create(deps, action.create)
   if (`move` in action) return await move(deps, action.move.account, action.move.group, now)
+  if (`moveProject` in action) {
+    return await moveProject(deps, action.moveProject.project, action.moveProject.group, now)
+  }
   const { name, value, project, group, account, until } = action.set
   if (name === `budget`) return fail(NO_BUDGET)
   const setting = Object.hasOwn(SETTINGS, name) ? SETTINGS[name] : undefined
@@ -852,7 +867,7 @@ async function aliasRefusal(
 async function readProjects(sql: postgres.Sql): Promise<ProjectSettings[]> {
   const names = await readProjectNames(sql)
   const repos = new Map((await readOwnProjects(sql)).map((row) => [row.name, row.repo]))
-  const accounts = await readProjectAccounts(sql)
+  const groups = await readProjectGroups(sql)
   const projects: ProjectSettings[] = []
   for (const name of [...names].sort()) {
     projects.push({
@@ -863,7 +878,7 @@ async function readProjects(sql: postgres.Sql): Promise<ProjectSettings[]> {
       checks: await readProjectChecks(sql, name),
       stop: await readProjectStop(sql, name),
       leadLimit: await readLeadLimit(sql, name),
-      account: accountOf(accounts, name),
+      group: groups.get(name)?.group ?? null,
     })
   }
   return projects
@@ -959,9 +974,6 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
       setProjectStop(sql, project, value, expected, actor),
     setLeadLimit: (project, value, expected, actor) =>
       setLeadLimit(sql, project, value, expected, actor),
-    setProjectAccount: (project, value, expected, actor) =>
-      // The command line runs on the host as the owner, who sees every group.
-      setProjectAccount(sql, project, value, expected, actor, null),
     setAccountCommand: (account, value, actor) => setAccountCommand(sql, account, value, actor),
     setAccountPause: (account, value, expected, actor, until, now) =>
       setAccountPause(sql, account, value, expected, actor, until, now),
@@ -970,6 +982,8 @@ export function sqlSettingsStore(sql: postgres.Sql): SettingsStore {
     setGroupPause: (group, value, expected, actor, until, now) =>
       setGroupPause(sql, group, value, expected, actor, until, now),
     createGroup: (name, ownerId, requestId) => createGroup(sql, name, ownerId, requestId),
-    moveAccount: (account, group, actor) => moveAccountWithProjects(sql, account, group, actor),
+    moveAccount: (account, group, actor) => moveAccount(sql, account, group, actor),
+    moveProject: (project, group, expected, actor) =>
+      setProjectGroup(sql, project, group, expected, actor, null),
   }
 }

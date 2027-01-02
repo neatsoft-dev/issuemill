@@ -21,7 +21,6 @@ import {
   ownerRepo,
   type ProjectGroup,
   readGroupChoices,
-  readOfferedAccounts,
   readProjectBinding,
   readProjectGroups,
   readRunAccount,
@@ -232,13 +231,12 @@ async function readAccount(
   now: Date,
 ): Promise<ProjectAccount> {
   const own = (await readProjectGroups(db)).get(project) ?? null
-  const signedIn = await readOfferedAccounts(db)
   const groups = await readGroupChoices(db, scope)
   const choice = groups.find((group) => group.id === own?.group.id)
   const signIn = await readRunAccount(db, project, { now })
   return {
-    name: own?.account ?? null,
-    signedIn: own !== null && own.account !== null && signedIn.includes(own.account),
+    name: null,
+    signedIn: false,
     group: own?.group ?? null,
     deletedGroup: (await readProjectBinding(db, project))?.deletedGroup ?? null,
     offered: choice?.accounts ?? [],

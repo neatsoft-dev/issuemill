@@ -3595,17 +3595,15 @@ CREATE TABLE account_groups (
 );
 CREATE INDEX idx_account_groups_group ON account_groups (group_id);
 
--- The Claude account and group of each project (docs/engine-projects.md, "Set the account"); a
+-- The group (and legacy account column) of each project (docs/engine-projects.md, "Groups"); a
 -- project without a row belongs to no group and runs nothing. The engine places its runs by the
--- group alone; the account, when there is one, is one of its group's.
+-- group alone; projects and accounts move independently between groups.
 CREATE TABLE project_accounts (
     project TEXT PRIMARY KEY,
     account TEXT CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
     updated_by INT4 NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
     group_id UUID NOT NULL,
-    CONSTRAINT project_accounts_account_group_fkey FOREIGN KEY (account, group_id)
-        REFERENCES account_groups (account, group_id) ON DELETE CASCADE,
     CONSTRAINT project_accounts_group_id_fkey FOREIGN KEY (group_id)
         REFERENCES groups (id) ON DELETE CASCADE
 );

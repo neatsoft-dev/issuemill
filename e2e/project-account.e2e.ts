@@ -6,8 +6,9 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
 import { submitProject } from "./fixtures/add-project.ts"
 
 /**
- * The account of a project's page (`/projects/:name`, docs/engine-project-page.md): focus stays on
- * the checked account chip after two fast arrows, after Undo, and after a refused change.
+ * The group control on a project's page (`/projects/:name`, docs/engine-projects.md):
+ * arrow keys alone save nothing, the confirm button moves the project (including to an empty live
+ * group), and a 409 GROUP_CHANGED refreshes and clears the pick.
  */
 
 const appBase = "http://app.localhost"
@@ -20,130 +21,97 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
   expect.soft(response.status(), await response.text()).toBe(200)
 }
 
-test.describe("a project's account", () => {
-  // spy4x/issuemill#1045
-  test("focus stays on the checked account chip after two fast arrows, after Undo and after a conflict", async ({ page, request }) => {
+async function createGroup(request: APIRequestContext, name: string): Promise<string> {
+  const response = await request.post(`${appBase}/api/call/group.create`, {
+    headers: { "idempotency-key": uuidV7() },
+    data: { name },
+  })
+  expect(response.ok(), await response.text()).toBe(true)
+  const body = await response.json() as { result: { id: string } }
+  return body.result.id
+}
+
+test.describe("a project's group", () => {
+  test("moves between permitted live groups including empty ones only on confirm, and handles 409", async ({ page, request }) => {
     test.setTimeout(90_000)
-    const email = `e2e-project-account-${uuidV7().slice(-8)}@example.com`
+    const email = `e2e-project-group-${uuidV7().slice(-8)}@example.com`
     const name = `e2e-${uuidV7().slice(-8)}`
-    // Sorted, so the arrow keys walk them in this order.
-    const id = uuidV7().slice(-8)
-    const [first, second, third] = [`a`, `b`, `c`].map((end) => `e2e-${id}-${end}`)
+    const account = `e2e-${uuidV7().slice(-8)}-a`
+    const emptyName = `Sandbox-${uuidV7().slice(-6)}`
     try {
       await signUpAdmin(request, email)
-      // Each account goes to this admin's oldest group, so the project is offered all three.
-      for (const account of [first, second, third]) {
-        const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
-          data: { name, account, login: email },
-        })
-        expect(checkout.ok(), await checkout.text()).toBe(true)
-      }
-      // The first account command is held until `release`. With `conflict` set, the next one plays
-      // a change made in another tab: the server gets the same command for `current` instead, and
-      // once it lands, the page gets the server's 409 frame, so a later read agrees with it.
-      let hold = false
-      let release: (() => void) | null = null
-      let conflict: { message: string; current: string } | null = null
-      let elsewhere: { id: string; answer: string } | null = null
-      // The kind of the server's answer to the other tab's change: `server.result` once it landed.
-      let otherTab: string | null = null
+      const checkout = await request.post(`${appBase}/api/test/engine-checkout`, {
+        data: { name, account, login: email },
+      })
+      expect(checkout.ok(), await checkout.text()).toBe(true)
+
+      let sent = 0
+      let conflict = false
       await page.routeWebSocket(/\/api\/ws$/, (route) => {
         const server = route.connectToServer()
-        server.onMessage((frame) => {
-          const message = JSON.parse(String(frame))
-          if (elsewhere === null || message.requestId !== elsewhere.id) return route.send(frame)
-          otherTab = message.kind
-          route.send(elsewhere.answer)
-          elsewhere = null
-        })
+        server.onMessage((frame) => route.send(frame))
         route.onMessage((frame) => {
           const message = JSON.parse(String(frame))
-          if (message.kind !== "client.command" || message.name !== "engine.project.account") {
-            server.send(frame)
-          } else if (conflict !== null) {
-            const other = {
-              ...message,
-              id: uuidV7(),
-              idempotencyKey: uuidV7(),
-              payload: { ...message.payload, value: conflict.current },
-            }
-            elsewhere = {
-              id: other.id,
-              answer: JSON.stringify({
+          if (message.kind === "client.command" && message.name === "engine.project.group") {
+            sent++
+            if (conflict) {
+              conflict = false
+              route.send(JSON.stringify({
                 kind: "server.error",
                 requestId: message.id,
                 code: "conflict",
-                message: conflict.message,
-                details: { code: "ACCOUNT_CHANGED", current: conflict.current },
-                reason: "ACCOUNT_CHANGED",
-              }),
+                message: "The group changed since you opened this page. Nothing was saved.",
+                details: { code: "GROUP_CHANGED", current: null },
+                reason: "GROUP_CHANGED",
+              }))
+              return
             }
-            conflict = null
-            server.send(JSON.stringify(other))
-          } else if (hold) {
-            hold = false
-            release = () => server.send(frame)
-          } else {
-            server.send(frame)
           }
+          server.send(frame)
         })
       })
+
       await signIn(page, email, password)
+      const emptyId = await createGroup(page.request, emptyName)
       await gotoApp(page, `/projects/new`, page.locator("[data-e2e=project-add-name]"))
       await page.locator("[data-e2e=project-add-name]").fill(name)
-      // The chip's label covers its input, so a click would land on the label; Space picks it.
-      await page.locator(`[data-e2e=project-add-account-${first}]`).focus()
+      await page.locator(`[data-e2e=project-add-account-${account}]`).focus()
       await page.keyboard.press("Space")
-      await expect(page.locator(`[data-e2e=project-add-account-${first}]`)).toBeChecked()
+      await expect(page.locator(`[data-e2e=project-add-account-${account}]`)).toBeChecked()
       await submitProject(page, name)
-      const chip = (account: string) => page.locator(`[data-e2e=project-account-${account}]`)
-      const checked = page.locator(`[data-e2e=project-account] input:checked`)
-      await expect(chip(third)).toBeVisible()
-      await expect(chip(first)).toBeChecked()
 
-      // Two fast arrows: the second lands while the first save is on its way, which refuses it.
-      hold = true
-      await chip(first).focus()
-      await page.keyboard.press("ArrowRight")
-      await expect.poll(() => release !== null).toBe(true)
-      await page.keyboard.press("ArrowRight")
-      await expect(chip(third)).toBeFocused()
-      release!()
-      const toast = page.locator("[data-e2e=account-toast]")
-      await expect(toast).toContainText(`Account set to ${second}`)
-      await expect(chip(second)).toBeChecked()
-      await expect(checked).toBeFocused()
+      const emptyChip = page.locator(`[data-e2e=project-group-${emptyId}]`)
+      const apply = page.locator(`[data-e2e=project-group-apply]`)
+      await expect(emptyChip).toBeVisible()
+      await expect(emptyChip.locator("..")).toContainText("no accounts")
+      await expect(apply).toHaveCount(0)
 
-      // Undo with the mouse: the toast hands focus back to the chip it came from, which the save
-      // leaves unchecked, so it moves on to the checked one.
-      await page.locator("[data-e2e=account-undo]").click()
-      await expect(toast).toContainText(`Account set to ${first}`)
-      await expect(chip(first)).toBeChecked()
-      await expect(chip(first)).toBeFocused()
-
-      // Undo from the keyboard.
+      // Arrow keys / picking alone save nothing.
+      const checked = page.locator(`[data-e2e=project-group] input:checked`)
+      await checked.focus()
       await page.keyboard.press("ArrowRight")
-      await expect(toast).toContainText(`Account set to ${second}`)
-      await page.locator("[data-e2e=account-undo]").focus()
-      await page.keyboard.press("Enter")
-      await expect(toast).toContainText(`Account set to ${first}`)
-      await expect(chip(first)).toBeChecked()
-      await expect(chip(first)).toBeFocused()
+      await expect(apply).toBeVisible()
+      expect(sent).toBe(0)
 
-      // A 409, in the server's frame: the account changed elsewhere meanwhile, so the page checks
-      // the account now and says why, in the words of the refusal's reason (`errorText`).
-      conflict = {
-        message:
-          `The account changed since you opened this page. It's now ${third}. Nothing was saved.`,
-        current: third,
-      }
-      await page.keyboard.press("ArrowRight")
-      await expect(page.locator("[data-e2e=account-message]")).toHaveText(
-        "The account changed since you opened this page. Nothing was saved.",
+      // Conflict clears the pick and shows the error message.
+      conflict = true
+      await emptyChip.focus()
+      await page.keyboard.press("Space")
+      await apply.click()
+      await expect(page.locator("[data-e2e=group-message]")).toContainText(
+        "The group changed since you opened this page. Nothing was saved.",
       )
-      expect(otherTab, `the other tab's change`).toBe("server.result")
-      await expect(chip(third)).toBeChecked()
-      await expect(chip(third)).toBeFocused()
+      await expect(apply).toHaveCount(0)
+
+      // Confirming moves the project to the empty live group and shows the wait notice.
+      await emptyChip.focus()
+      await page.keyboard.press("Space")
+      await expect(apply).toContainText(`Move to ${emptyName}`)
+      await apply.click()
+      await expect(page.locator("[data-e2e=group-toast]")).toContainText(
+        `Project moved to ${emptyName}`,
+      )
+      await expect(page.locator("[data-e2e=project-account-problem]")).toBeVisible()
     } finally {
       await cleanup(request, email)
     }

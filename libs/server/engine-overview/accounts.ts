@@ -1,6 +1,5 @@
 import type postgres from "postgres"
 import {
-  accountOf,
   type AccountUsage,
   accountWeek,
   DEFAULT_ACCOUNT,
@@ -9,9 +8,14 @@ import {
   signInHold,
 } from "@domain/engine"
 import { ownUsage, readAccountHolds } from "@server/engine-queue/+lib.ts"
-import { readAccountProviders, readProjectAccounts } from "@server/engine-settings/account.ts"
+import { readAccountProviders } from "@server/engine-settings/account.ts"
 import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
-import { type GroupScope, inScope, readAccountGroups } from "@server/engine-settings/groups.ts"
+import {
+  type GroupScope,
+  inScope,
+  readAccountGroups,
+  readProjectGroups,
+} from "@server/engine-settings/groups.ts"
 import { accountStats, readAccountMerged, readAccountRuns } from "./account-stats.ts"
 import { EMPTY_PROJECT_ALIASES, type ProjectAliases } from "./project-aliases.ts"
 
@@ -32,9 +36,9 @@ export async function readAccountUsage(
   names: readonly string[],
   now: Date,
   scope: GroupScope | null = null,
-  aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
+  _aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
 ): Promise<AccountUsage[]> {
-  const accounts = await readProjectAccounts(db)
+  const projectGroups = await readProjectGroups(db)
   const groups = await readAccountGroups(db)
   const providers = await readAccountProviders(db)
   const offered = new Set(providers.keys())
@@ -59,16 +63,13 @@ export async function readAccountUsage(
   )
   const holds = await readAccountHolds(db)
   const pauses = await readAccountPauses(db, now)
-  const used = names.flatMap((project) => accountOf(accounts, project) ?? [])
-  const all = new Set([DEFAULT_ACCOUNT, ...offered, ...used, ...groups.keys(), ...pauses.keys()])
+  const all = new Set([DEFAULT_ACCOUNT, ...offered, ...groups.keys(), ...pauses.keys()])
   const seen = [...all].filter((name) => inScope(scope, groups.get(name)?.id ?? null))
   const runs = await readAccountRuns(db, now)
   const stats = accountStats(
     seen,
     runs,
-    accounts,
     await readAccountMerged(db, now),
-    aliases.ownerOf,
   )
   return seen.sort().map((name) => {
     const row = usage.get(name)
@@ -84,12 +85,15 @@ export async function readAccountUsage(
       ? { until: held.until.toISOString(), failures: held.failures, signIn: held.signIn }
       : null
     const paused = pauses.get(name)
+    const group = groups.get(name) ?? null
     return {
       name,
       signedIn: offered.has(name),
       ...(providers.has(name) ? { provider: providers.get(name)! } : {}),
-      group: groups.get(name) ?? null,
-      projects: names.filter((project) => accountOf(accounts, project) === name),
+      group,
+      projects: group
+        ? names.filter((project) => projectGroups.get(project)?.group.id === group.id)
+        : [],
       usage: row && fresh
         ? {
           ...fresh,

@@ -241,21 +241,15 @@ export default {
     "Escolha uma conta: letras minúsculas, dígitos e hifens, até 40 caracteres. Nada foi salvo.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":
     "Esta conta não está conectada nesta máquina. Rode claude-as <account> --setup primeiro. Nada foi salvo.",
-  "Reason.ACCOUNT_CHANGED": "A conta mudou desde que você abriu esta página. Nada foi salvo.",
-  "Reason.GROUP_INVALID": "Escolha um grupo e uma das contas dele. Nada foi salvo.",
+  "Reason.GROUP_INVALID":
+    "Escolha um grupo. Ao mover uma conta, escolha a conta também. Nada foi salvo.",
   "Reason.GROUP_CHANGED": "O grupo mudou desde que você abriu esta página. Nada foi salvo.",
   "Reason.GROUP_LIMIT_INVALID":
     "Escolha um grupo e um valor inteiro em dólares, 0 ou mais. Nada foi salvo.",
   "Reason.GROUP_LIMIT_CHANGED":
     "O limite diário do grupo mudou desde que você abriu esta página. Nada foi salvo.",
-  "Reason.ACCOUNT_OTHER_GROUP":
-    "Esta conta pertence a outro grupo que não o do projeto. Escolha uma conta do grupo dele. Nada foi salvo.",
   "Reason.ACCOUNT_NO_GROUP":
     "Esta conta ainda não pertence a nenhum grupo. Atribua-a primeiro a um grupo em Limits. Nada foi salvo.",
-  "Reason.PROJECT_NO_GROUP":
-    "Este projeto ainda não pertence a nenhum grupo. Coloque-o primeiro em uma conta de um grupo. Nada foi salvo.",
-  "Reason.ACCOUNT_IN_USE":
-    "Um projeto ainda roda nesta conta. Mude esse projeto para outra conta primeiro. Nada foi salvo.",
   "Reason.PERIOD_NOT_OFFERED":
     "Este plano não é vendido nesse período de cobrança. Escolha o outro.",
   "Reason.PERSONAL_PLAN_EXISTS": "Você já tem um plano pessoal.",

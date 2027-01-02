@@ -234,21 +234,15 @@ export default {
     "Choose an account: lowercase letters, digits and dashes, up to 40 characters. Nothing was saved.",
   "Reason.ACCOUNT_NOT_SIGNED_IN":
     "This account has no sign-in on this machine. Run claude-as <account> --setup first. Nothing was saved.",
-  "Reason.ACCOUNT_CHANGED": "The account changed since you opened this page. Nothing was saved.",
-  "Reason.GROUP_INVALID": "Choose a group and one of its accounts. Nothing was saved.",
+  "Reason.GROUP_INVALID":
+    "Choose a group. When moving an account, pick the account too. Nothing was saved.",
   "Reason.GROUP_CHANGED": "The group changed since you opened this page. Nothing was saved.",
   "Reason.GROUP_LIMIT_INVALID":
     "Choose a group and a whole number of dollars, 0 or more. Nothing was saved.",
   "Reason.GROUP_LIMIT_CHANGED":
     "The group's daily limit changed since you opened this page. Nothing was saved.",
-  "Reason.ACCOUNT_OTHER_GROUP":
-    "This account belongs to another group than the project. Choose one of its group's accounts. Nothing was saved.",
   "Reason.ACCOUNT_NO_GROUP":
     "This account belongs to no group yet. Assign it to a group on Limits first. Nothing was saved.",
-  "Reason.PROJECT_NO_GROUP":
-    "This project belongs to no group yet. Put it on an account of a group first. Nothing was saved.",
-  "Reason.ACCOUNT_IN_USE":
-    "A project still runs on this account. Move that project to another account first. Nothing was saved.",
   "Reason.PERIOD_NOT_OFFERED":
     "This plan isn't sold for that billing period. Choose the other one.",
   "Reason.PERSONAL_PLAN_EXISTS": "You already have a personal plan.",
