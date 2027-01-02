@@ -96,10 +96,25 @@ function runDurationMs(run: CheckTimeWorkflowRun): number | null {
 
 function scrubError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error)
-  // Collapse whitespace/control characters into a short single-line message.
-  const single = raw.replaceAll(/\s+/g, ` `).trim()
+  // Strip ASCII control characters and collapse whitespace into a short single-line message.
+  // deno-lint-ignore no-control-regex
+  const single = raw.replaceAll(/[\x00-\x1f\x7f]+/g, ` `).replaceAll(/\s+/g, ` `).trim()
   if (!single) return `GitHub check read failed`
   return single.length > MAX_ERROR_LENGTH ? `${single.slice(0, MAX_ERROR_LENGTH - 1)}…` : single
+}
+
+function utcDaysInBounds(bounds: WeekBounds): string[] {
+  if (bounds.until.getTime() <= bounds.since.getTime()) return []
+  const days: string[] = []
+  const cursor = new Date(`${bounds.since.toISOString().slice(0, 10)}T00:00:00.000Z`)
+  const lastDay = new Date(bounds.until.getTime() - 1).toISOString().slice(0, 10)
+  while (true) {
+    const day = cursor.toISOString().slice(0, 10)
+    days.push(day)
+    if (day >= lastDay) break
+    cursor.setUTCDate(cursor.getUTCDate() + 1)
+  }
+  return days
 }
 
 /** Filters workflow runs to completed, non-empty, in-window PR runs with valid timestamps. */
@@ -161,6 +176,7 @@ export function compareWithBaseline(
   const baselineJobs = lowest?.jobMedians
   if (baselineJobs) {
     for (const [job, currentJobMs] of Object.entries(current.jobMedians)) {
+      if (!Object.hasOwn(baselineJobs, job)) continue
       const priorJobMs = baselineJobs[job]
       if (typeof priorJobMs !== `number` || !Number.isFinite(priorJobMs)) continue
       const jobDelta = currentJobMs - priorJobMs
@@ -356,26 +372,42 @@ async function readRepoCheckTimes(
   history: readonly (readonly WeeklyCheckTimeProject[])[],
   signal: AbortSignal,
 ): Promise<WeeklyCheckTimeProject> {
+  const seenIds = new Set<number>()
   const allRuns: CheckTimeWorkflowRun[] = []
-  for (let page = 1; page <= MAX_RUN_PAGES; page++) {
-    const url =
-      `repos/${target.repo}/actions/runs?event=pull_request&created=${bounds.weekStart}..${bounds.weekEnd}&per_page=${RUNS_PER_PAGE}&page=${page}`
-    const parsed = await ghJson(
-      exec,
-      [`gh`, `api`, url],
-      signal,
-      `gh api actions/runs`,
-    )
-    const validated = GhWorkflowRunsResponse(parsed)
-    if (validated instanceof type.errors) {
-      throw new Error(`unexpected runs schema: ${validated.summary}`)
+  for (const day of utcDaysInBounds(bounds)) {
+    const dayRuns: CheckTimeWorkflowRun[] = []
+    let totalCount = 0
+    for (let page = 1; page <= MAX_RUN_PAGES; page++) {
+      const url =
+        `repos/${target.repo}/actions/runs?event=pull_request&created=${day}&per_page=${RUNS_PER_PAGE}&page=${page}`
+      const parsed = await ghJson(
+        exec,
+        [`gh`, `api`, url],
+        signal,
+        `gh api actions/runs`,
+      )
+      const validated = GhWorkflowRunsResponse(parsed)
+      if (validated instanceof type.errors) {
+        throw new Error(`unexpected runs schema: ${validated.summary}`)
+      }
+      totalCount = validated.total_count
+      dayRuns.push(...validated.workflow_runs)
+      if (
+        dayRuns.length >= totalCount ||
+        validated.workflow_runs.length < RUNS_PER_PAGE
+      ) {
+        break
+      }
     }
-    allRuns.push(...validated.workflow_runs)
-    if (
-      validated.workflow_runs.length < RUNS_PER_PAGE ||
-      allRuns.length >= validated.total_count
-    ) {
-      break
+    if (dayRuns.length < totalCount) {
+      throw new Error(
+        `gh api actions/runs truncated on ${day}: read ${dayRuns.length} of ${totalCount}`,
+      )
+    }
+    for (const run of dayRuns) {
+      if (seenIds.has(run.id)) continue
+      seenIds.add(run.id)
+      allRuns.push(run)
     }
   }
 

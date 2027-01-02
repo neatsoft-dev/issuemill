@@ -193,6 +193,18 @@ describe(`compareWithBaseline`, () => {
     expect(result.grewMost).toBeNull()
   })
 
+  it(`returns negative deltaMs and deltaPct when current week is faster`, () => {
+    const result = compareWithBaseline(
+      `alpha`,
+      { runCount: 5, medianMs: 3 * MIN, p90Ms: 4 * MIN, waitMs: 0, jobMedians: {} },
+      [priorWeek(`alpha`, 4 * MIN)],
+    )
+    expect(result.baselineMedianMs).toBe(4 * MIN)
+    expect(result.deltaMs).toBe(-MIN)
+    expect(result.deltaPct).toBe(-25)
+    expect(result.slower).toBe(false)
+  })
+
   it(`omits grewMost when job growth is below 0.1 min and tie-breaks alphabetically`, () => {
     const small = compareWithBaseline(
       `alpha`,
@@ -358,5 +370,259 @@ describe(`readWeeklyCheckTimes`, () => {
     )
     expect(alpha.status).toBe(`ok`)
     expect(alpha.medianMs).toBe(5 * MIN)
+  })
+
+  it(`fetches all 1,400 runs across 7 UTC days with per-day pagination`, async () => {
+    const dayPagesFetched: string[] = []
+    const days = [
+      `2026-12-21`,
+      `2026-12-22`,
+      `2026-12-23`,
+      `2026-12-24`,
+      `2026-12-25`,
+      `2026-12-26`,
+      `2026-12-27`,
+    ]
+    const runsByDay = new Map<string, CheckTimeWorkflowRun[]>()
+    let nextId = 1
+    for (let d = 0; d < days.length; d++) {
+      const day = days[d]
+      const durationMs = d < 2 ? 3 * MIN : 9 * MIN // 400 oldest at 3m, 1000 newest at 9m
+      const list: CheckTimeWorkflowRun[] = []
+      for (let i = 0; i < 200; i++) {
+        const hour = String(Math.floor(i / 60)).padStart(2, `0`)
+        const minute = String(i % 60).padStart(2, `0`)
+        const start = `${day}T${hour}:${minute}:00.000Z`
+        list.push(
+          makeRun(nextId++, durationMs, {
+            created_at: start,
+            run_started_at: start,
+            updated_at: new Date(Date.parse(start) + durationMs).toISOString(),
+          }),
+        )
+      }
+      runsByDay.set(day, list)
+    }
+
+    const exec: Exec = (argv) => {
+      const target = argv.join(` `)
+      if (target.includes(`actions/runs?`)) {
+        const url = new URL(`https://api.github.com/${argv[2]}`)
+        const created = url.searchParams.get(`created`) ?? ``
+        const page = Number(url.searchParams.get(`page`) ?? `1`)
+        dayPagesFetched.push(`${created}:p${page}`)
+        const list = runsByDay.get(created) ?? []
+        const slice = list.slice((page - 1) * 100, page * 100)
+        return Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({ total_count: list.length, workflow_runs: slice }),
+          stderr: ``,
+        })
+      }
+      if (target.includes(`graphql`)) {
+        return Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({ data: { repository: {} } }),
+          stderr: ``,
+        })
+      }
+      if (target.includes(`/jobs?`)) {
+        return Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({ jobs: [makeJob(`check`, 3 * MIN, 5_000)] }),
+          stderr: ``,
+        })
+      }
+      return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `unexpected` })
+    }
+
+    const [alpha] = await readWeeklyCheckTimes(
+      exec,
+      [{ project: `alpha`, repo: `acme/alpha` }],
+      BOUNDS,
+      [],
+    )
+    expect(alpha.status).toBe(`ok`)
+    expect(alpha.runCount).toBe(1400)
+    expect(alpha.medianMs).toBe(9 * MIN)
+    expect(dayPagesFetched).toHaveLength(14)
+    for (const day of days) {
+      expect(dayPagesFetched).toContain(`${day}:p1`)
+      expect(dayPagesFetched).toContain(`${day}:p2`)
+    }
+  })
+
+  it(`fails loudly as not_measured when a single day exceeds the page cap`, async () => {
+    const exec: Exec = (argv) => {
+      const target = argv.join(` `)
+      if (target.includes(`actions/runs?`)) {
+        const url = new URL(`https://api.github.com/${argv[2]}`)
+        const created = url.searchParams.get(`created`) ?? ``
+        const page = Number(url.searchParams.get(`page`) ?? `1`)
+        if (created === `2026-12-22`) {
+          const runs = Array.from({ length: 100 }, (_, i) => makeRun((page - 1) * 100 + i + 1, MIN))
+          return Promise.resolve({
+            success: true,
+            code: 0,
+            stdout: JSON.stringify({ total_count: 1200, workflow_runs: runs }),
+            stderr: ``,
+          })
+        }
+        return Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({ total_count: 0, workflow_runs: [] }),
+          stderr: ``,
+        })
+      }
+      return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `unexpected` })
+    }
+
+    const [alpha] = await readWeeklyCheckTimes(
+      exec,
+      [{ project: `alpha`, repo: `acme/alpha` }],
+      BOUNDS,
+      [],
+    )
+    expect(alpha.status).toBe(`not_measured`)
+    expect(alpha.error).toContain(`truncated`)
+    expect(alpha.error).toContain(`2026-12-22`)
+  })
+
+  it(`splits non-UTC week bounds across all overlapping UTC calendar days`, async () => {
+    // Asia/Bangkok (UTC+7): 2026-12-21T00:00+07:00 .. 2026-12-28T00:00+07:00
+    const bkkBounds: WeekBounds = {
+      weekStart: `2026-12-21`,
+      weekEnd: `2026-12-27`,
+      since: new Date(`2026-12-20T17:00:00.000Z`),
+      until: new Date(`2026-12-27T17:00:00.000Z`),
+    }
+    const queriedDays: string[] = []
+    const earlyRun = makeRun(1, 4 * MIN, {
+      created_at: `2026-12-20T18:00:00.000Z`,
+      run_started_at: `2026-12-20T18:00:00.000Z`,
+      updated_at: `2026-12-20T18:04:00.000Z`,
+    })
+    const lateRun = makeRun(2, 6 * MIN, {
+      created_at: `2026-12-27T16:30:00.000Z`,
+      run_started_at: `2026-12-27T16:30:00.000Z`,
+      updated_at: `2026-12-27T16:36:00.000Z`,
+    })
+    const outOfWindowRun = makeRun(3, 10 * MIN, {
+      created_at: `2026-12-27T17:30:00.000Z`,
+      run_started_at: `2026-12-27T17:30:00.000Z`,
+      updated_at: `2026-12-27T17:40:00.000Z`,
+    })
+
+    const exec: Exec = (argv) => {
+      const target = argv.join(` `)
+      if (target.includes(`actions/runs?`)) {
+        const url = new URL(`https://api.github.com/${argv[2]}`)
+        const created = url.searchParams.get(`created`) ?? ``
+        queriedDays.push(created)
+        const runs = created === `2026-12-20`
+          ? [earlyRun]
+          : created === `2026-12-27`
+          ? [lateRun, outOfWindowRun]
+          : []
+        return Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({ total_count: runs.length, workflow_runs: runs }),
+          stderr: ``,
+        })
+      }
+      if (target.includes(`graphql`)) {
+        return Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({ data: { repository: {} } }),
+          stderr: ``,
+        })
+      }
+      if (target.includes(`/jobs?`)) {
+        return Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({ jobs: [makeJob(`test`, 3 * MIN, 1_000)] }),
+          stderr: ``,
+        })
+      }
+      return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `unexpected` })
+    }
+
+    const [alpha] = await readWeeklyCheckTimes(
+      exec,
+      [{ project: `alpha`, repo: `acme/alpha` }],
+      bkkBounds,
+      [],
+    )
+    expect(queriedDays).toEqual([
+      `2026-12-20`,
+      `2026-12-21`,
+      `2026-12-22`,
+      `2026-12-23`,
+      `2026-12-24`,
+      `2026-12-25`,
+      `2026-12-26`,
+      `2026-12-27`,
+    ])
+    expect(alpha.status).toBe(`ok`)
+    expect(alpha.runCount).toBe(2)
+    expect(alpha.medianMs).toBe(5 * MIN)
+  })
+
+  it(`excludes PR runs with changedFiles: 0 via GraphQL while keeping non-empty PR runs`, async () => {
+    const exec: Exec = (argv) => {
+      const target = argv.join(` `)
+      if (target.includes(`actions/runs?`)) {
+        const url = new URL(`https://api.github.com/${argv[2]}`)
+        const created = url.searchParams.get(`created`) ?? ``
+        const runs = created === `2026-12-22` ? [makeRun(10, 20 * MIN), makeRun(11, 4 * MIN)] : []
+        return Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({ total_count: runs.length, workflow_runs: runs }),
+          stderr: ``,
+        })
+      }
+      if (target.includes(`graphql`)) {
+        return Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({
+            data: {
+              repository: {
+                pr0: { changedFiles: 0 },
+                pr1: { changedFiles: 3 },
+              },
+            },
+          }),
+          stderr: ``,
+        })
+      }
+      if (target.includes(`/jobs?`)) {
+        return Promise.resolve({
+          success: true,
+          code: 0,
+          stdout: JSON.stringify({ jobs: [makeJob(`test`, 3 * MIN, 2_000)] }),
+          stderr: ``,
+        })
+      }
+      return Promise.resolve({ success: false, code: 1, stdout: ``, stderr: `unexpected` })
+    }
+
+    const [alpha] = await readWeeklyCheckTimes(
+      exec,
+      [{ project: `alpha`, repo: `acme/alpha` }],
+      BOUNDS,
+      [],
+    )
+    expect(alpha.status).toBe(`ok`)
+    expect(alpha.runCount).toBe(1)
+    expect(alpha.medianMs).toBe(4 * MIN)
   })
 })

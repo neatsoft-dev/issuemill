@@ -85,7 +85,7 @@ export async function readIdeaHistory(
 /**
  * Stores a weekly message and its ideas in one transaction. Idempotent on `week_start`: if a row
  * already exists for that week, returns the existing row's `{ id, created: false, pushedAt,
- * shipped, ideaCount }` without inserting duplicate ideas.
+ * shipped, checkTimes, ideaCount }` without inserting duplicate ideas.
  */
 export async function storeWeeklyMessage(
   sql: postgres.Sql,
