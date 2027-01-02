@@ -27,7 +27,6 @@ import { STOP_TIMEOUT_SEC } from "./systemd-runner.ts"
 /** The end of the title of each push of {@link answerPushes}, by its step. */
 const ANSWER_TITLES = new Map([
   [ClosingStep.AlertPush, `alert`],
-  [ClosingStep.InjectionPush, `injection reported`],
   [ClosingStep.GoodPush, `good news`],
 ])
 
@@ -176,8 +175,10 @@ async function carryOut(
     }
     case ClosingStep.OverAlert:
       return await warnOver(sql, deps.push, run, run.costMicros ?? 0, `final`, deps.now())
-    case ClosingStep.AlertPush:
     case ClosingStep.InjectionPush:
+      // Retired: clear any legacy row without sending a push.
+      return null
+    case ClosingStep.AlertPush:
     case ClosingStep.GoodPush: {
       const title = `${run.name}: ${ANSWER_TITLES.get(step)}`
       const push = answerPushes(run).find((push) => push.title === title)

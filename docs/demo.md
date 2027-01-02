@@ -302,7 +302,8 @@ updates the demo in the same PR:
   `engine:tick` and the dispatcher (`engine:dispatch`) on the host fill it. The demo has no
   project opted into the merge trial, manual merging or default-branch restart.
   `queue_projects.merge_all`, `queue_projects.manual_only` and `queue_projects.restart_main`
-  default to false and reset with the project row. So does
+  default to false, `queue_projects.approval_checks` defaults to an empty list, and all reset with
+  the project row. So does
   `queue_projects.repo_name`, which is NULL until the tick reads it.
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the
   rest and seeded with nothing: only the engine on the host sends them.

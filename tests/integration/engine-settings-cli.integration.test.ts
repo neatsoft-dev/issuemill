@@ -409,3 +409,19 @@ Deno.test(`#2571 merge-all is off by default and survives other settings until s
     expect((await checkRules(sql)).get(`one`)).toMatchObject({ required: [`test`], merging: true })
   })
 })
+
+Deno.test(`#3271 approval-checks survives other edits until it is cleared`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('one', 'acme/one')`
+    const stored = async () => (await checkRules(sql)).get(`one`)
+    output(await run(sql, `set approval-checks change-approval,change-approval --project one`))
+    expect(await stored()).toMatchObject({ approvals: [`change-approval`] })
+    output(await run(sql, `set approval-checks legal --project one`))
+    output(await run(sql, `set merge-on-green on --project one`))
+    const rule = { required: [], withoutCi: false, merging: true }
+    expect(await stored()).toEqual({ ...rule, approvals: [`legal`] })
+    output(await run(sql, `set approval-checks off --project one`))
+    expect(await stored()).toEqual(rule)
+  })
+})

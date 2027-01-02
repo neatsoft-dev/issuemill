@@ -2,7 +2,7 @@
 # records the signature in the `cla-signatures` branch. It runs on `pull_request_target`, so it has
 # a token that can write, and for that reason it never checks out or runs the pull request's code:
 # the action only reads the pull request's commits and comments through the API. The action is
-# pinned to the commit of its v2.6.1 tag. The rest of CI is Woodpecker.
+# pinned to the commit of its v2.6.1 tag.
 #
 # The job skips pull requests the owner opened, by the author's exact login, instead of an
 # `allowlist`: the action matches its allowlist against the free-text git author name of a commit

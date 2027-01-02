@@ -12,9 +12,10 @@ export type ProjectGroupIds = ReadonlyMap<string, { group: { id: string } }>
 export function projectScope(
   scope: GroupScope | null,
   groups: ProjectGroupIds,
+  ownerOf: (name: string) => string = (name) => name,
 ): { sees: (project: string) => boolean; seesAll: boolean } {
   return {
-    sees: (project) => inScope(scope, groups.get(project)?.group.id ?? null),
+    sees: (project) => inScope(scope, groups.get(ownerOf(project))?.group.id ?? null),
     seesAll: inScope(scope, null) &&
       [...groups.values()].every((one) => inScope(scope, one.group.id)),
   }
@@ -102,18 +103,29 @@ export function issueScope(
   groups: ProjectGroupIds,
   names: readonly string[],
   own: string | null = null,
+  ownerOf: (name: string) => string = (name) => name,
 ): IssueScope {
-  const { sees } = projectScope(scope, groups)
+  const { sees } = projectScope(scope, groups, ownerOf)
+  const ownOwner = own === null ? null : ownerOf(own)
   const known = Map.groupBy(
     new Set([...names, ...groups.keys(), ...own === null ? [] : [own]]),
     (name) => name.toLowerCase(),
   )
-  const seesOne = (name: string) => name === own || sees(name)
-  const seesName = (name: string) =>
-    groups.has(name) || name === own
-      ? seesOne(name)
+  const seesOne = (name: string) => {
+    if (name === own) return true
+    const resolved = ownerOf(name)
+    return resolved === ownOwner || sees(resolved)
+  }
+  const seesName = (name: string) => {
+    if (name === own) return true
+    const resolved = ownerOf(name)
+    return groups.has(resolved) || resolved === ownOwner
+      ? seesOne(resolved)
       : (known.get(name.toLowerCase()) ?? [name]).every(seesOne)
-  const isKnown = (name?: string) => name !== undefined && known.has(name.toLowerCase())
+  }
+  const isKnown = (name?: string) =>
+    name !== undefined &&
+    (known.has(name.toLowerCase()) || known.has(ownerOf(name).toLowerCase()))
   const bare = (name?: string) => isKnown(name) ? name : name?.replace(/^[_.-]+|_{1,2}$/g, ``)
   const cutReferences = (text: string, files: boolean) =>
     text.replace(REFERENCE, (match, ...found) => {

@@ -20,6 +20,7 @@ import { codeProject, ownerRepo } from "@server/engine-settings/install.ts"
 import { type GroupScope, readProjectGroups } from "@server/engine-settings/groups.ts"
 import { isoTime } from "@server/engine-overview/days.ts"
 import { allRuns, readRunStats, signInAccount } from "@server/engine-overview/runs.ts"
+import { type ProjectAliases, readProjectAliases } from "@server/engine-overview/project-aliases.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { readWaiting } from "@server/engine-overview/waiting.ts"
 import { readRelations } from "@server/engine-queue/+lib.ts"
@@ -159,7 +160,8 @@ export async function readEngineRun(
 ): Promise<EngineRunPage | null> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    const sees = scope && await readRunTextScope(db, scope, viewerId)
+    const aliases = await readProjectAliases(db)
+    const sees = scope && await readRunTextScope(db, scope, viewerId, aliases.ownerOf)
     if (sees !== null) {
       const [run] = await db<RunTextOwner[]>`
         SELECT r.id, r.name, r.issue, r.cwd, r.account FROM ${allRuns(db)} WHERE r.id = ${id}`
@@ -167,9 +169,15 @@ export async function readEngineRun(
     }
     const page = await readMirrorRun(db, id, now) ?? await readNewRun(db, id, now, scope)
     if (page === null) return null
-    const full = { ...page, ...await readAround(db, page, sees) }
+    const full = { ...page, ...await readAround(db, page, sees, aliases) }
     if (scope === null) return full
-    return scopedRun(full, scope, await readProjectGroups(db), await readProjectNames(db))
+    return scopedRun(
+      full,
+      scope,
+      await readProjectGroups(db),
+      aliases.knownNames(await readProjectNames(db, aliases)),
+      aliases.ownerOf,
+    )
   })
 }
 
@@ -215,8 +223,9 @@ export async function readAround(
   sql: postgres.Sql,
   page: Pick<EngineRunPage, `id` | `startedAt`>,
   sees: ((run: RunTextOwner) => boolean) | null,
+  aliases?: ProjectAliases,
 ): Promise<Pick<EngineRunPage, `needsYou` | `previousId` | `nextId`>> {
-  const { rows } = await readWaiting(sql)
+  const { rows } = await readWaiting(sql, null, undefined, aliases)
   const previousId = await nearestRun(sql, page, `previous`, sees)
   const nextId = await nearestRun(sql, page, `next`, sees)
   return { needsYou: rows.filter((row) => row.runId === page.id), previousId, nextId }

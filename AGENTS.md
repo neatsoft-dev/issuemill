@@ -40,6 +40,7 @@ deno task e2e:local e2e/mpa/site.mpa.ts # one website spec, on a stack of its ow
 deno task test libs/ui/notes/notes.test.tsx # one test file, with its group's grants
 deno task test:affected libs/server/engine-queue/rank.ts # local preview by changed source file
 deno task test infra/scripts/test.test.ts --filter "filter" # its top-level tests named so; an it() inside a describe() never matches, so use it.only
+deno task db:schema runs              # one table, view or function as it is now, without a database
 deno task test:integration tests/integration/db.integration.test.ts  # one, needs Postgres
 ```
 
@@ -50,8 +51,8 @@ Static imports can miss runtime reads. Run `deno task check` before review.
 
 ## Merging
 
-Merge only a pull request without `[WIP]` and with `ci/woodpecker/pr/ci` green on its head.
-Check the name explicitly. A green `wip` or `ready` alone never qualifies. Keep the project's
+Merge only a pull request without `[WIP]` and with the GitHub Actions job `ci`
+(`.github/workflows/ci.yml`) green on its head. Check the name explicitly. Keep the project's
 [required checks](docs/queue-checks.md#required-checks) in sync.
 For the [hourly trial](docs/woodpecker-ci-setup.md#how-a-merge-reaches-the-live-instance),
 review the results seven days after activation (4 January 2027 for a 28 December start).

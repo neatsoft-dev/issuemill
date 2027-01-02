@@ -1,6 +1,13 @@
 import { expect } from "@std/expect"
 import { dirname, fromFileUrl, join } from "@std/path"
-import { affectedBy, affectedSince, neededSteps, stepsFor, type Target } from "./affected.ts"
+import {
+  affectedBy,
+  affectedSince,
+  neededSteps,
+  stepsFor,
+  type Target,
+  tiersFor,
+} from "./affected.ts"
 import { type Git, gitAt } from "./git-at.ts"
 
 const ALL: Target[] = [`api`, `spa`, `admin`, `mpa`, `engine`]
@@ -253,6 +260,9 @@ const EVERY_STEP = [
   `ready`,
 ]
 
+const EVERY_TIER = [`issuemill`, `core`, `seed-hidden`]
+const LIMITS_PAGE = `apps/spa/src/views/LimitsView.tsx`
+
 /** A changed path and the steps it needs beside the ones that always run. */
 const STEP_ROWS: [string, string[]][] = [
   [`infra/scripts/engine-update.ts`, []],
@@ -294,7 +304,9 @@ Deno.test(`the needed steps are those of the changes from the base to the named 
     const head = await commit()
     await write(`apps/spa/x.ts`)
     await commit()
-    expect(await neededSteps(base, git, head)).toEqual({ steps: new Set(ALWAYS) })
+    const needed = await neededSteps(base, git, head)
+    expect(needed.steps).toEqual(new Set(ALWAYS))
+    expect(needed.reason).toBeUndefined()
     expect((await affectedSince(base, git, head)).targets).toEqual(new Set([`engine`]))
     expect((await neededSteps(base, git)).steps.has(`browser`)).toBe(true)
   }))
@@ -305,6 +317,41 @@ Deno.test(`a base that cannot be used needs every step and says why`, () =>
     for (const base of [undefined, ``, `--all`]) {
       const needed = await neededSteps(base, git)
       expect(needed.steps).toEqual(new Set(EVERY_STEP))
+      expect(needed.tiers).toEqual(new Set(EVERY_TIER))
       expect(needed.reason).toContain(`base`)
     }
   }))
+
+for (
+  const paths of [
+    [LIMITS_PAGE, `libs/ui/limits-screen.tsx`, `libs/ui/limits-screen.test.tsx`],
+    [`e2e/limits.e2e.ts`, `e2e/sessions.e2e.ts`],
+    [LIMITS_PAGE, `docs/handoff.md`, `infra/scripts/engine-update.ts`, `apps/mpa/x.ts`],
+  ]
+) {
+  Deno.test(`#3409 a change to ${paths.join(`, `)} leaves out the hidden pages' specs`, () => {
+    expect(tiersFor(paths)).toEqual(new Set([`issuemill`, `core`]))
+  })
+}
+
+for (
+  const path of [
+    `new-folder/x.ts`,
+    `.woodpecker/e2e-nightly.yml`,
+    `infra/scripts/e2e-local-plan.ts`,
+    `apps/spa/src/views/AppShell.tsx`,
+    `apps/spa/src/views/NotesView.tsx`,
+    `apps/spa/src/views/NewView.tsx`,
+    `apps/admin/src/app.tsx`,
+    `apps/api/x.ts`,
+    `i18n/app/en.ts`,
+    `e2e/notes.e2e.ts`,
+    `e2e/new.e2e.ts`,
+    `e2e/fixtures/app.ts`,
+    `tests/stack-database.ts`,
+  ]
+) {
+  Deno.test(`#3409 a change to ${path} beside an engine page needs every spec`, () => {
+    expect(tiersFor([LIMITS_PAGE, path])).toEqual(new Set(EVERY_TIER))
+  })
+}
