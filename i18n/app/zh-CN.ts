@@ -2732,7 +2732,9 @@ export default {
     "other": "正在运行 · {count}",
   },
   "Now.runningEmptyTitle": "正在运行",
-  "Now.nowNote": "当前：{note}",
+  "Now.noteJustNow": "刚刚更新：<note>{note}</note>",
+  "Now.noteAgo": "{age}前更新：<note>{note}</note>",
+  "Now.noteAt": "{time}更新：<note>{note}</note>",
   "Now.needsYouTitle": {
     "other": "需要你处理 · {count}",
   },

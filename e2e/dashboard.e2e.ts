@@ -383,6 +383,131 @@ test.describe("the operator's Now", () => {
     }
   })
 
+  test("Running now aligns titles and costs across short, long and no-issue rows at 1440 and 390 px, and omits Running", async ({ page, request }) => {
+    const email = `e2e-align-${uuidV7().slice(-8)}@example.com`
+    const tag = uuidV7().slice(-8)
+    const ids: string[] = []
+    try {
+      await signUpAdmin(request, email)
+      const shortId = await addSeedRun(request, {
+        project: `s`,
+        activity: `e2e`,
+        issue: `spy4x/s#${issueNumber++}`,
+        title: `Short ${tag}`,
+        costMicros: 420_000,
+      })
+      const longId = await addSeedRun(request, {
+        project: `very-long-repository-name-that-overflows`,
+        activity: `e2e`,
+        issue: `spy4x/very-long-repository-name-that-overflows#${issueNumber++}`,
+        title: `Long ${tag}`,
+        costMicros: 12_340_000,
+      })
+      const noIssueId = await addSeedRun(request, {
+        project: `seed`,
+        activity: `e2e`,
+        costMicros: 1_500_000,
+      })
+      ids.push(shortId, longId, noIssueId)
+      const notes = await request.post(`${appBase}/api/test/engine-run/notes`, {
+        data: { id: longId, notes: [`started ${tag}`, `waiting for CI ${tag}`] },
+      })
+      expect(notes.ok(), await notes.text()).toBe(true)
+
+      await signIn(page, email, password)
+      const shortRow = page.locator(`[data-e2e=now-running-row]`).filter({
+        hasText: `Short ${tag}`,
+      })
+      const longRow = page.locator(`[data-e2e=now-running-row]`).filter({ hasText: `Long ${tag}` })
+      const noIssueRow = page.locator(`[data-e2e=now-running-row]`).filter({ hasText: `$1.50` })
+      await gotoApp(page, `/`, longRow)
+      await expect(shortRow).toBeVisible()
+      await expect(noIssueRow).toBeVisible()
+      await expect(longRow).not.toContainText(`Running`)
+      await expect(longRow).toContainText(`waiting for CI ${tag}`)
+      await expect(longRow.locator(`[title="very-long-repository-name-that-overflows"]`))
+        .toHaveCount(1)
+
+      // Desktop 1440 px: titles share left edge, costs share right edge.
+      await page.setViewportSize({ width: 1440, height: 900 })
+      const measureDesktop = () =>
+        page.evaluate((t) => {
+          const rows = [...document.querySelectorAll(`[data-e2e=now-running-row]`)]
+          const find = (needle: string) => rows.find((r) => r.textContent?.includes(needle))!
+          const titleOf = (row: Element) => {
+            const spans = [...row.querySelectorAll(`span`)]
+            return spans.find((s) =>
+              s.textContent?.includes(`Short ${t}`) ||
+              s.textContent?.includes(`Long ${t}`) ||
+              s.textContent?.includes(`Lead run`)
+            )!.getBoundingClientRect()
+          }
+          const costOf = (row: Element) => {
+            const spans = [...row.querySelectorAll(`span`)]
+            return spans.find((s) => /^\$\d+\.\d{2}$/.test(s.textContent?.trim() ?? ``))!
+              .getBoundingClientRect()
+          }
+          return {
+            titles: [
+              titleOf(find(`Short ${t}`)).left,
+              titleOf(find(`Long ${t}`)).left,
+              titleOf(find(`$1.50`)).left,
+            ],
+            costs: [
+              costOf(find(`Short ${t}`)).right,
+              costOf(find(`Long ${t}`)).right,
+              costOf(find(`$1.50`)).right,
+            ],
+          }
+        }, tag)
+      const desktop = await measureDesktop()
+      expect(Math.abs(desktop.titles[0] - desktop.titles[1])).toBeLessThanOrEqual(1)
+      expect(Math.abs(desktop.titles[0] - desktop.titles[2])).toBeLessThanOrEqual(1)
+      expect(Math.abs(desktop.costs[0] - desktop.costs[1])).toBeLessThanOrEqual(1)
+      expect(Math.abs(desktop.costs[0] - desktop.costs[2])).toBeLessThanOrEqual(1)
+
+      // Phone 390 px: no sideways scroll, costs share right edge.
+      await page.setViewportSize({ width: 390, height: 844 })
+      expect(await overflow(page)).toBeLessThanOrEqual(0)
+      const phoneCosts = await page.evaluate((t) => {
+        const rows = [...document.querySelectorAll(`[data-e2e=now-running-row]`)]
+        const find = (needle: string) => rows.find((r) => r.textContent?.includes(needle))!
+        const costOf = (row: Element) => {
+          const spans = [...row.querySelectorAll(`span`)]
+          return spans.find((s) => /^\$\d+\.\d{2}$/.test(s.textContent?.trim() ?? ``))!
+            .getBoundingClientRect().right
+        }
+        return [
+          costOf(find(`Short ${t}`)),
+          costOf(find(`Long ${t}`)),
+          costOf(find(`$1.50`)),
+        ]
+      }, tag)
+      expect(Math.abs(phoneCosts[0] - phoneCosts[1])).toBeLessThanOrEqual(1)
+      expect(Math.abs(phoneCosts[0] - phoneCosts[2])).toBeLessThanOrEqual(1)
+
+      // Project page omits the project name and keeps costs aligned.
+      await gotoApp(
+        page,
+        `/projects/very-long-repository-name-that-overflows`,
+        page.locator(`[data-e2e=now-running-row]`).first(),
+      )
+      await expect(
+        page.locator(`[data-e2e=now-running-row]`).first().locator(
+          `[title="very-long-repository-name-that-overflows"]`,
+        ),
+      ).toHaveCount(0)
+    } finally {
+      for (const id of ids) {
+        await request.post(`${appBase}/api/test/engine-run/finish`, {
+          data: { id, status: `done` },
+        })
+      }
+      await unblock(request)
+      await cleanup(request, email)
+    }
+  })
+
   test("a person below operator who opens Projects, Runs, Spend or Limits goes to Seed's home instead", async ({ page, request }) => {
     const email = `e2e-member-${uuidV7().slice(-8)}@example.com`
     try {

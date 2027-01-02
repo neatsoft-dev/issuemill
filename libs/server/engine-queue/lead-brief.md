@@ -181,15 +181,15 @@ or `preact-components` type.
 
 ### Notes, limits and rule changes
 
-- Log progress with `agent-run note "<text>"`, one line each: at the start, at each merge (the
-  link), and when stuck (what and why).
+- Log progress with `agent-run note "<text>"`, one line each: at the start, at each stage change
+  (review started, waiting for CI, resolving a conflict), at each merge (the link), and when
+  stuck. Don't repeat the issue title.
 - Record lost time or tokens, measured:
-  `agent-run lesson --kind <kind> --minutes <n> --tokens <n> "<what happened and what would have
-  avoided it>"`. The kind is one of
+  `agent-run lesson --kind <kind> --minutes <n> --tokens <n> "<what happened>"`. Kind is one of
   ci-wait, ci-red, flaky-test, merge-conflict, slow-implementer, slow-review, slow-test,
   rejected-review, design-fix-round, false-finding, wrong-brief, rework, stall, stale-queue-item,
   duplicate-work, library-chain, tooling-bug.
-  Read the open lessons below first and avoid repeating them.
+  Read open lessons below first and avoid repeating them.
 - A choice between options → decide it by global "Autonomy". Only its "Ask only when" cases and
   the secret-token question (global "TS style") end `blocked` with `decision` filled.
 - Your session compacted twice → note it and end `parked` with the `wave`

@@ -88,7 +88,7 @@ const PLANS: Record<FeatureLoop[`name`], LoopPlan> = {
       const row = page.locator(`[data-e2e=now-running-row]`).filter({ hasText: `#421` })
       await parkLike(page, pointer, { x: 760, y: 420 })
       await sleep(900)
-      // The row's "Now:" line is the run's newest progress note, as a mirror pass writes it.
+      // The row's second line shows the run's newest progress note once an earlier note exists.
       for (const note of LIVE_STEPS) {
         await stage.post(`engine-run/notes`, { id, notes: [note] })
         await seen(take, row.filter({ hasText: note }))

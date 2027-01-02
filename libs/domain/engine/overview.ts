@@ -439,9 +439,14 @@ export function nowNote(detail: string | null): string | null {
 export interface RunningRun extends EngineRun {
   /**
    * Its newest progress note on one line, cut to {@link MAX_NOW_NOTE} characters; `null` while it
-   * has none.
+   * has none or only its first note.
    */
   note: string | null
+  /**
+   * When `note` was written, as an ISO timestamp; `null` when `note` is `null` or only one note
+   * exists, and absent on copies saved before this field existed.
+   */
+  noteAt?: string | null
 }
 
 /** The queue card: how many items have each status, and the open ones in the old order. */

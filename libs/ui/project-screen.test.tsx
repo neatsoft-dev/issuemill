@@ -51,6 +51,7 @@ const running = (over: Partial<RunningRun> = {}): RunningRun => ({
   reviewRounds: null,
   ciWaitSec: null,
   note: `running tests`,
+  noteAt: ago(12),
   ...over,
 })
 
@@ -916,9 +917,22 @@ describe(`A project's sections`, () => {
     })
     expect(text(`project-running`)).toContain(`Running now`)
     expect(all(`now-running-row`).length).toBe(2)
+    expect(one(`now-running-row`)?.textContent).not.toContain(`shop`)
+    expect(one(`now-running-row`)?.querySelector(`[title="shop"]`)).toBeNull()
     expect(all(`now-needs-row`).length).toBe(1)
     // No answer form here: the row opens its run.
     expect(one(`now-needs-row`)?.querySelector(`a`)?.getAttribute(`href`)).toBe(`/runs/${OLD_RUN}`)
+  })
+
+  it(`shows clock time for a running row's note when showing an offline copy (readAt set)`, async () => {
+    using _time = new FakeTime(NOW)
+    await mount({
+      online: true,
+      readAt: ago(5),
+      overview: overview({ running: [running({ note: `waiting for CI`, noteAt: ago(12) })] }),
+    })
+    expect(one(`now-running-row`)?.textContent).toContain(`Updated at `)
+    expect(one(`now-running-row`)?.textContent).toContain(`waiting for CI`)
   })
 
   it(`draws Blocked in Needs you exactly as the queue draws it`, async () => {
@@ -1166,6 +1180,7 @@ describe(`A project's page in the pseudo-language`, () => {
     `Group Old Team was deleted`,
     `Limit too high`,
     `Crypto accounts valued at today's coin price`,
+    `running tests`,
     `Budgets per category`,
     `merged`,
     /\bshop\b/g,

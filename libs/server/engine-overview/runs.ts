@@ -506,10 +506,11 @@ export function runPage(
 
 /**
  * The newest {@link RUNNING_MAX} runs going now in either engine, then those of `project` when
- * given, newest first, each with its newest progress note ({@link nowNote}). With `sees`, every run
- * going now is read and the newest {@link RUNNING_MAX} of the projects it lets through are kept,
- * so other groups' runs never push a viewer's own out. The note's detail is cut in the query, so a
- * huge note costs no memory. A run of the new engine shows its estimate until it ends.
+ * given, newest first, each with its newest progress note ({@link nowNote}) and timestamp only
+ * when the same run has at least one earlier note. With `sees`, every run going now is read and
+ * the newest {@link RUNNING_MAX} of the projects it lets through are kept, so other groups' runs
+ * never push a viewer's own out. The note's detail is cut in the query, so a huge note costs no
+ * memory. A run of the new engine shows its estimate until it ends.
  */
 export async function readRunning(
   sql: postgres.Sql,
@@ -518,23 +519,40 @@ export async function readRunning(
   ownerOf: (name: string) => string = (name) => name,
 ): Promise<RunningRun[]> {
   const target = project === null ? null : ownerOf(project)
-  const rows = await sql<(RunRecord & { note: string | null })[]>`
+  const rows = await sql<(RunRecord & { note: string | null; noteAt: Date | null })[]>`
     SELECT r.id, r.name, r.mode, r.cwd, r.parent, p.issue AS "parentIssue", r.issue,
       r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
-      r.cost_micros AS "costMicros", q.title,
-      (SELECT left(e.detail, ${MAX_NOW_NOTE * 4}) FROM engine_events e
-        WHERE e.run_id = r.id AND e.kind = 'note'
-        ORDER BY e.at DESC, e.source_rowid DESC LIMIT 1) AS note
+      r.cost_micros AS "costMicros", q.title, n.detail AS note, n.at AS "noteAt"
     FROM engine_runs r LEFT JOIN engine_queue q ON q.issue = r.issue
       LEFT JOIN engine_runs p ON p.id = r.parent
+      LEFT JOIN LATERAL (
+        SELECT left(e.detail, ${MAX_NOW_NOTE * 4}) AS detail, e.at
+        FROM engine_events e
+        WHERE e.run_id = r.id AND e.kind = 'note'
+          AND EXISTS (
+            SELECT 1 FROM engine_events prev
+            WHERE prev.run_id = r.id AND prev.kind = 'note'
+              AND (prev.at < e.at OR (prev.at = e.at AND prev.source_rowid < e.source_rowid))
+          )
+        ORDER BY e.at DESC, e.source_rowid DESC LIMIT 1
+      ) n ON TRUE
     WHERE r.status = 'running'
     UNION ALL
     SELECT r.id, r.name, r.mode, r.cwd, NULL::uuid, NULL::text, r.issue, r.started_at, r.ended_at,
       ${STATUS_NAMES[RunStatus.Running]}::text, COALESCE(r.cost_micros, r.estimate_micros), q.title,
-      (SELECT left(e.detail, ${MAX_NOW_NOTE * 4}) FROM run_events e
-        WHERE e.run_id = r.id AND e.kind = ${RunEventKind.Note}
-        ORDER BY e.at DESC, e.id DESC LIMIT 1)
+      n.detail, n.at
     FROM runs r LEFT JOIN queue_items q ON q.issue = r.issue
+      LEFT JOIN LATERAL (
+        SELECT left(e.detail, ${MAX_NOW_NOTE * 4}) AS detail, e.at
+        FROM run_events e
+        WHERE e.run_id = r.id AND e.kind = ${RunEventKind.Note}
+          AND EXISTS (
+            SELECT 1 FROM run_events prev
+            WHERE prev.run_id = r.id AND prev.kind = ${RunEventKind.Note}
+              AND (prev.at < e.at OR (prev.at = e.at AND prev.id < e.id))
+          )
+        ORDER BY e.at DESC, e.id DESC LIMIT 1
+      ) n ON TRUE
     WHERE r.status = ${RunStatus.Running}
     ORDER BY "startedAt" DESC, id DESC LIMIT ${sees === undefined ? RUNNING_MAX : null}`
   return rows
@@ -543,7 +561,14 @@ export async function readRunning(
       return (target === null || of === target) && (sees === undefined || sees(of))
     })
     .slice(0, RUNNING_MAX)
-    .map((row) => ({ ...toEngineRun(row, undefined, ownerOf), note: nowNote(row.note) }))
+    .map((row) => {
+      const note = nowNote(row.note)
+      return {
+        ...toEngineRun(row, undefined, ownerOf),
+        note,
+        noteAt: note === null ? null : isoTime(row.noteAt),
+      }
+    })
 }
 
 /**

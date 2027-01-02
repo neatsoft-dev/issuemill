@@ -3266,7 +3266,9 @@ export default {
     "other": "Em andamento · {count}",
   },
   "Now.runningEmptyTitle": "Em andamento",
-  "Now.nowNote": "Agora: {note}",
+  "Now.noteJustNow": "Atualizado agora mesmo: <note>{note}</note>",
+  "Now.noteAgo": "Atualizado há {age}: <note>{note}</note>",
+  "Now.noteAt": "Atualizado às {time}: <note>{note}</note>",
   "Now.needsYouTitle": {
     "one": "Precisa de você · {count}",
     "many": "Precisa de você · {count}",

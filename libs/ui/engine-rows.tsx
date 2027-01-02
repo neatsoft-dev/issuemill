@@ -6,12 +6,14 @@
  * @module
  */
 import type { ComponentChildren, JSX } from "preact"
+import { useEffect, useState } from "preact/hooks"
 import { Elapsed, useFormat } from "@spy4x/preact-ui/format"
+import { Rich } from "@spy4x/preact-ui/i18n"
 import { Link } from "@spy4x/preact-ui/link"
 import type { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { githubHref, issueUrl, type RunningRun, type WaitingRow } from "@domain/engine"
-import { EngineStatus, WaitingKind } from "./engine-parts.tsx"
-import { centsMicros, duration, issueNumber, modeName, runStatus } from "./engine-overview-text.ts"
+import { WaitingKind } from "./engine-parts.tsx"
+import { centsMicros, duration, issueNumber, modeName } from "./engine-overview-text.ts"
 import { useAppText } from "./shell/i18n.ts"
 import { age, answeredLine, dayAwareTime } from "./now-text.ts"
 import { ProjectMark } from "./project-mark.tsx"
@@ -20,6 +22,19 @@ import type { Navigate } from "./shell/progressive.tsx"
 /** A whole-row link: the house row with a visible focus ring. */
 export const ROW =
   `flex min-w-0 flex-col gap-1 px-4 py-3 sm:px-6 sm:py-1 min-h-14 sm:min-h-9 justify-center focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus hover:bg-hover`
+
+/** Shared grid columns for Now's Running now list (mark+name, issue, title, time, cost). */
+export const RUNNING_GRID =
+  `grid grid-cols-[minmax(0,max-content)_max-content_1fr_max-content] gap-x-2 sm:grid-cols-[minmax(0,max-content)_max-content_minmax(0,1fr)_max-content_max-content] sm:gap-x-3`
+
+/** Shared grid columns for a project page's Running now list (issue, title, time, cost). */
+export const RUNNING_GRID_NO_PROJECT =
+  `grid grid-cols-[max-content_1fr_max-content] gap-x-2 sm:grid-cols-[max-content_minmax(0,1fr)_max-content_max-content] sm:gap-x-3`
+
+const RUNNING_ROW =
+  `col-span-full grid grid-cols-subgrid items-center gap-y-1 px-4 py-3 sm:px-6 sm:py-1.5 min-h-14 sm:min-h-9 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus hover:bg-hover`
+
+const MINUTE = 60 * 1000
 
 /** One row the page's cursor moves over: where Enter and `o` take it. */
 export interface CursorRow {
@@ -70,55 +85,115 @@ function ProjectLabel(
   )
 }
 
+function NoteLine(
+  { note, noteAt, live, now }: { note: string; noteAt: string; live: boolean; now: number },
+): JSX.Element {
+  const t = useAppText()
+  const format = useFormat()
+  const [tick, setTick] = useState(() => Date.now())
+  useEffect(() => {
+    if (!live) return
+    setTick(Date.now())
+    const timer = setInterval(() => setTick(Date.now()), MINUTE)
+    return () => clearInterval(timer)
+  }, [live])
+  const parsed = Date.parse(noteAt)
+  const parts = !live || Number.isNaN(parsed)
+    ? t.parts(`Now.noteAt`, { time: dayAwareTime(format, noteAt, new Date(now)), note })
+    : tick - parsed < MINUTE
+    ? t.parts(`Now.noteJustNow`, { note })
+    : t.parts(`Now.noteAgo`, { age: age(tick - parsed), note })
+  return (
+    <Rich
+      parts={parts}
+      tags={{ note: (text) => <bdi>{text}</bdi> }}
+    />
+  )
+}
+
 /**
- * A running run: on a phone the mark, project and issue, the title in two lines, then the "Now:"
- * line, the time and the cost; from `sm` the mark, project, issue and title, time and cost on one
- * line, with the "Now:" line under it.
+ * A running run on shared CSS subgrid columns: mark + project name (when `showProject`), issue
+ * number, title, time, and cost. On a phone the title sits on its own full-width line below, and
+ * a useful progress note (with its age on a live page or clock time otherwise) sits below that.
+ * From `sm` the main cells share one line and the note aligns under the title.
  */
 export function RunRow(
-  { run, now, live, href, navigate, cursor }: {
+  { run, now, live, href, navigate, cursor, showProject = true }: {
     run: RunningRun
     now: number
     live: boolean
     href: string
     navigate?: Navigate
     cursor: CursorProps
+    showProject?: boolean
   },
 ): JSX.Element {
   const t = useAppText()
   const issue = run.issue ? issueNumber(run.issue) : null
   const title = run.title ?? (issue ? null : modeName(run.mode, t))
-  const elapsed = (
-    <Elapsed
-      start={run.startedAt}
-      now={live ? undefined : now}
-      labels={{ duration: (ms) => duration(ms / 1000) }}
-    />
-  )
-  const figures = (
-    <>
-      {elapsed}
-      {` · ${centsMicros(run.costMicros)}`}
-    </>
-  )
+  const hasNote = Boolean(run.note && run.noteAt)
+  const issueCol = showProject ? `col-start-2` : `col-start-1`
+  const titleDesktopCol = showProject
+    ? `sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:line-clamp-1`
+    : `sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:line-clamp-1`
+  const timeCol = showProject ? `col-start-3 sm:col-start-4` : `col-start-2 sm:col-start-3`
+  const costCol = showProject ? `col-start-4 sm:col-start-5` : `col-start-3 sm:col-start-4`
+  const noteDesktopCol = showProject
+    ? `sm:col-start-3 sm:col-end-6 sm:row-start-2`
+    : `sm:col-start-2 sm:col-end-5 sm:row-start-2`
   return (
-    <CursorRowBox cursor={cursor} e2e="now-running-row">
-      <Link href={href} navigate={navigate} class={ROW}>
-        <span class="flex min-w-0 items-center gap-2">
-          <span class="shrink-0">
-            <EngineStatus label={runStatus(`running`, t)} />
-          </span>
-          <ProjectLabel project={run.project} issue={issue} capped />
-          <span class="hidden min-w-0 truncate font-medium sm:inline" dir="auto">{title}</span>
-          <span class="ms-auto hidden shrink-0 text-sm text-muted sm:inline">{figures}</span>
-        </span>
-        {title
-          ? <span class="line-clamp-2 wrap-anywhere sm:hidden" dir="auto">{title}</span>
+    <CursorRowBox
+      cursor={cursor}
+      e2e="now-running-row"
+      class="col-span-full grid grid-cols-subgrid"
+    >
+      <Link href={href} navigate={navigate} class={RUNNING_ROW}>
+        {showProject
+          ? (
+            <span
+              class="col-start-1 row-start-1 flex min-w-0 items-center font-medium"
+              title={run.project}
+            >
+              <ProjectMark name={run.project} />
+              <span class="min-w-0 max-w-[6.5rem] truncate sm:max-w-[10rem]" dir="auto">
+                {run.project}
+              </span>
+            </span>
+          )
           : null}
-        <span class={`text-sm text-muted wrap-anywhere ${run.note ? `` : `sm:hidden`}`}>
-          {run.note ? <span dir="auto">{t.t(`Now.nowNote`, { note: run.note })}</span> : null}
-          <span class="sm:hidden">{run.note ? ` · ` : ``}{figures}</span>
+        <span class={`${issueCol} row-start-1 whitespace-nowrap font-medium tabular-nums`}>
+          {issue ?? ``}
         </span>
+        <span
+          class={`col-span-full row-start-2 min-w-0 line-clamp-2 wrap-anywhere font-medium ${titleDesktopCol}`}
+          dir="auto"
+        >
+          {title ?? ``}
+        </span>
+        <span
+          class={`${timeCol} row-start-1 justify-self-end whitespace-nowrap text-sm text-muted tabular-nums`}
+        >
+          <Elapsed
+            start={run.startedAt}
+            now={live ? undefined : now}
+            labels={{ duration: (ms) => duration(ms / 1000) }}
+          />
+        </span>
+        <span
+          class={`${costCol} row-start-1 justify-self-end whitespace-nowrap text-sm text-muted tabular-nums`}
+        >
+          {centsMicros(run.costMicros)}
+        </span>
+        {hasNote
+          ? (
+            <span
+              class={`col-span-full row-start-3 text-sm text-muted wrap-anywhere ${noteDesktopCol}`}
+              dir="auto"
+            >
+              <NoteLine note={run.note!} noteAt={run.noteAt!} live={live} now={now} />
+            </span>
+          )
+          : null}
       </Link>
     </CursorRowBox>
   )
@@ -129,13 +204,18 @@ export function RunRow(
  * `Link`, so the cursor's props sit on this box around the row's link.
  */
 export function CursorRowBox(
-  { cursor, e2e, children }: { cursor: CursorProps; e2e: string; children: ComponentChildren },
+  { cursor, e2e, class: className, children }: {
+    cursor: CursorProps
+    e2e: string
+    class?: string
+    children: ComponentChildren
+  },
 ): JSX.Element {
   return (
     <div
       ref={cursor.ref}
       aria-current={cursor[`aria-current`]}
-      class={cursor.class}
+      class={[cursor.class, className].filter(Boolean).join(` `) || undefined}
       data-e2e={e2e}
       onFocusIn={cursor.onFocusIn}
     >

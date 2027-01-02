@@ -258,6 +258,10 @@ as described above.
   Hydrogen cost about half of Neon per task and lost mainly on an edge case nobody had briefed it
   on; a cheaper model builds it right the first time when the lead names the edge cases, the
   callers and what to reuse ([#1331](https://github.com/spy4x/issuemill/issues/1331)).
+- **Stage-change progress notes without repeating the title.** Now hides a run's first note (its
+  start or resume note) so only updates that add information show. Keeping the start note ensures
+  the first stage change appears, and naming the stage (review started, waiting for CI, resolving
+  a conflict) tells the owner what the run is doing now.
 - **The smallest diff.** In the same benchmark, Carbon's 299-line diffs cost it 4.2x Neon's price
   and a lower quality score; every extra line is read by a reviewer and kept forever.
 - **The implementer tier.** Antigravity's default implementer is Gemini Helium, because it beat

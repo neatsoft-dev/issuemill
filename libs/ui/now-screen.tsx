@@ -19,7 +19,7 @@ import { PageAction, PageHeader } from "@spy4x/preact-ui/page-header"
 import { IconChatBubble } from "@spy4x/preact-icons"
 import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
 import { DashboardGroups } from "./dashboard-groups.tsx"
-import { type CursorRow, RunRow, WaitingLine, waitingTarget } from "./engine-rows.tsx"
+import { type CursorRow, RUNNING_GRID, RunRow, WaitingLine, waitingTarget } from "./engine-rows.tsx"
 import { Link } from "@spy4x/preact-ui/link"
 import { LINK, ReadFailure, SpentToday, unbroken } from "./engine-parts.tsx"
 import {
@@ -451,7 +451,7 @@ function NowBody(
       >
         {overview.running.length > 0
           ? (
-            <Card class="divide-y divide-subtle overflow-hidden">
+            <Card class={`${RUNNING_GRID} divide-y divide-subtle overflow-hidden`}>
               {overview.running.map((run, index) => (
                 <RunRow
                   key={run.id}

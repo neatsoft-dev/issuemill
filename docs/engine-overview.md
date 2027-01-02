@@ -80,10 +80,14 @@ every app language; durations stay English until #539):
    repository the last check could not read or whose list it cut, both from the new engine's
    `waiting_checks`.
 5. **Running now**: the newest 50 runs with status `running` in either engine (`RUNNING_MAX`: an
-   old-engine run left `running` after a crash stays so forever), newest first, each linking to
-   its page with its project, issue and title, a ticking time, its cost and "Now: <note>", the run's
-   newest progress note cut to 200 characters. A run with no note shows no Now line. A run of the
-   new engine takes its notes from its `run_events`, and its cost is its estimate until it ends.
+   old-engine run left `running` after a crash stays so forever), newest first, on shared columns
+   (project mark and name, issue number, title, ticking time, cost; the project page omits the
+   mark and name). Rows do not repeat "Running". Each links to its page and shows its newest
+   progress note (cut to 200 characters) only when the same run has at least one earlier note:
+   "Updated just now: …" under a minute (or slightly in the future), "Updated 12 min ago: …" on a
+   live page, and "Updated at 14:02: …" (with date when another day) offline or on a cached copy.
+   A run of the new engine takes its notes from `run_events`, and its cost is its estimate until it
+   ends.
    With nothing running, the section says
    the lead checks the queue every 30 minutes, or offers **Open projects** to enable Automation
    when it is off for every visible project.

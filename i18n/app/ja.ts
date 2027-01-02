@@ -2990,7 +2990,9 @@ export default {
     "other": "実行中 · {count}",
   },
   "Now.runningEmptyTitle": "実行中",
-  "Now.nowNote": "現在：{note}",
+  "Now.noteJustNow": "たった今更新：<note>{note}</note>",
+  "Now.noteAgo": "{age}前に更新：<note>{note}</note>",
+  "Now.noteAt": "{time}に更新：<note>{note}</note>",
   "Now.needsYouTitle": {
     "other": "対応が必要なこと · {count}",
   },

@@ -453,6 +453,19 @@ describe(`scopedOverview's texts that name other groups' issues (#2093)`, () => 
     expect(scopedOverview(overview, scope, GROUPS)).toEqual(overview)
   })
 
+  it(`keeps a running run's noteAt when note stays and clears it when note is null`, () => {
+    const overview = wordedOverview(`alpha`, TEXT)
+    overview.running = [
+      { ...overview.running[0], note: TEXT, noteAt: NOW },
+      { ...overview.running[0], note: null, noteAt: NOW },
+    ]
+    const scoped = scopedOverview(overview, memberOfA(false), GROUPS)
+    expect(scoped.running.map((run) => [run.note, run.noteAt])).toEqual([
+      [CUT, NOW],
+      [null, null],
+    ])
+  })
+
   it(`keeps a missing title, note, skip, answer and blocker title missing`, () => {
     const overview = wordedOverview(`alpha`, TEXT)
     overview.runs[0].title = null

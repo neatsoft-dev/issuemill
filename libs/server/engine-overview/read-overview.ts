@@ -326,10 +326,14 @@ function withoutUnseenLinks<T extends EngineOverview>(
         cutRow(row, issueScope(reader, groups, names, row.project, ownerOf))
       ),
     },
-    running: overview.running.map((run) => ({
-      ...cutRun(run),
-      note: cutOrNull(run.note, scopeOf(run.project)),
-    })),
+    running: overview.running.map((run) => {
+      const note = cutOrNull(run.note, scopeOf(run.project))
+      return {
+        ...cutRun(run),
+        note,
+        ...(run.noteAt !== undefined ? { noteAt: note === null ? null : run.noteAt } : {}),
+      }
+    }),
     queue: queue && {
       ...queue,
       open: queue.open.map((item) =>

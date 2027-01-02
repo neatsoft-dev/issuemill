@@ -3232,7 +3232,9 @@ export default {
     "other": "Läuft gerade · {count}",
   },
   "Now.runningEmptyTitle": "Läuft gerade",
-  "Now.nowNote": "Gerade: {note}",
+  "Now.noteJustNow": "Gerade aktualisiert: <note>{note}</note>",
+  "Now.noteAgo": "Vor {age} aktualisiert: <note>{note}</note>",
+  "Now.noteAt": "Aktualisiert um {time}: <note>{note}</note>",
   "Now.needsYouTitle": {
     "one": "Braucht dich · {count}",
     "other": "Braucht dich · {count}",

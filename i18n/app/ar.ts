@@ -3464,7 +3464,9 @@ export default {
     "other": "قيد التنفيذ الآن · {count}",
   },
   "Now.runningEmptyTitle": "قيد التنفيذ الآن",
-  "Now.nowNote": "الآن: {note}",
+  "Now.noteJustNow": "تحديث الآن: <note>{note}</note>",
+  "Now.noteAgo": "تحديث قبل {age}: <note>{note}</note>",
+  "Now.noteAt": "تحديث عند {time}: <note>{note}</note>",
   "Now.needsYouTitle": {
     "zero": "بحاجة إليك · {count}",
     "one": "بحاجة إليك · {count}",
