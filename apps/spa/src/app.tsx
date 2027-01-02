@@ -81,6 +81,7 @@ import { RunsView } from "./views/RunsView.tsx"
 import { ChatView, NewChatView } from "./views/ChatView.tsx"
 import { DigestsView } from "./views/DigestsView.tsx"
 import { DigestView } from "./views/DigestView.tsx"
+import { DayView } from "./views/DayView.tsx"
 import { WeeklyListView } from "./views/WeeklyListView.tsx"
 import { WeeklyView } from "./views/WeeklyView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
@@ -248,6 +249,7 @@ const PAGES: {
   "/runs/:id": (params) => <RunView key={params.id} id={params.id} />,
   "/digests": () => <DigestsView />,
   "/digests/:id": (params) => <DigestView key={params.id} id={params.id} />,
+  "/days/:date": (params) => <DayView key={params.date} date={params.date} />,
   "/weekly": () => <WeeklyListView />,
   "/weekly/:id": (params) => <WeeklyView key={params.id} id={params.id} />,
   "/spend": () => <SpendView />,

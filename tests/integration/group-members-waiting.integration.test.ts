@@ -8,7 +8,7 @@ import { auditRows, revision, team, withSchema } from "./group-team.ts"
 
 /**
  * The members of a group who wait for their account to be deleted against a real
- * Postgres built from schema.sql: the owner and admins see and remove them, nobody changes their
+ * Postgres built from the migrations: the owner and admins see and remove them, nobody changes their
  * role or hands them the group. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME"
  * (`test:integration:throwaway`); it fails when they are missing.
  */

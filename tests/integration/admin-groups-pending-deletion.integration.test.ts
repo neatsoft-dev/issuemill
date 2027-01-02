@@ -14,7 +14,7 @@ import { auditRows, operatorUser, team, withSchema } from "./group-team.ts"
 
 /**
  * The operator actions on a member waiting for deletion against a real Postgres built from
- * schema.sql: removing them and transferring their group, with the same rank, last-group and
+ * the migrations: removing them and transferring their group, with the same rank, last-group and
  * not-found refusals as for any member.
  *
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (recipe in docs/handoff.md). It fails when

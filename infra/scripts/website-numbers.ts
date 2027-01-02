@@ -31,7 +31,7 @@ export const NUMBERS_PATH = `apps/mpa/numbers.json`
 
 /**
  * The moment the repository `spy4x/ringmaster` stopped naming the prototype and started naming the
- * rebuild (`v_pr_stats` in libs/server/db/schema.sql uses the same cut).
+ * rebuild (`v_pr_stats` in `libs/server/db/migrations/` uses the same cut).
  */
 export const RENAME_AT = `2026-11-28T00:00:00Z`
 

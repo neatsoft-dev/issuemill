@@ -19,7 +19,7 @@ import { unzip } from "./data-export-zip.ts"
 import { insertUser, withSchema } from "./group-team.ts"
 
 /**
- * A person's own subscription against a real Postgres built from schema.sql: which account a
+ * A person's own subscription against a real Postgres built from the migrations: which account a
  * webhook event lands on, in which order events count, and the one trial a person shares with their
  * groups. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (`test:integration:throwaway`); it
  * fails when they are missing.
