@@ -946,13 +946,20 @@ export async function mainPipeline(
       [`pending`, `running`, `success`].includes(current.status)
     ) {
       let fresh: ReturnType<typeof readMain> | undefined
-      for (const run of stale) {
+      // Until the tip is green, the oldest build runs on: merges faster than CI would otherwise
+      // cancel each one in turn, and main would never get a result.
+      let spare = current.status !== `success`
+      for (const run of stale.toReversed()) {
         const detail = `repos/${found.id}/pipelines/${run.number}`
         const build = MainBuild(await woodpecker(host, token, detail).catch(() => null))
         if (
           build instanceof type.errors || build.number !== run.number ||
           build.commit !== run.commit
         ) continue
+        if (spare) {
+          spare = false
+          continue
+        }
         fresh ??= readMain(repo, true)
         if ((await fresh)?.tip !== main.tip) break
         await woodpecker(host, token, `${detail}/cancel`, `POST`).catch(() => null)

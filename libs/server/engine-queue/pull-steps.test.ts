@@ -15,7 +15,7 @@ import {
   NO_RULE,
   RedAct,
 } from "./merge-green.ts"
-import { MainMerged } from "./merge-main.ts"
+import { type MainMerge, MainMerged } from "./merge-main.ts"
 import { Base, Checks, Main, Mergeable, Push, Read, Step, WaitFor } from "./next-step.ts"
 import { type PullRow, recordPulls, storeMergeWaits, storePullSteps } from "./pull-steps.ts"
 import {
@@ -287,6 +287,154 @@ Deno.test(`a stale update and an overlap with main both call for a branch update
     expect(row.did).toEqual({ step: Step.UpdateBranch, waitFor: null })
     expect(row.next).toEqual(row.did)
   }
+})
+
+Deno.test(`recordPulls agrees with merge-green on lead red merging main, falling back, audit G1/G2, and nightly-only hold`, async () => {
+  type CiFake = ReturnType<typeof fakeCi>
+  const prRed = (step = `check`, log = [`error: compile error`]) => (gh: FakeGh, ci: CiFake) => {
+    gh.mergeViews.set(PR, view({ statusCheckRollup: [red(CI, 41)] }))
+    ci.pipelines.set(`3/41`, pipelineOf([[step, `failure`, 7]]))
+    ci.logs.set(`3/41/7`, log)
+  }
+  const mainWith =
+    (commits: MainCommit[], pipes: Record<string, Pipeline>) => (gh: FakeGh, ci: CiFake) => {
+      gh.mainCommits.set(REPO, commits)
+      for (const [key, pipe] of Object.entries(pipes)) ci.pipelines.set(key, pipe)
+    }
+  const g1 = `d`.repeat(40)
+  const g2 = `e`.repeat(40)
+  const r1 = `b`.repeat(40)
+  const fixed: MainCommit[] = [
+    {
+      oid: g1,
+      state: `SUCCESS`,
+      contexts: [{
+        context: `ci/woodpecker/push/ci`,
+        state: `SUCCESS`,
+        targetUrl: pipelineUrl(51),
+      }],
+    },
+    {
+      oid: r1,
+      state: `FAILURE`,
+      contexts: [{
+        context: `ci/woodpecker/push/ci`,
+        state: `FAILURE`,
+        targetUrl: pipelineUrl(50),
+      }],
+    },
+  ]
+  const fixedPipes: Record<string, Pipeline> = {
+    "3/51": pipelineOf([[`check`, `success`, 1]]),
+    "3/50": pipelineOf([[`check`, `failure`, 2]]),
+  }
+
+  // 1. Lead red matching recent red main -> UpdateBranch
+  const mergeRow = only(
+    (await pass(
+      candidate(),
+      (gh, ci) => {
+        prRed()(gh, ci)
+        mainWith(fixed, fixedPipes)(gh, ci)
+      },
+      { mergeMain: () => Promise.resolve({ kind: MainMerged.Pushed, head: HEAD, lock: false }) },
+    )).rows,
+  )
+  expect(mergeRow.did).toEqual({ step: Step.UpdateBranch, waitFor: null })
+  expect(mergeRow.next).toEqual(mergeRow.did)
+
+  // 2. Lead red falling back to Repair when merge adds nothing
+  const fallbackRow = only(
+    (await pass(
+      candidate(),
+      (gh, ci) => {
+        prRed()(gh, ci)
+        mainWith(fixed, fixedPipes)(gh, ci)
+      },
+      { mergeMain: () => Promise.resolve({ kind: MainMerged.Nothing }) },
+    )).rows,
+  )
+  expect(fallbackRow.did).toEqual({ step: Step.Repair, waitFor: null })
+  expect(fallbackRow.next).toEqual(fallbackRow.did)
+
+  // 3. Audit empty merge at G1 stays Repair, then G2 tries UpdateBranch again
+  const auditRed = (gh: FakeGh, ci: CiFake) => {
+    prRed(`audit`, [`Found 1 vulnerability`])(gh, ci)
+    gh.pullFiles.set(PR, { files: [{ path: `src/a.ts` }] })
+  }
+  const g1Commit = [{
+    oid: g1,
+    state: `SUCCESS`,
+    contexts: [{ context: `ci/woodpecker/push/ci`, state: `SUCCESS`, targetUrl: pipelineUrl(51) }],
+  }]
+  const g1Pipe: Record<string, Pipeline> = {
+    "3/51": pipelineOf([[`audit`, `success`, 1]]),
+  }
+  const runAuditOnce = async (
+    oid: string,
+    heads: ReturnType<typeof fakeRedHeads>,
+    merged: MainMerge,
+  ) => {
+    const gh = fakeGh()
+    const ci = fakeCi()
+    gh.closingPulls.set(REPO, [])
+    auditRed(gh, ci)
+    mainWith([{ ...g1Commit[0], oid }], g1Pipe)(gh, ci)
+    const rec = recordPulls([candidate()], {
+      manualOnly: () => Promise.resolve(false),
+      github: ghCli((...args) => gh.exec(...args)),
+      oldEngineState: () => Promise.resolve(`inactive\n`),
+      deployRefusal: () => Promise.resolve(null),
+      ci,
+      redHeads: heads,
+      room: roomOf(),
+      startLead: fakeLeads().startLead,
+      mergeMain: () => Promise.resolve(merged),
+      checkouts: null,
+      now: () => ROOM_NOW,
+      wait: () => Promise.resolve(),
+      log: () => {},
+    })
+    await mergeGreen([candidate()], rec.ports)
+    return only(rec.rows())
+  }
+  const auditHeads = fakeRedHeads()
+  await auditHeads.claim(PR, g1, RedAct.MainMerged, `${REPO}#1`)
+  const sameG1 = await runAuditOnce(g1, auditHeads, { kind: MainMerged.Nothing })
+  expect(sameG1.did).toEqual({ step: Step.Repair, waitFor: null })
+  expect(sameG1.next).toEqual(sameG1.did)
+  const g2Heads = fakeRedHeads()
+  await g2Heads.claim(PR, g1, RedAct.MainMerged, `${REPO}#1`)
+  const g2Row = await runAuditOnce(g2, g2Heads, {
+    kind: MainMerged.Pushed,
+    head: HEAD,
+    lock: false,
+  })
+  expect(g2Row.did).toEqual({ step: Step.UpdateBranch, waitFor: null })
+  expect(g2Row.next).toEqual(g2Row.did)
+
+  // 4. Nightly-only red main holds PR with WaitFor.Main
+  const heldRow = only(
+    (await pass(
+      candidate(),
+      (gh, ci) => {
+        prRed(`audit`)(gh, ci)
+        mainWith([{
+          oid: g1,
+          state: `FAILURE`,
+          contexts: [
+            { context: `ci/woodpecker/push/ci`, state: `SUCCESS`, targetUrl: pipelineUrl(49) },
+            { context: `ci/woodpecker/cron/nightly`, state: `FAILURE`, targetUrl: pipelineUrl(50) },
+          ],
+        }], {
+          "3/49": pipelineOf([[`audit`, `success`, 1]]),
+          "3/50": pipelineOf([[`audit`, `failure`, 2]]),
+        })(gh, ci)
+      },
+    )).rows,
+  )
+  expect(heldRow.did).toEqual({ step: Step.Wait, waitFor: WaitFor.Main })
+  expect(heldRow.next).toEqual(heldRow.did)
 })
 
 const missing = { oid: HEAD, state: null, contexts: [] }
@@ -964,4 +1112,23 @@ Deno.test(`#2580 the steps page ignores retired browser failures`, async () => {
     )
   })
   expect(only(rows).facts.checks).toBe(Checks.Green)
+})
+
+Deno.test(`#3271 a pull request that awaits its approval check is the owner's to move`, async () => {
+  const checks = { ...NO_RULE, merging: true, approvals: [`change-approval`] }
+  const { rows } = await pass(candidate({ checks }), (gh) => {
+    gh.mergeViews.set(
+      PR,
+      view({
+        statusCheckRollup: [{ name: CI, conclusion: `SUCCESS` }, {
+          name: `change-approval`,
+          conclusion: `FAILURE`,
+        }],
+      }),
+    )
+  })
+  const row = only(rows)
+  expect(row.facts.checks).toBe(Checks.Approval)
+  expect(row.next).toEqual({ step: Step.AskOwner, waitFor: null })
+  expect(row.did).toEqual(row.next)
 })

@@ -7,7 +7,7 @@
  * @module
  */
 import { isRepo } from "@domain/engine"
-import { ownerRepo } from "@server/engine-settings/install.ts"
+import { issuemillRepo, ownerRepo } from "@server/engine-settings/install.ts"
 import type { QueueItem } from "./queue.ts"
 import { ISSUE_REF, repoOf } from "./refs.ts"
 
@@ -39,9 +39,10 @@ export function ownCapReason(own: number, total: number): string {
  * `owner/repo#n` reference (regardless of plan/project), else by its project name.
  */
 export function isOwnRun(issue: string | null, project: string): boolean {
-  if (issue !== null && ISSUE_REF.test(issue)) return isRepo(repoOf(issue))
+  if (issue !== null && ISSUE_REF.test(issue)) return isRepo(repoOf(issue), issuemillRepo())
   const lower = project.toLowerCase()
-  return isRepo(ownerRepo(project)) || lower === `issuemill` || lower === `ringmaster`
+  return isRepo(ownerRepo(project), issuemillRepo()) || lower === `issuemill` ||
+    lower === `ringmaster`
 }
 
 /** What waives the quarter cap for a queued item. */
@@ -62,7 +63,7 @@ export function isOwnCapExempt(
   item: Pick<QueueItem, `issue` | `source`>,
   opts: OwnCapExemptOpts,
 ): boolean {
-  if (!isRepo(repoOf(item.issue))) return true
+  if (!isRepo(repoOf(item.issue), issuemillRepo())) return true
   if (opts.finishing || opts.redFix) return true
   if (item.source === `p1` || Boolean(opts.p1Critical)) return true
   if (opts.standstill && (item.source === `p1-tooling` || Boolean(opts.p1Tooling))) return true

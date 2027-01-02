@@ -7,7 +7,7 @@ import { BRIEF_MAX_BYTES, type Outcome, type StartInput } from "@server/engine-r
 import { ghCli, type IssueThread } from "./github.ts"
 import type { ParkedStart, RecordedRelation } from "./mirror.ts"
 import { type Decision, DecisionKind, type PlanStart } from "./queue.ts"
-import type { LessonGroup } from "@server/engine-lessons/lessons.ts"
+import type { LessonGroup } from "@server/engine-lessons/+lib.ts"
 import type { LoadSignals } from "./load-hold.ts"
 import { CANDIDATE_MAX_BYTES, TEXTS_MAX_BYTES } from "./plan-texts.ts"
 import { fakeGh } from "./testing/fake-gh.ts"

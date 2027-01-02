@@ -15,10 +15,14 @@ export interface StepRecord {
 }
 
 /** A step as the card shows it: its project read from the slug with the `known` names. */
-export function toSlowStep(row: StepRecord, known: readonly string[]): SlowStep {
+export function toSlowStep(
+  row: StepRecord,
+  known: readonly string[],
+  ownerOf: (name: string) => string = (name) => name,
+): SlowStep {
   return {
     tool: row.tool,
-    project: slugProject(row.project, known),
+    project: ownerOf(slugProject(row.project, known)),
     run: stepRun(row.runId, row.runIssue),
     sec: row.sec,
     failed: row.isError !== 0,
@@ -34,8 +38,9 @@ export async function readSlowSteps(
   sql: postgres.Sql,
   now: Date,
   known: readonly string[],
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<SlowStep[]> {
-  return await readSlowStepsIn(sql, acrossSpan(now), known)
+  return await readSlowStepsIn(sql, acrossSpan(now), known, ownerOf)
 }
 
 /**
@@ -51,6 +56,7 @@ export async function readSlowStepsIn(
   sql: postgres.Sql,
   span: Span,
   known: readonly string[],
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<SlowStep[]> {
   const rows = await sql<StepRecord[]>`
     SELECT left(t.name, ${MAX_TOOL}) AS tool, s.project, r.id::text AS "runId",
@@ -66,5 +72,5 @@ export async function readSlowStepsIn(
           AND EXISTS (SELECT 1 FROM engine_sessions x WHERE x.id = c.session_id)
         ORDER BY c.duration_ms DESC OFFSET ${RANKED_SHOWN - 1} LIMIT 1) - 1000, '-infinity'::FLOAT8)
     ORDER BY sec DESC, t.started_at DESC, t.session_id LIMIT ${RANKED_SHOWN}`
-  return rows.map((row) => toSlowStep(row, known))
+  return rows.map((row) => toSlowStep(row, known, ownerOf))
 }

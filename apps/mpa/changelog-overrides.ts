@@ -5,7 +5,7 @@
  *
  * `deno task changelog` reads it, so a change here needs a new run.
  */
-export const CHANGELOG_START: string | null = `1707bd62e6fe35308fc095bbb79cf777c5b4f3e7`
+export const CHANGELOG_START: string | null = `a2c259900c2a4ae02e041dce2e0070270f5dee62`
 
 /**
  * Better words for the changelog (`/changelog`), by pull request number. A commit subject is

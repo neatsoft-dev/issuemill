@@ -49,10 +49,11 @@ export function projectDailySeries(
   counts: (project: string) => boolean,
   known: readonly string[],
   tz = engineTimeZone(),
+  ownerOf: (name: string) => string = (name) => name,
 ): EngineDaily {
   const kinds = new Map<string, number[]>()
   for (const session of sessions) {
-    if (!counts(slugProject(session.project, known))) continue
+    if (!counts(ownerOf(slugProject(session.project, known)))) continue
     const index = days.indexOf(isoDateInTz(session.startedAt, tz))
     if (index < 0) continue
     const series = kinds.get(session.kind) ?? days.map(() => 0)
@@ -72,12 +73,13 @@ export async function readDaily(
   now: Date,
   counts?: (project: string) => boolean,
   known: readonly string[] = [],
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<EngineDaily> {
   const days = localDays(now, DAILY_DAYS)
   if (counts !== undefined) {
     const since = zonedDateTime(days[0], `00:00`, engineTimeZone())
     const spend = await readSessionSpend(sql, { since, until: null })
-    return projectDailySeries(days, spend, counts, known)
+    return projectDailySeries(days, spend, counts, known, engineTimeZone(), ownerOf)
   }
   return await readDailyIn(sql, days, null)
 }

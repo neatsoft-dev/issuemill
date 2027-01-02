@@ -1,7 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
-import { compareTables } from "@server/engine-mirror/compare.ts"
+import { compareTables } from "@server/engine-mirror/+lib.ts"
 import {
   expireMessages,
   IMPORT_LOCK,

@@ -74,11 +74,15 @@ export interface RunStats {
 }
 
 /** A run row and its transcript numbers as the runs card shows them. */
-export function toEngineRun(row: RunRecord, stats: RunStats | undefined): EngineRun {
+export function toEngineRun(
+  row: RunRecord,
+  stats: RunStats | undefined,
+  ownerOf: (name: string) => string = (name) => name,
+): EngineRun {
   return {
     id: row.id,
     name: row.name,
-    project: codeProject(row.issue, row.cwd),
+    project: ownerOf(codeProject(row.issue, row.cwd)),
     mode: row.mode,
     title: row.title,
     parent: row.parent,
@@ -114,6 +118,7 @@ export interface RunFact {
 export async function readRunFacts(
   sql: postgres.Sql,
   since: Date | null = null,
+  ownerOf: (name: string) => string = (name) => name,
   includeRunning = false,
 ): Promise<RunFact[]> {
   const rows = await sql<
@@ -132,7 +137,7 @@ export async function readRunFacts(
   return rows.map((row) => ({
     id: row.id,
     issue: row.issue,
-    project: codeProject(row.issue, row.cwd),
+    project: ownerOf(codeProject(row.issue, row.cwd)),
     status: row.status,
     startedAt: row.startedAt.toISOString(),
     costMicros: Number(row.costMicros ?? 0),
@@ -148,6 +153,7 @@ export async function readRunFacts(
 export async function readNewRunFacts(
   sql: postgres.Sql,
   since: Date | null = null,
+  ownerOf: (name: string) => string = (name) => name,
   includeRunning = false,
 ): Promise<RunFact[]> {
   const rows = await sql<
@@ -173,7 +179,7 @@ export async function readNewRunFacts(
   return rows.map((row) => ({
     id: row.id,
     issue: row.issue,
-    project: codeProject(row.issue, row.cwd),
+    project: ownerOf(codeProject(row.issue, row.cwd)),
     status: STATUS_NAMES[row.status],
     startedAt: row.startedAt.toISOString(),
     costMicros: Number(row.costMicros),
@@ -193,10 +199,10 @@ export async function readRuns(
   sql: postgres.Sql,
   project: string | null = null,
   sees?: (project: string) => boolean,
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<EngineRun[]> {
-  const limit = project === null && sees === undefined
-    ? RUNS_SHOWN
-    : Math.max(RUNS_SHOWN, RUN_BATCH)
+  const target = project === null ? null : ownerOf(project)
+  const limit = target === null && sees === undefined ? RUNS_SHOWN : Math.max(RUNS_SHOWN, RUN_BATCH)
   const kept: RunRecord[] = []
   let after: { cursorAt: string; id: string } | null = null
   while (kept.length < RUNS_SHOWN) {
@@ -215,8 +221,8 @@ export async function readRuns(
       ORDER BY r.started_at DESC, r.id DESC
       LIMIT ${limit}`
     for (const row of batch) {
-      const of = codeProject(row.issue, row.cwd)
-      if ((project === null || of === project) && (sees === undefined || sees(of))) {
+      const of = ownerOf(codeProject(row.issue, row.cwd))
+      if ((target === null || of === target) && (sees === undefined || sees(of))) {
         kept.push(row)
         if (kept.length === RUNS_SHOWN) break
       }
@@ -227,7 +233,7 @@ export async function readRuns(
   }
   if (kept.length === 0) return []
   const byId = await readRunStats(sql, kept.map((row) => row.id))
-  return kept.map((row) => toEngineRun(row, byId.get(row.id)))
+  return kept.map((row) => toEngineRun(row, byId.get(row.id), ownerOf))
 }
 
 /**
@@ -509,7 +515,9 @@ export async function readRunning(
   sql: postgres.Sql,
   project: string | null = null,
   sees?: (project: string) => boolean,
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<RunningRun[]> {
+  const target = project === null ? null : ownerOf(project)
   const rows = await sql<(RunRecord & { note: string | null })[]>`
     SELECT r.id, r.name, r.mode, r.cwd, r.parent, p.issue AS "parentIssue", r.issue,
       r.started_at AS "startedAt", r.ended_at AS "endedAt", r.status,
@@ -531,11 +539,11 @@ export async function readRunning(
     ORDER BY "startedAt" DESC, id DESC LIMIT ${sees === undefined ? RUNNING_MAX : null}`
   return rows
     .filter((row) => {
-      const of = codeProject(row.issue, row.cwd)
-      return (project === null || of === project) && (sees === undefined || sees(of))
+      const of = ownerOf(codeProject(row.issue, row.cwd))
+      return (target === null || of === target) && (sees === undefined || sees(of))
     })
     .slice(0, RUNNING_MAX)
-    .map((row) => ({ ...toEngineRun(row, undefined), note: nowNote(row.note) }))
+    .map((row) => ({ ...toEngineRun(row, undefined, ownerOf), note: nowNote(row.note) }))
 }
 
 /**

@@ -53,6 +53,7 @@ import {
   stripChatImage,
 } from "@server/engine-runs/+lib.ts"
 import { readPushStatus } from "@server/engine-pushes/+lib.ts"
+import { readProjectAliases } from "@server/engine-overview/project-aliases.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
 import { checkProject } from "@server/engine-overview/check-project.ts"
 import { createMcpRoute } from "./routes/mcp.ts"
@@ -361,13 +362,16 @@ app.route(
     pushes: () => readPushStatus(sql),
     roleOf: (userId) => liveUserRole(sql, userId),
     // A project's page is read once for all and cut to the viewer's groups (`scopedPage`).
-    project: async (_now, name, viewer) =>
-      scopedPage(
-        await projectOverviews.get(name),
+    project: async (_now, name, viewer) => {
+      const aliases = await readProjectAliases(sql)
+      return scopedPage(
+        await projectOverviews.get(aliases.ownerOf(name)),
         await readGroupScope(sql, viewer.id, viewer.role),
         await readProjectGroups(sql),
-        await readProjectNames(sql),
-      ),
+        aliases.knownNames(await readProjectNames(sql, aliases)),
+        aliases.ownerOf,
+      )
+    },
     ...dashboardReads(sql),
     runCursor: runListCursor,
     run: async (id, now, viewer) =>

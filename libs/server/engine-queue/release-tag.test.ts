@@ -22,7 +22,7 @@ import { fakeGh } from "./testing/fake-gh.ts"
 /**
  * The merge of a release's bump PR and its tag (`release-tag.ts`), on real git in a temporary home
  * with a bare `origin`. `gh`, the recipe's checks and the saves are faked. Needs `--allow-read
- * --allow-write --allow-run=git,timeout` (`infra/scripts/test.ts`).
+ * --allow-write --allow-run=git,timeout --allow-env=PATH` (`infra/scripts/test.ts`).
  */
 
 const REPO = `acme/preact-components`
@@ -153,6 +153,51 @@ async function rig() {
   await git(main, `commit`, `-q`, `-am`, `chore: release 1.4.3 (#7)`)
   const squash = await git(main, `rev-parse`, `HEAD`)
   await git(main, `push`, `-q`, `origin`, `main`, `release/v1.4.3`)
+  // Present `origin` as a GitHub SSH remote served locally from `bare`, with a fake `gh` on `PATH`
+  // so the dotfiles git guard allows fetching `refs/pull/7/head` without touching the network.
+  const bin = join(home, `bin`)
+  await Deno.mkdir(bin, { recursive: true })
+  const ghShim = join(bin, `gh`)
+  await Deno.writeTextFile(
+    ghShim,
+    `#!/bin/sh
+if [ "$1" = "api" ] && [ "$2" = "repos/${REPO}/pulls/7" ]; then
+  echo true
+  exit 0
+fi
+echo "unexpected gh call: $*" >&2
+exit 1
+`,
+  )
+  await Deno.chmod(ghShim, 0o755)
+  const sshShim = join(home, `ssh`)
+  const bareQuoted = bare.replaceAll(`'`, `'\\''`)
+  await Deno.writeTextFile(
+    sshShim,
+    `#!/bin/sh
+if [ "$#" -ne 2 ] || [ "$1" != "git@github.com" ]; then
+  echo "unexpected ssh call: $*" >&2
+  exit 1
+fi
+case "$2" in
+  "git-upload-pack '${REPO}.git'" | "git-upload-pack ${REPO}.git")
+    exec git-upload-pack '${bareQuoted}'
+    ;;
+  "git-receive-pack '${REPO}.git'" | "git-receive-pack ${REPO}.git")
+    exec git-receive-pack '${bareQuoted}'
+    ;;
+  *)
+    echo "unexpected ssh command: $2" >&2
+    exit 1
+    ;;
+esac
+`,
+  )
+  await Deno.chmod(sshShim, 0o755)
+  const sshQuoted = sshShim.replaceAll(`'`, `'\\''`)
+  await git(main, `remote`, `set-url`, `origin`, `git@github.com:${REPO}.git`)
+  await git(main, `config`, `ssh.variant`, `simple`)
+  await git(main, `config`, `core.sshCommand`, `'${sshQuoted}'`)
   const gh = fakeGh()
   gh.bumpViews.set(SOURCE, view({ state: `MERGED`, mergeCommit: { oid: FIX } }))
   gh.bumpViews.set(LATE, view({ state: `MERGED`, mergeCommit: { oid: OTHER } }))
@@ -178,6 +223,10 @@ async function rig() {
     /** Why the release is held, as a stopped project holds it. */
     stopped: null as string | null,
   }
+  const withBin = () => {
+    const existing = Deno.env.get(`PATH`)
+    return { PATH: existing ? `${bin}:${existing}` : bin }
+  }
   const run: ScratchRun = (argv, options) => {
     state.log.push(argv.join(` `))
     if (state.broken && argv[0] === `git` && argv[3] === state.broken) {
@@ -188,8 +237,11 @@ async function rig() {
       if (argv.includes(`release:bump`)) return state.bump(options.cwd!, argv.at(-1)!)
       return state.check(argv.slice(3))
     }
-    if (argv[0] !== `git`) return runCommand(argv, options)
-    return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
+    if (argv[0] !== `git`) return runCommand(argv, { ...options, env: withBin() })
+    return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], {
+      ...options,
+      env: withBin(),
+    })
   }
   const save = (key: string) => (_id: string, ...values: unknown[]) => {
     state.log.push(`save ${key} ${values.join(` `)}`)
@@ -783,7 +835,7 @@ Deno.test(`pending readiness resumes checks at the saved merge on a later pass`,
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
 
     await git(r.main, `commit`, `--allow-empty`, `-m`, `later change`)
-    await git(r.main, `push`, `origin`, `main`)
+    await git(r.main, `push`, r.bare, `main`)
     r.state.check = () => Promise.resolve(ok(`ready\n`))
     await r.tag({ recipe: GATED, attempts: 1, since: NOW, error: r.state.saved.error })
     expect(r.checks().slice(0, 3)).toEqual([
@@ -960,7 +1012,7 @@ Deno.test(`a cold check timeout retries every check on the saved merge next pass
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
 
     await git(r.main, `commit`, `--allow-empty`, `-m`, `later change`)
-    await git(r.main, `push`, `origin`, `main`)
+    await git(r.main, `push`, r.bare, `main`)
     r.state.check = () => Promise.resolve(ok())
     await r.tag({ attempts: Number(r.state.saved.attempts), error: r.state.saved.error })
     expect(r.checks()).toEqual([...first, ...first])
@@ -1155,7 +1207,7 @@ Deno.test(`a followed bump PR cut before main moved on is compared with the bump
     await Deno.writeTextFile(join(r.main, `later.ts`), `export {}\n`)
     await git(r.main, `add`, `.`)
     await git(r.main, `commit`, `-q`, `-m`, `later`)
-    await git(r.main, `push`, `-q`, `origin`, `main`)
+    await git(r.main, `push`, `-q`, r.bare, `main`)
     r.gh.bumpViews.set(PR, followed({ headRefOid: head }))
     r.gh.squashes.set(PR, r.squash)
     expect(await r.merge()).toEqual([`${NAME}: merged ${PR} as ${r.squash}`])
@@ -1353,7 +1405,7 @@ async function landSinceTag(r: Rig, subject: string): Promise<string> {
   await Deno.writeTextFile(join(r.main, `feature.txt`), `${subject}\n`)
   await git(r.main, `add`, `.`)
   await git(r.main, `commit`, `-q`, `-m`, subject)
-  await git(r.main, `push`, `-q`, `origin`, `main`)
+  await git(r.main, `push`, `-q`, r.bare, `main`)
   return await git(r.main, `rev-parse`, `HEAD`)
 }
 

@@ -23,6 +23,7 @@ import { projectDailySeries, readDailyIn, readSessionSpend } from "./daily.ts"
 import { isoTime, localDayBounds, localDays } from "./days.ts"
 import { projectKpis, readKpis, readMergedCounts, readTodayMicros } from "./kpis.ts"
 import { projectScope } from "./project-scope.ts"
+import { readProjectAliases } from "./project-aliases.ts"
 import { readProjectNames } from "./projects.ts"
 import { readNewRunFacts, readRunFacts } from "./runs.ts"
 import { readSlowStepsIn } from "./slow-steps.ts"
@@ -78,15 +79,17 @@ export async function readEngineSpend(
   const days = shownDays(range, now)
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
+    const aliases = await readProjectAliases(db)
     const { sees, seesAll } = projectScope(
       scope,
       scope === null ? new Map() : await readProjectGroups(db),
+      aliases.ownerOf,
     )
     const { since } = daysSpan(localDays(now, 30))
-    const runs = seesAll
-      ? []
-      : [...await readRunFacts(db, since), ...await readNewRunFacts(db, since)]
-        .filter((run) => sees(run.project))
+    const runs = seesAll ? [] : [
+      ...await readRunFacts(db, since, aliases.ownerOf),
+      ...await readNewRunFacts(db, since, aliases.ownerOf),
+    ].filter((run) => sees(run.project))
     const { start, end } = localDayBounds(now)
     const todayMicros = seesAll ? await readTodayMicros(db, now) : runs
       .filter((run) => run.startedAt >= start.toISOString() && run.startedAt < end.toISOString())
@@ -96,7 +99,7 @@ export async function readEngineSpend(
       SELECT EXISTS (SELECT 1 FROM engine_runs) OR EXISTS (SELECT 1 FROM runs) AS "anyRun",
         (SELECT completed_at FROM engine_import_completion) AS "completedAt"`
     const span = days.length === 0 ? null : daysSpan(days)
-    const known = span === null ? [] : await readProjectNames(db)
+    const known = span === null ? [] : aliases.knownNames(await readProjectNames(db, aliases))
     const slugs = span === null ? [] : await readSlugSpendIn(db, span)
     return {
       now: now.toISOString(),
@@ -109,14 +112,22 @@ export async function readEngineSpend(
       lastImport: isoTime(completedAt),
       kpis: seesAll
         ? await readKpis(db, now)
-        : projectKpis(runs, await readMergedCounts(db, now, sees), now),
-      daily: seesAll || span === null
-        ? await readDailyIn(db, days)
-        : projectDailySeries(days, await readSessionSpend(db, span), sees, known),
-      byProject: projectSpend(slugs.filter((row) => sees(slugProject(row.project, known))), known),
-      slowSteps: span === null
-        ? []
-        : (await readSlowStepsIn(db, span, known)).filter((step) => sees(step.project)),
+        : projectKpis(runs, await readMergedCounts(db, now, sees, aliases.ownerOf), now),
+      daily: seesAll || span === null ? await readDailyIn(db, days) : projectDailySeries(
+        days,
+        await readSessionSpend(db, span),
+        sees,
+        known,
+        engineTimeZone(),
+        aliases.ownerOf,
+      ),
+      byProject: projectSpend(
+        slugs.filter((row) => sees(aliases.ownerOf(slugProject(row.project, known)))),
+        known,
+        aliases.ownerOf,
+      ),
+      slowSteps: span === null ? [] : (await readSlowStepsIn(db, span, known, aliases.ownerOf))
+        .filter((step) => sees(step.project)),
       timeLost: span === null || !seesAll ? [] : await readTimeLostIn(db, span),
     }
   })

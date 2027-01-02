@@ -48,6 +48,8 @@ export enum Checks {
   Pending,
   Red,
   Green,
+  /** Only the project's approval checks are red, so it waits for a person's approval. */
+  Approval,
 }
 
 /** What the default branch says, by its newest commit with finished checks. */
@@ -98,8 +100,10 @@ export interface PullFacts {
   ciFull: boolean
   /** Main and this PR overlap, GitHub refused an outdated head, or the base gained a required file. */
   needsBase: boolean
-  /** A red head meets the conditions to take main, including a passing audit for an audit failure. */
+  /** A red head meets the conditions to take main: untouched files, a passing audit, or a recent red main commit with matching failed steps. */
   redBase: boolean | null
+  /** Whether every failed step of the PR also failed on a deciding red commit of main. */
+  heldForMain?: boolean
   checks: Checks | null
   /** What its red checks ended on; read only when merge on green looked. */
   red: RedKind | null
@@ -205,7 +209,7 @@ function decide(facts: PullFacts): NextStep {
   if (facts.wip) return act(Step.DropWip)
   if (facts.checks === null) return wait(WaitFor.Answer)
   if (facts.checks === Checks.Red) return redStep(facts)
-  if (facts.checks === Checks.NoCi) return act(Step.AskOwner)
+  if (facts.checks === Checks.NoCi || facts.checks === Checks.Approval) return act(Step.AskOwner)
   if (facts.needsBase && facts.issues === Issues.Free && facts.merging) {
     return act(Step.UpdateBranch)
   }
@@ -228,7 +232,9 @@ function decide(facts: PullFacts): NextStep {
 
 /** The step of a red head: its default branch first, then one restart, then a run. */
 function redStep(facts: PullFacts): NextStep {
-  if (facts.main === Main.Red && !facts.fixesRedMain) return wait(WaitFor.Main)
+  if ((facts.main === Main.Red || facts.heldForMain) && !facts.fixesRedMain) {
+    return wait(WaitFor.Main)
+  }
   if (facts.redBase && !facts.acts.includes(RedAct.MainMerged)) return act(Step.UpdateBranch)
   const again = !facts.acts.includes(RedAct.Restarted)
   switch (facts.red) {
@@ -275,7 +281,7 @@ const LINES: readonly (readonly [RegExp, NextStep])[] = [
   [/^held: a lead run already took /, wait(WaitFor.Run)],
   [/^held: red head \S+ awaits diagnosis/, wait(WaitFor.Diagnosis)],
   [
-    /^held: (it is a draft|owner label|CI needs|this branch needs|its (author|base)|merging on green is off|manual merge only)/,
+    /^held: (it is a draft|it awaits approval|owner label|CI needs|this branch needs|its (author|base)|merging on green is off|manual merge only)/,
     act(Step.AskOwner),
   ],
   [/^held: no CI reports to GitHub/, act(Step.AskOwner)],

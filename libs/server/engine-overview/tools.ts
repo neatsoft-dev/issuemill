@@ -43,6 +43,7 @@ import {
 } from "@server/engine-settings/+lib.ts"
 import { readRunTextScope } from "@server/engine-runs/+lib.ts"
 import { cutQueueItem, cutRow, issueScope, projectScope } from "./project-scope.ts"
+import { readProjectAliases } from "./project-aliases.ts"
 import { readProjectNames } from "./projects.ts"
 import { cutRunDetail, cutRunRow } from "./cut-run.ts"
 
@@ -156,25 +157,34 @@ function engineReader(
   now: () => Date,
   readTimeoutMs: number = MCP_READ_TIMEOUT_MS,
 ): EngineReader {
-  const sees = async (db: postgres.Sql) => projectScope(scope, await readProjectGroups(db)).sees
+  const sees = async (db: postgres.Sql) => {
+    const aliases = await readProjectAliases(db)
+    return {
+      sees: projectScope(scope, await readProjectGroups(db), aliases.ownerOf).sees,
+      ownerOf: aliases.ownerOf,
+    }
+  }
   /** The projects `scope` sees, and what it sees of the issues from a row of project `own`. */
   const viewer = async (db: postgres.Sql) => {
+    const aliases = await readProjectAliases(db)
     const groups = await readProjectGroups(db)
-    const names = await readProjectNames(db)
+    const names = aliases.knownNames(await readProjectNames(db, aliases))
     return {
-      sees: projectScope(scope, groups).sees,
-      from: (own: string) => issueScope(scope, groups, names, own),
+      aliases,
+      sees: projectScope(scope, groups, aliases.ownerOf).sees,
+      from: (own: string) => issueScope(scope, groups, names, own, aliases.ownerOf),
     }
   }
   /** The sign-ins and held groups `scope` sees; with `project`, only its account's and group's. */
   const stops = async (db: postgres.Sql, project: string | null) => {
     const at = now()
+    const aliases = await readProjectAliases(db)
     const groups = await readProjectGroups(db)
     const signIns = await readSignIns(db, at, scope, groups)
     const heldGroups = (await readHeldGroups(db, at)).filter((group) => inScope(scope, group.id))
     if (project === null) return { signIns, heldGroups }
     // A project's account is in its group, so the filters above already hide an unseen one.
-    const own = groups.get(project)
+    const own = groups.get(aliases.ownerOf(project))
     return {
       signIns: signIns.filter((signIn) => signIn.account === own?.account),
       heldGroups: heldGroups.filter((group) => group.id === own?.group.id),
@@ -183,28 +193,41 @@ function engineReader(
   return {
     listRuns: (filter) =>
       withReadTimeout(sql, readTimeoutMs, async (db) => {
-        const runs = await listRuns(db, filter, await readRunScope(db, scope))
-        const { from } = await viewer(db)
+        const { aliases, from } = await viewer(db)
+        const runs = await listRuns(
+          db,
+          filter,
+          await readRunScope(db, scope, aliases.ownerOf),
+          aliases.ownerOf,
+        )
         return runs.map((run) => cutRunRow(run, from(run.project)))
       }),
     getRun: (id) =>
       withReadTimeout(sql, readTimeoutMs, async (db) => {
-        const run = await getRun(db, id, await readRunTextScope(db, scope, viewerId))
-        return run && cutRunDetail(run, (await viewer(db)).from(run.project))
+        const { aliases, from } = await viewer(db)
+        const run = await getRun(
+          db,
+          id,
+          await readRunTextScope(db, scope, viewerId, aliases.ownerOf),
+          aliases.ownerOf,
+        )
+        return run && cutRunDetail(run, from(run.project))
       }),
     queue: (project, limit) =>
       withReadTimeout(sql, readTimeoutMs, async (db) => {
-        const { sees, from } = await viewer(db)
-        const queue = await readQueue(db, project, limit, sees)
+        const { aliases, sees, from } = await viewer(db)
+        const queue = await readQueue(db, project, limit, sees, aliases)
         return {
           ...queue,
-          open: queue.open.map((item) => cutQueueItem(item, from(projectOf(item.issue, ``, ``)))),
+          open: queue.open.map((item) =>
+            cutQueueItem(item, from(aliases.ownerOf(projectOf(item.issue, ``, ``))))
+          ),
         }
       }),
     waiting: (project) =>
       withReadTimeout(sql, readTimeoutMs, async (db) => {
-        const { sees, from } = await viewer(db)
-        const waiting = await readWaiting(db, project, sees)
+        const { aliases, sees, from } = await viewer(db)
+        const waiting = await readWaiting(db, project, sees, aliases)
         return needsMe(
           { ...waiting, rows: waiting.rows.map((row) => cutRow(row, from(row.project))) },
           await stops(db, project),
@@ -212,11 +235,10 @@ function engineReader(
       }),
     today: () => withReadTimeout(sql, readTimeoutMs, (db) => localDayOf(db, now())),
     spend: (since, until) =>
-      withReadTimeout(
-        sql,
-        readTimeoutMs,
-        async (db) => readRunSpend(db, since, until, await sees(db)),
-      ),
+      withReadTimeout(sql, readTimeoutMs, async (db) => {
+        const { sees: canSee, ownerOf } = await sees(db)
+        return readRunSpend(db, since, until, canSee, ownerOf)
+      }),
   }
 }
 
