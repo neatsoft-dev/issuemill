@@ -244,8 +244,11 @@ a value that is not a whole number above 0 keeps twenty minutes.
 Each group gets 45 minutes. If a group fails or times out, the runner lists its files, finishes
 the remaining groups and exits with the first failure's status. The last line counts passed and
 failed groups. This applies with no arguments
-or only `--parallel` and `--no-check`. Related runs, explicit paths and other flags keep one
-invocation. Give it files to run only those:
+or only `--parallel` and `--no-check`. Sharded runs, related runs, explicit paths and other flags
+keep one invocation; when `--shard` is set on a related run, the summary prints `(shard <n>/<m>)`
+instead of counting skipped files. GitHub Actions pull requests split integration tests across
+three parallel jobs (`integration-1` to `integration-3`) with `--shard=1/3` through `--shard=3/3`,
+while the hourly Woodpecker suite runs them unsharded. Give it files to run only those:
 `deno task test:integration tests/integration/engine-overview.integration.test.ts`. It needs a
 Postgres and a Valkey; [handoff.md](handoff.md#running-it) starts throwaway ones. Both tasks pass
 `--filter`, `--reporter`, `--junit-path` and `--seed` to `deno test` with the value after them;

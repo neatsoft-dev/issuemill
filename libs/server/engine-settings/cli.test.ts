@@ -690,6 +690,7 @@ const PROJECT_VALUES: Record<string, string> = {
   "merge-all": `on`,
   "manual-only": `on`,
   "restart-main": `on`,
+  "reserve-files": `on`,
   "approval-checks": `test`,
   "trunk-check": `trunk:check`,
   stop: `broken`,
@@ -792,6 +793,17 @@ Deno.test(`restart-main accepts only on and off for the named project`, async ()
   expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
     [`seed`, { restartMain: true }],
     [`seed`, { restartMain: false }],
+  ])
+})
+
+Deno.test(`reserve-files accepts only on and off for the named project`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set reserve-files on --project seed`, store)).code).toBe(0)
+  expect((await run(`set reserve-files off --project seed`, store)).code).toBe(0)
+  expect((await run(`set reserve-files maybe --project seed`, store)).code).toBe(1)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { reserveFiles: true }],
+    [`seed`, { reserveFiles: false }],
   ])
 })
 

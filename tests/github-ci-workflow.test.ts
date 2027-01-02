@@ -54,13 +54,46 @@ const github = parse(source) as {
 const woodpecker = parse(await read(`.woodpecker/ci.yml`)) as WoodpeckerWorkflow
 
 const REQUIRED_JOBS = [`changes`, `secrets`, `lint-fmt`, `ts-check`, `unit-tests`]
+const INTEGRATION_SHARDS = [`integration-1`, `integration-2`, `integration-3`] as const
 const PLANNED_JOBS = [
-  { job: `integration`, output: `integration` },
+  ...INTEGRATION_SHARDS.map((job) => ({ job, output: `integration` })),
   { job: `video`, output: `video` },
 ] as const
 /** Private repositories pay for runner minutes, and Woodpecker already tests their pull requests. */
 const PUBLIC_ONLY = `!github.event.repository.private`
 const UPSTREAM_JOBS = [...REQUIRED_JOBS, ...PLANNED_JOBS.map(({ job }) => job)]
+
+/** Validate that integration shards cover 1..N exactly once with no duplicate or wrong total. */
+function shardIssues(jobs: Record<string, Job>, expected: readonly string[]): string[] {
+  const issues: string[] = []
+  const seen = new Set<string>()
+  const shardPattern = /--shard=(\d+)\/(\d+)\b/g
+  for (const name of expected) {
+    const job = jobs[name]
+    if (!job) {
+      issues.push(`missing job ${name}`)
+      continue
+    }
+    const matches = job.steps.flatMap(({ run }) => [...(run ?? ``).matchAll(shardPattern)])
+    if (matches.length !== 1) {
+      issues.push(`${name} must specify exactly one --shard=<n>/${expected.length}`)
+      continue
+    }
+    const [, index, total] = matches[0]
+    if (Number(total) !== expected.length) {
+      issues.push(`${name} shard total ${total} != ${expected.length}`)
+    }
+    const key = `${index}/${total}`
+    if (seen.has(key)) issues.push(`duplicate shard ${key} in ${name}`)
+    seen.add(key)
+  }
+  for (let i = 1; i <= expected.length; i++) {
+    if (!seen.has(`${i}/${expected.length}`)) {
+      issues.push(`missing shard ${i}/${expected.length}`)
+    }
+  }
+  return issues
+}
 
 /** Directories in `RUN_ALL`, which need `/**` in Woodpecker `path:` conditions. */
 const RUN_ALL_DIRS = new Set([
@@ -106,6 +139,9 @@ Deno.test(`pull_request trigger has no types filter, read-only permissions, pinn
   })
   expect(source).not.toMatch(/\$\{\{[^}]*(?<![.\w])secrets\b/)
   expect(source).not.toContain(`pull_request_target`)
+  expect(source, `GitHub Actions does not support YAML 1.1 merge keys (<<:)`).not.toMatch(
+    /^\s*<<\s*:/m,
+  )
 
   for (const [name, job] of Object.entries(github.jobs)) {
     expect(job, `${name} must not override permissions`).not.toHaveProperty(`permissions`)
@@ -138,23 +174,25 @@ Deno.test(`container and service image digests match .woodpecker/ci.yml`, () => 
   const valkey = woodpecker.services.valkey.image
 
   expect(github.jobs.secrets.container?.image).toBe(gitleaks)
-  for (const job of [`lint-fmt`, `ts-check`, `unit-tests`, `integration`, `video`]) {
-    expect(github.jobs[job].container?.image, `${job} must use template-ci-tools from ci.yml`).toBe(
-      tools,
-    )
+  for (const job of [`lint-fmt`, `ts-check`, `unit-tests`, ...INTEGRATION_SHARDS, `video`]) {
+    expect(github.jobs[job]?.container?.image, `${job} must use template-ci-tools from ci.yml`)
+      .toBe(tools)
   }
 
-  const integration = github.jobs.integration
-  expect(integration.services?.postgres.image).toBe(postgres)
-  expect(integration.services?.postgres.options).toContain(`--tmpfs /var/lib/postgresql`)
-  expect(integration.services?.postgres.options).toContain(`--health-cmd`)
-  expect(integration.services?.postgres.env).toEqual(woodpecker.services.postgres.environment)
+  for (const name of INTEGRATION_SHARDS) {
+    const integration = github.jobs[name]
+    expect(integration, `${name} job must exist`).toBeDefined()
+    expect(integration.services?.postgres.image).toBe(postgres)
+    expect(integration.services?.postgres.options).toContain(`--tmpfs /var/lib/postgresql`)
+    expect(integration.services?.postgres.options).toContain(`--health-cmd`)
+    expect(integration.services?.postgres.env).toEqual(woodpecker.services.postgres.environment)
 
-  expect(integration.services?.valkey.image).toBe(valkey)
-  expect(integration.services?.valkey.options).toContain(`--health-cmd`)
-  expect(integration.services?.valkey.env).toEqual({
-    VALKEY_EXTRA_FLAGS: `--requirepass ${woodpecker.steps.integration.environment!.KV_PASSWORD}`,
-  })
+    expect(integration.services?.valkey.image).toBe(valkey)
+    expect(integration.services?.valkey.options).toContain(`--health-cmd`)
+    expect(integration.services?.valkey.env).toEqual({
+      VALKEY_EXTRA_FLAGS: `--requirepass ${woodpecker.steps.integration.environment!.KV_PASSWORD}`,
+    })
+  }
 })
 
 Deno.test(`changes job path filters match .woodpecker/ci.yml and handle non-ASCII paths and git failures`, async () => {
@@ -274,10 +312,12 @@ Deno.test(`unit-tests sets PR env vars and fetches full history for related test
     unit.container?.options,
     `unit-tests container must set options: --init so PID 1 reaps zombie grandchildren`,
   ).toBe(`--init`)
-  expect(
-    github.jobs.integration.container?.options,
-    `integration container must set options: --init so PID 1 reaps zombie grandchildren`,
-  ).toBe(`--init`)
+  for (const name of INTEGRATION_SHARDS) {
+    expect(
+      github.jobs[name]?.container?.options,
+      `${name} container must set options: --init so PID 1 reaps zombie grandchildren`,
+    ).toBe(`--init`)
+  }
   expect(unit.env).toEqual({
     CI_PIPELINE_EVENT: `pull_request`,
     CI_COMMIT_TARGET_BRANCH: `main`,
@@ -288,17 +328,45 @@ Deno.test(`unit-tests sets PR env vars and fetches full history for related test
   )
 })
 
-Deno.test(`integration sets PR env vars, fetches full history, and raises timeout to 60 minutes`, () => {
-  const integration = github.jobs.integration
-  expect(integration.env?.CI_PIPELINE_EVENT).toBe(`pull_request`)
-  expect(integration.env?.CI_COMMIT_TARGET_BRANCH).toBe(`main`)
-  expect(integration.steps[0].with?.[`fetch-depth`]).toBe(0)
-  expect(integration[`timeout-minutes`]).toBe(60)
+Deno.test(`integration shards set PR env vars, fetch full history, raise timeout to 60 minutes, and partition 1..3`, () => {
+  expect(shardIssues(github.jobs, INTEGRATION_SHARDS)).toEqual([])
+  for (const [index, name] of INTEGRATION_SHARDS.entries()) {
+    const integration = github.jobs[name]
+    expect(integration?.env?.CI_PIPELINE_EVENT).toBe(`pull_request`)
+    expect(integration?.env?.CI_COMMIT_TARGET_BRANCH).toBe(`main`)
+    expect(integration?.steps[0].with?.[`fetch-depth`]).toBe(0)
+    expect(integration?.[`timeout-minutes`]).toBe(60)
+    expect(integration?.steps.flatMap(({ run }) => run ? [run.trim()] : [])).toContain(
+      `DENO_JOBS=4 deno task test:integration --parallel --no-check --shard=${index + 1}/3`,
+    )
+  }
+})
+
+Deno.test(`shardIssues rejects missing, duplicate, and wrong-total shards`, () => {
+  const shardJob = (shard: string): Job => ({
+    "runs-on": `ubuntu-latest`,
+    "timeout-minutes": 60,
+    steps: [{ run: `deno task test:integration --shard=${shard}` }],
+  })
+  expect(shardIssues({
+    "integration-1": shardJob(`1/3`),
+    "integration-2": shardJob(`2/3`),
+  }, INTEGRATION_SHARDS)).toContain(`missing job integration-3`)
+  expect(shardIssues({
+    "integration-1": shardJob(`1/3`),
+    "integration-2": shardJob(`1/3`),
+    "integration-3": shardJob(`3/3`),
+  }, INTEGRATION_SHARDS)).toContain(`duplicate shard 1/3 in integration-2`)
+  expect(shardIssues({
+    "integration-1": shardJob(`1/2`),
+    "integration-2": shardJob(`2/3`),
+    "integration-3": shardJob(`3/3`),
+  }, INTEGRATION_SHARDS)).toContain(`integration-1 shard total 2 != 3`)
 })
 
 Deno.test(`lint-fmt, ts-check, secrets, integration, and video run the expected commands`, () => {
   const runs = (name: string) =>
-    github.jobs[name].steps.flatMap(({ run }) => run ? [run.trim()] : [])
+    github.jobs[name]?.steps.flatMap(({ run }) => run ? [run.trim()] : []) ?? []
   expect(runs(`secrets`)).toContain(`gitleaks git --redact --verbose --no-banner .`)
   expect(github.jobs.secrets.steps[0].with?.[`fetch-depth`]).toBe(0)
 
@@ -312,9 +380,11 @@ Deno.test(`lint-fmt, ts-check, secrets, integration, and video run the expected 
   ).toBeUndefined()
   expect(runs(`ts-check`)).toContain(`deno task ts:check`)
 
-  expect(runs(`integration`)).toContain(
-    `DENO_JOBS=4 deno task test:integration --parallel --no-check`,
-  )
+  for (const [index, name] of INTEGRATION_SHARDS.entries()) {
+    expect(runs(name)).toContain(
+      `DENO_JOBS=4 deno task test:integration --parallel --no-check --shard=${index + 1}/3`,
+    )
+  }
   expect(runs(`video`)).toContain(`deno task video:test`)
 })
 
@@ -343,21 +413,27 @@ Deno.test(`summary ci job needs every upstream job and gates skipped on needs.ch
   ]
   const all = <T>(value: T) => Object.fromEntries(jobs.map((job) => [job, value]))
   const isPlanned = (job: string) => PLANNED_JOBS.some((entry) => entry.job === job)
+  const outputOf = (job: string) => PLANNED_JOBS.find((entry) => entry.job === job)?.output
+  const outputs = [...new Set(PLANNED_JOBS.map(({ output }) => output))]
+  const allOutputs = <T>(value: T) => Object.fromEntries(outputs.map((output) => [output, value]))
 
   const cases = [
-    ...results.map((changes) => ({ changes, result: all(`success`), need: all(`true`) })),
+    ...results.map((changes) => ({ changes, result: all(`success`), need: allOutputs(`true`) })),
     {
       changes: `success`,
       result: Object.fromEntries(jobs.map((j) => [j, isPlanned(j) ? `skipped` : `success`])),
-      need: Object.fromEntries(jobs.map((j) => [j, isPlanned(j) ? `false` : `true`])),
+      need: allOutputs(`false`),
     },
     ...jobs.flatMap((job) =>
       results.flatMap((result) =>
-        needed.map((need) => ({
-          changes: `success`,
-          result: { ...all(`success`), [job]: result },
-          need: { ...all(`true`), [job]: need },
-        }))
+        needed.map((need) => {
+          const output = outputOf(job)
+          return {
+            changes: `success`,
+            result: { ...all(`success`), [job]: result },
+            need: output ? { ...allOutputs(`true`), [output]: need } : allOutputs(`true`),
+          }
+        })
       )
     ),
   ]
@@ -365,8 +441,8 @@ Deno.test(`summary ci job needs every upstream job and gates skipped on needs.ch
   await Promise.all(cases.map(async (given) => {
     const values: Record<string, string> = { "needs.changes.result": given.changes }
     for (const job of jobs) values[`needs.${job}.result`] = given.result[job]
-    for (const { job, output } of PLANNED_JOBS) {
-      values[`needs.changes.outputs.${output}`] = given.need[job]
+    for (const output of outputs) {
+      values[`needs.changes.outputs.${output}`] = given.need[output]
     }
     const env = Object.fromEntries(
       Object.entries(step.env!).map(([name, expression]) => {
@@ -381,10 +457,12 @@ Deno.test(`summary ci job needs every upstream job and gates skipped on needs.ch
       stdout: `null`,
     }).output()
     const expected = given.changes === `success` &&
-      jobs.every((job) =>
-        given.result[job] === `success` ||
-        (isPlanned(job) && given.result[job] === `skipped` && given.need[job] === `false`)
-      )
+      jobs.every((job) => {
+        const output = outputOf(job)
+        return given.result[job] === `success` ||
+          (output !== undefined && given.result[job] === `skipped` &&
+            given.need[output] === `false`)
+      })
     expect({ ...given, success }).toEqual({ ...given, success: expected })
   }))
 })

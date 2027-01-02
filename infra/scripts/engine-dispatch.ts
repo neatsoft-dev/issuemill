@@ -59,6 +59,7 @@ import {
   DiagnosticError,
   dispatch,
   type DispatcherDeps,
+  failureCategory,
   ghCli,
   type GitHub,
   githubHttp,
@@ -68,6 +69,7 @@ import {
   hostGithubOutage,
   hostLibraryUnlinkDeps,
   hostLibraryUpgradeDeps,
+  hostMergeCleanups,
   hostSeedSyncDeps,
   hostTickOutage,
   hourlyLibraryUnlinks,
@@ -449,6 +451,14 @@ export async function main(signal: AbortSignal): Promise<number> {
     ]
     const starter = hostStarter(locks, sql, home, tick.github)
     const outage = hostTickOutage(sql, push, () => new Date(), console.error)
+    const cleanups = hostMergeCleanups(sql, {
+      github,
+      graphqlReset,
+      now: () => new Date(),
+    })
+    await cleanups.load().catch((error) =>
+      console.error(`dispatcher: merge cleanups not read: ${failureCategory(error)}`)
+    )
     const githubOutage = hostGithubOutage(sql, {
       shortage,
       push,
@@ -529,6 +539,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     )
     const deps: DispatcherDeps = {
       graphqlReset,
+      cleanupRetryAt: () => cleanups.nextRetryAt(),
       restReset: rest.retryAt,
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
       mains: {
@@ -545,7 +556,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         ),
         step: (repo) =>
           mergeStep(repo, {
-            deps: { ...tick, conflictHolds, previousBases, updates },
+            deps: { ...tick, conflictHolds, previousBases, updates, cleanups },
             starter,
             log: console.log,
             ci: hostCiReads(),
@@ -570,7 +581,7 @@ export async function main(signal: AbortSignal): Promise<number> {
         libraryUnlinks.start()
         // The merges, release steps and pushes it leaves run on the dispatcher's merge chain.
         return await startingPass(
-          { ...tick, conflictHolds, previousBases, updates, outage },
+          { ...tick, conflictHolds, previousBases, updates, outage, cleanups },
           starter,
           console.log,
           hostCiReads(),

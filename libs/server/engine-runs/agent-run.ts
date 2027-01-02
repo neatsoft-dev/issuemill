@@ -29,7 +29,7 @@ import {
 import { askPush } from "./push-request.ts"
 import { runProject } from "./harness.ts"
 import { RunStatus } from "./run.ts"
-import { getRun, saveEvidence, saveIssueLink, saveNote } from "./store.ts"
+import { getRun, reserveFiles, saveEvidence, saveIssueLink, saveNote } from "./store.ts"
 
 /** What the commands need. */
 export interface AgentRunDeps {
@@ -46,6 +46,7 @@ export const USAGE = [
   `note <text...>`,
   `link <owner/repo#n> --blocked-by <owner/repo#n>`,
   `done <owner/repo#n> <evidence...>`,
+  `reserve --branch <branch> <paths...>`,
   `push <--urgent|--notice|--good> <title> <body>`,
   `lesson --kind <kind> [--minutes <n>] [--tokens <n>] <detail...>`,
 ].join(`\n`)
@@ -192,6 +193,92 @@ async function push(args: readonly string[], deps: AgentRunDeps): Promise<Lesson
   return { code: 0, body: { success: true, output } }
 }
 
+const RESERVE_PATHS_MAX = 200
+const RESERVE_PATH_MAX = 500
+const RESERVE_BRANCH_MAX = 200
+const CONTROL_CHAR = /\p{Cc}/u
+const DRIVE_PREFIX = /^[A-Za-z]:/
+const GLOB_CHAR = /[*?{}]/
+
+function singleLine(text: string): string {
+  return text.replace(/\p{Cc}+/gu, ` `)
+}
+
+function validBranch(branch: string): boolean {
+  return branch.length >= 1 && branch.length <= RESERVE_BRANCH_MAX &&
+    !branch.startsWith(`-`) && !/\s/.test(branch) &&
+    !CONTROL_CHAR.test(branch) && !branch.includes(`..`)
+}
+
+function validPath(path: string): boolean {
+  if (!path || path.length > RESERVE_PATH_MAX || CONTROL_CHAR.test(path)) return false
+  if (path.startsWith(`/`) || path.startsWith(`\\`) || DRIVE_PREFIX.test(path)) return false
+  if (path.includes(`\\`) || path.endsWith(`/`) || GLOB_CHAR.test(path)) return false
+  for (const segment of path.split(`/`)) {
+    if (!segment || segment === `.` || segment === `..`) return false
+  }
+  return true
+}
+
+/**
+ * Reserves the repository-relative `paths` for the running run in `ENGINE_RUN_ID`. Every argument
+ * is checked before Postgres is touched. Overlapping reservations warn rather than refuse.
+ */
+async function reserve(args: readonly string[], deps: AgentRunDeps): Promise<LessonCliOutcome> {
+  const id = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? ``)
+  if (id instanceof type.errors) return refuse(`reserve works only inside a run (no ENGINE_RUN_ID)`)
+  let branch: string | undefined
+  const rawPaths: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === `--`) {
+      rawPaths.push(...args.slice(i + 1))
+      break
+    }
+    if (arg === `--branch`) {
+      if (branch !== undefined) return usage(`give --branch only once`)
+      if (i + 1 >= args.length) return usage(`--branch needs a value`)
+      branch = args[++i]
+    } else if (arg.startsWith(`--`)) {
+      return usage(`unknown flag ${arg.slice(0, 40)}`)
+    } else {
+      rawPaths.push(arg)
+    }
+  }
+  if (branch === undefined || !validBranch(branch)) return usage(`reserve needs a valid --branch`)
+  if (rawPaths.length < 1 || rawPaths.length > RESERVE_PATHS_MAX) {
+    return usage(`reserve needs 1 to ${RESERVE_PATHS_MAX} paths`)
+  }
+  const paths: string[] = []
+  const seen = new Set<string>()
+  for (const path of rawPaths) {
+    if (!validPath(path)) return usage(`invalid path ${singleLine(path).slice(0, 80)}`)
+    if (!seen.has(path)) {
+      seen.add(path)
+      paths.push(path)
+    }
+  }
+  const result = await reserveFiles(deps.sql, id.toLowerCase(), branch, paths, deps.now())
+  if (result.outcome === `no_running_run`) return refuse(`no running run ${id}`)
+  if (result.outcome === `off`) {
+    return {
+      code: 0,
+      body: { success: true, output: `file reservations are off for ${result.project}` },
+    }
+  }
+  const noun = paths.length === 1 ? `file` : `files`
+  const lines = [
+    `reserved ${paths.length} ${noun} on ${branch} until ${result.expiresAt.toISOString()}`,
+  ]
+  for (const warning of result.warnings) {
+    lines.push(
+      `warning: ${singleLine(warning.path)} is also reserved by ` +
+        `${singleLine(warning.issue ?? warning.runId)} (branch ${singleLine(warning.branch)})`,
+    )
+  }
+  return { code: 0, body: { success: true, output: lines.join(`\n`) } }
+}
+
 /** Runs the command `args` names and answers its outcome. */
 export async function main(
   args: readonly string[],
@@ -202,6 +289,7 @@ export async function main(
   if (command === `note`) return await note(rest, deps)
   if (command === `link`) return await link(rest, deps)
   if (command === `done`) return await done(rest, deps)
+  if (command === `reserve`) return await reserve(rest, deps)
   if (command === `push`) return await push(rest, deps)
   if (command === `lesson`) return await lessonCli(rest, deps)
   return usage(`unknown command`)
