@@ -2,6 +2,7 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { dirname, fromFileUrl } from "@std/path"
+import { FakeTime } from "@std/testing/time"
 import { BodyReadTimeoutError } from "@spy4x/net/bounded-body"
 import type { RunCommandOptions, RunCommandResult } from "@spy4x/platform/server/run-command"
 import { type MemoryFileSystem, memoryFileSystem } from "@spy4x/platform/server/testing"
@@ -2329,11 +2330,15 @@ Deno.test(`#2966 hourly and daily ticks resume the actual launch after finishing
       }
       if (String(url).endsWith(`/pipelines/71`)) {
         deps.ci.fetch = fetch
+        clock.now += 45 * MIN
         return Promise.reject(new DOMException(`timeout`, `TimeoutError`))
       }
       return fetch(url, init)
     }
-    expect(await updatePass(deps)).toEqual({ success: false, error: `Woodpecker poll timed out` })
+    expect(await updatePass(deps)).toEqual({
+      success: false,
+      error: `browser and integration pipeline 71 for ${NEWER.slice(0, 7)} timed out`,
+    })
     expect(JSON.parse((await fs.readText(file))!)).toMatchObject({ last: MID, pending: launched })
     await updatePass(deps)
     expect(JSON.parse((await fs.readText(file))!)).toMatchObject({ last: NEWER, pending: null })
@@ -2414,12 +2419,25 @@ Deno.test(`#2836 a launch timeout waits until the next hour to start again`, asy
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
 })
 
+/** Advance fake time in 30-second poll intervals until the pass settles. */
+async function settleWithFakeTime<T>(time: FakeTime, promise: Promise<T>): Promise<T> {
+  let done = false
+  promise.finally(() => {
+    done = true
+  })
+  for (let i = 0; i < 20 && !done; i++) {
+    await time.tickAsync(30_000)
+  }
+  return await promise
+}
+
 Deno.test(`#2836 a poll body timeout resumes the pending pipeline without relaunching`, async () => {
-  const { deps, starts, ran } = candidate(passed)
+  using time = new FakeTime()
+  const { deps, starts, ran, lines } = candidate(passed)
   const fetch = deps.ci.fetch
+  let polls = 0
   deps.ci.fetch = (url, init) => {
-    if (String(url).endsWith(`/pipelines/71`)) {
-      deps.ci.fetch = fetch
+    if (String(url).endsWith(`/pipelines/71`) && ++polls === 1) {
       return Promise.resolve(
         new Response(
           new ReadableStream({
@@ -2430,10 +2448,96 @@ Deno.test(`#2836 a poll body timeout resumes the pending pipeline without relaun
     }
     return fetch(url, init)
   }
-  expect(await updatePass(deps)).toEqual({ success: false, error: `Woodpecker poll timed out` })
-  await updatePass(deps)
+  expect(await settleWithFakeTime(time, updatePass(deps))).toEqual({
+    success: true,
+    output: `deployed ${NEW.slice(0, 7)}`,
+  })
+  expect(polls).toBe(2)
   expect(starts).toEqual([`main`])
   expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+  expect(lines.filter((line) => line.includes(`Woodpecker poll`))).toHaveLength(1)
+  expect(lines.some((line) => line.includes(`Woodpecker poll timed out`))).toBe(true)
+})
+
+Deno.test(`#3556 one poll timeout or network error deploys in the same pass`, async () => {
+  const cases = [
+    {
+      error: new DOMException(`timeout`, `TimeoutError`),
+      expected: `Woodpecker poll timed out`,
+    },
+    { error: new TypeError(`fetch failed`), expected: `fetch failed` },
+  ]
+  for (const { error, expected } of cases) {
+    using time = new FakeTime()
+    const { deps, starts, ran, lines } = candidate(passed)
+    const fetch = deps.ci.fetch
+    let polls = 0
+    deps.ci.fetch = (url, init) => {
+      if (String(url).endsWith(`/pipelines/71`) && ++polls === 1) {
+        return Promise.reject(error)
+      }
+      return fetch(url, init)
+    }
+    expect(await settleWithFakeTime(time, updatePass(deps))).toEqual({
+      success: true,
+      output: `deployed ${NEW.slice(0, 7)}`,
+    })
+    expect(polls).toBe(2)
+    expect(starts).toEqual([`main`])
+    expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+    const logged = lines.filter((line) => line.includes(`Woodpecker poll`))
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toContain(expected)
+  }
+})
+
+Deno.test(`#3556 repeated poll failures end at the deadline and resume next pass`, async () => {
+  using time = new FakeTime()
+  const { deps, clock, fs, starts, ran, lines } = candidate(passed)
+  const fetch = deps.ci.fetch
+  const file = `${dirname(UPDATE_HOLD)}/hourly-suite.json`
+  let polls = 0
+  let failing = true
+  deps.ci.fetch = (url, init) => {
+    if (String(url).endsWith(`/pipelines/71`) && failing) {
+      polls++
+      clock.now += 15 * MIN
+      return Promise.reject(new TypeError(`network down`))
+    }
+    return fetch(url, init)
+  }
+  expect(await settleWithFakeTime(time, updatePass(deps))).toEqual({
+    success: false,
+    error: `browser and integration pipeline 71 for ${NEW.slice(0, 7)} timed out`,
+  })
+  expect(polls).toBe(3)
+  expect(lines.filter((line) => line.includes(`Woodpecker poll`))).toHaveLength(3)
+  expect(lines.filter((line) => line.includes(`network down`))).toHaveLength(3)
+  expect(JSON.parse((await fs.readText(file))!).pending).toMatchObject({ number: 71, commit: NEW })
+  expect(ran).not.toContain(DEPLOY)
+  failing = false
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(starts).toEqual([`main`])
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
+
+Deno.test(`#3556 a missing or stale poll response fails immediately without retrying`, async () => {
+  for (const bad of [null, { ...passed, commit: MID }, { ...passed, number: 70 }]) {
+    using _time = new FakeTime()
+    const { deps, lines } = candidate(bad)
+    const fetch = deps.ci.fetch
+    let polls = 0
+    deps.ci.fetch = (url, init) => {
+      if (String(url).endsWith(`/pipelines/71`)) polls++
+      return fetch(url, init)
+    }
+    expect(await updatePass(deps)).toEqual({
+      success: false,
+      error: `browser and integration pipeline 71 for ${NEW.slice(0, 7)} missing or stale`,
+    })
+    expect(polls).toBe(1)
+    expect(lines.filter((line) => line.includes(`Woodpecker poll`))).toHaveLength(0)
+  }
 })
 
 Deno.test(`#2836 a launch failure unrelated to timeouts keeps its message`, async () => {

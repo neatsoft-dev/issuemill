@@ -1219,9 +1219,16 @@ async function finishSuite(
   const label = `browser and integration pipeline ${run.number} for ${run.commit.slice(0, 7)}`
   deps.log(`waiting for ${label}`)
   while (deps.now() < deadline) {
-    const read = Suite(
-      await suiteRequest(`poll`, deps.ci, token, `repos/${id}/pipelines/${run.number}`),
-    )
+    let raw: unknown
+    try {
+      raw = await suiteRequest(`poll`, deps.ci, token, `repos/${id}/pipelines/${run.number}`)
+    } catch (error) {
+      deps.log(`Woodpecker poll failed, retrying: ${message(error)}`)
+      if (deps.now() >= deadline) break
+      await new Promise((resolve) => setTimeout(resolve, 30_000))
+      continue
+    }
+    const read = Suite(raw)
     if (read instanceof type.errors || read.number !== run.number || read.commit !== run.commit) {
       throw new Error(`${label} missing or stale`)
     }
