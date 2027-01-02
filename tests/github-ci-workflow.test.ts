@@ -6,8 +6,9 @@
  * summary `ci` job fails unless every upstream job passed or was explicitly not needed.
  */
 import { expect } from "@std/expect"
-import { fromFileUrl } from "@std/path"
+import { fromFileUrl, globToRegExp } from "@std/path"
 import { parse } from "@std/yaml"
+import { RUN_ALL } from "../infra/scripts/test.ts"
 
 const read = (path: string) =>
   Deno.readTextFile(fromFileUrl(new URL(`../${path}`, import.meta.url)))
@@ -60,6 +61,29 @@ const PLANNED_JOBS = [
 /** Private repositories pay for runner minutes, and Woodpecker already tests their pull requests. */
 const PUBLIC_ONLY = `!github.event.repository.private`
 const UPSTREAM_JOBS = [...REQUIRED_JOBS, ...PLANNED_JOBS.map(({ job }) => job)]
+
+/** Directories in `RUN_ALL`, which need `/**` in Woodpecker `path:` conditions. */
+const RUN_ALL_DIRS = new Set([
+  `.woodpecker`,
+  `libs/server/db/migrations`,
+  `libs/server/blog/seed-posts`,
+  `e2e/fixtures`,
+  `apps/mpa/testdata`,
+  `infra/bin`,
+])
+
+/** Returns `RUN_ALL` entries not matched by Woodpecker's `path` globs (nested paths for dirs). */
+function uncoveredRunAll(
+  patterns: string[],
+  entries: readonly string[],
+  dirs: ReadonlySet<string> = RUN_ALL_DIRS,
+): string[] {
+  const globs = patterns.map((pattern) => globToRegExp(pattern, { globstar: true }))
+  const matches = (file: string) => globs.some((glob) => glob.test(file))
+  return entries.filter((entry) =>
+    dirs.has(entry) ? !matches(`${entry}/a`) || !matches(`${entry}/sub/b`) : !matches(entry)
+  )
+}
 
 /** Extracts the `path` list from the first pull_request `when` rule of a Woodpecker step. */
 function woodpeckerPaths(step: WoodpeckerStep): string[] {
@@ -146,10 +170,36 @@ Deno.test(`changes job path filters match .woodpecker/ci.yml and handle non-ASCI
   expect(videoPaths.length).toBeGreaterThan(0)
 
   // Woodpecker uses `/**` globs; shell `case` uses `/*`.
-  for (const pattern of [...integrationPaths, ...videoPaths]) {
+  for (const pattern of videoPaths) {
     const shellPattern = pattern.replace(/\/\*\*$/, `/*`)
     expect(planRun, `changes plan step must match ${pattern}`).toContain(shellPattern)
   }
+  expect(planRun, `changes plan step must delegate RUN_ALL matching to test.ts`).toContain(
+    `infra/scripts/test.ts --runs-all`,
+  )
+  expect(planRun, `changes plan step must still match tests/integration/*`).toContain(
+    `tests/integration/*`,
+  )
+  expect(uncoveredRunAll(integrationPaths, RUN_ALL)).toEqual([])
+  expect(
+    uncoveredRunAll(integrationPaths, [...RUN_ALL, `infra/scripts/synthetic-unlisted.ts`]),
+  ).toEqual([`infra/scripts/synthetic-unlisted.ts`])
+  const integrationGlobs = integrationPaths.map((pattern) =>
+    globToRegExp(pattern, { globstar: true })
+  )
+  const matchesIntegration = (file: string) => integrationGlobs.some((glob) => glob.test(file))
+  for (
+    const file of [
+      `deno.json`,
+      `deno.jsonc`,
+      `apps/api/deno.json`,
+      `libs/ui/deno.jsonc`,
+      `tests/integration/a.test.ts`,
+    ]
+  ) {
+    expect({ file, matched: matchesIntegration(file) }).toEqual({ file, matched: true })
+  }
+  expect(matchesIntegration(`docs/readme.md`)).toBe(false)
   expect(changes.steps.map(({ run }) => run ?? ``).join(`\n`)).toContain(
     `sh infra/scripts/linked.sh gate`,
   )
@@ -165,17 +215,18 @@ Deno.test(`changes job path filters match .woodpecker/ci.yml and handle non-ASCI
 
   const dir = await Deno.makeTempDir()
   try {
-    const runPlan = async (output: string, exitCode = 0) => {
+    const runPlan = async (output: string, gitExit = 0, denoExit = 0) => {
       const ghOut = `${dir}/github-output`
       await Deno.writeTextFile(ghOut, ``)
       const encoded = btoa(
         Array.from(new TextEncoder().encode(output), (b) => String.fromCharCode(b)).join(``),
       )
+      const denoStub = denoExit !== 0 ? `deno() { return ${denoExit}; }\n` : ``
       const result = await new Deno.Command(`bash`, {
         args: [
           `-e`,
           `-c`,
-          `git() { if [ "${exitCode}" -ne 0 ]; then return ${exitCode}; fi; printf '%s' '${encoded}' | base64 -d; }\n${planRun}`,
+          `git() { if [ "${gitExit}" -ne 0 ]; then return ${gitExit}; fi; printf '%s' '${encoded}' | base64 -d; }\n${denoStub}${planRun}`,
         ],
         env: { GITHUB_OUTPUT: ghOut, TMPDIR: dir, PATH: Deno.env.get(`PATH`) ?? `/usr/bin:/bin` },
       }).output()
@@ -185,17 +236,30 @@ Deno.test(`changes job path filters match .woodpecker/ci.yml and handle non-ASCI
       }
     }
 
-    const nonAscii = await runPlan(`tests/integration/café.test.ts\0`)
-    expect(nonAscii).toEqual({ success: true, out: `integration=true\nvideo=false\n` })
-
-    const videoFile = await runPlan(`infra/scripts/video-cut-extra.ts\0`)
-    expect(videoFile).toEqual({ success: true, out: `integration=false\nvideo=true\n` })
-
-    const unrelated = await runPlan(`docs/readme.md\0`)
-    expect(unrelated).toEqual({ success: true, out: `integration=false\nvideo=false\n` })
+    for (
+      const [file, expected] of [
+        [`deno.lock\0`, `integration=true\nvideo=false\n`],
+        [`deno.jsonc\0`, `integration=true\nvideo=false\n`],
+        [`libs/ui/deno.json\0`, `integration=true\nvideo=false\n`],
+        [`infra/scripts/db-schema.ts\0`, `integration=true\nvideo=false\n`],
+        [`infra/scripts/db-migrate.ts\0`, `integration=true\nvideo=false\n`],
+        [`infra/scripts/migration-run.ts\0`, `integration=true\nvideo=false\n`],
+        [`infra/scripts/rollback-newsletter.sh\0`, `integration=true\nvideo=false\n`],
+        [`.woodpecker/ci.yml\0`, `integration=true\nvideo=true\n`],
+        [`tests/integration/café.test.ts\0`, `integration=true\nvideo=false\n`],
+        [`infra/scripts/video-cut-extra.ts\0`, `integration=false\nvideo=true\n`],
+        [`docs/readme.md\0`, `integration=false\nvideo=false\n`],
+        [``, `integration=false\nvideo=false\n`],
+      ] as const
+    ) {
+      expect({ file, ...(await runPlan(file)) }).toEqual({ file, success: true, out: expected })
+    }
 
     const failedGit = await runPlan(``, 128)
     expect(failedGit).toEqual({ success: false, out: `` })
+
+    const failedDeno = await runPlan(`docs/readme.md\0`, 0, 1)
+    expect(failedDeno).toEqual({ success: false, out: `` })
 
     const leftovers = Array.from(Deno.readDirSync(dir), (entry) => entry.name)
     expect(leftovers, `changes plan step must clean up its temp file`).toEqual([`github-output`])

@@ -49,6 +49,7 @@ interface Sandbox {
   git: (...args: string[]) => Promise<void>
   retarget: (variable: string) => Promise<void>
   log: () => Promise<string[]>
+  cmds: () => Promise<string[]>
   /** Lets the deploys started with `hold` finish their first step. */
   release: () => Promise<void>
   /** A file in the checkout, which makes its tree dirty. */
@@ -126,8 +127,12 @@ case "$TOOL" in
         echo "$$" > holder
         exec sh -c "$cmd";;
       *'.deploy.live'*) HOME="$PWD" exec sh -c "$cmd";;
-      *' task compose build'*) TOOL=build exec sh -c "\${cmd%% && sh -c *} && step";;
-      *' && sh -c '*) exec sh -c "\${cmd%% && sh -c *} && step";;
+      *' task compose build'*)
+        printf '%s: %s\n' "$RUN" "$cmd" >> cmds
+        TOOL=build exec sh -c "\${cmd%% && sh -c *} && step";;
+      *' && sh -c '*)
+        printf '%s: %s\n' "$RUN" "$cmd" >> cmds
+        exec sh -c "\${cmd%% && sh -c *} && step";;
     esac;;
   rsync)
     case "$*" in
@@ -161,6 +166,18 @@ done
 `,
       { mode: 0o755 },
     )
+    await Deno.writeTextFile(
+      join(bin, "deno"),
+      `#!/bin/sh
+if [ "$1" = "task" ] && [ "$2" = "changelog" ]; then
+  echo "start $RUN changelog" >> "${logFile}"
+  echo "end $RUN changelog" >> "${logFile}"
+  exit 0
+fi
+exec "${Deno.execPath()}" "$@"
+`,
+      { mode: 0o755 },
+    )
     await git("init", "-q", "-b", "main")
     await git("config", "user.name", "t")
     await git("config", "user.email", "t@example.com")
@@ -189,6 +206,10 @@ done
           await Deno.writeTextFile(file, changed)
         },
         log,
+        cmds: async () =>
+          (await Deno.readTextFile(join(server, "cmds")).catch(() => "")).split("\n").filter(
+            Boolean,
+          ),
         release,
         dirty: () => Deno.writeTextFile(join(repo, "untracked"), ""),
         deploy: (run, { remote, hold, env, args = [] } = {}) => {
@@ -638,6 +659,214 @@ for (
     })
   })
 }
+
+async function headOf(repo: string): Promise<string> {
+  const out = await new Deno.Command("git", { args: ["rev-parse", "HEAD"], cwd: repo }).output()
+  return new TextDecoder().decode(out.stdout).trim()
+}
+
+async function commitFile(
+  repo: string,
+  git: (...args: string[]) => Promise<void>,
+  path: string,
+  content = "changed\n",
+): Promise<void> {
+  const full = join(repo, path)
+  await Deno.mkdir(join(full, ".."), { recursive: true })
+  await Deno.writeTextFile(full, content)
+  await git("add", path)
+  await git("commit", "-qm", `change ${path}`)
+}
+
+Deno.test("selective deploy: host-only change skips build, compose up and changelog", async () => {
+  await inSandbox(async ({ deploy, git, repo, server, log, cmds }) => {
+    expect(await deploy("first").done).toBe(0)
+    const base = await headOf(repo)
+    await commitFile(repo, git, "infra/scripts/engine-tick.ts")
+    const nextCommit = await headOf(repo)
+
+    const next = deploy("next", { args: ["--since", base] })
+    expect(await next.done, next.output()).toBe(0)
+    expect(next.output()).toContain("Deploying host files only")
+    const events = await log()
+    expect(events).not.toContain("start next build")
+    expect(events).not.toContain("start next changelog")
+    const nextCmds = (await cmds()).filter((line) => line.startsWith("next: "))
+    expect(nextCmds.some((line) => line.includes("task compose"))).toBe(false)
+    expect(nextCmds.some((line) => line.includes("deploy-units.sh"))).toBe(true)
+    const receipt = await Deno.readTextFile(join(server, "app.deploy.live"))
+    expect(receipt.startsWith(nextCommit)).toBe(true)
+  })
+})
+
+Deno.test("selective deploy: SPA-only change builds only spa and sourcemaps without migrations", async () => {
+  await inSandbox(async ({ deploy, git, repo, log, cmds }) => {
+    expect(await deploy("first").done).toBe(0)
+    const base = await headOf(repo)
+    await commitFile(repo, git, "apps/spa/src/main.tsx")
+
+    const next = deploy("next", { args: ["--since", base] })
+    expect(await next.done, next.output()).toBe(0)
+    expect(next.output()).toContain("Deploying affected images (spa, sourcemaps)")
+    expect(await log()).not.toContain("start next changelog")
+    const nextCmds = (await cmds()).filter((line) => line.startsWith("next: "))
+    expect(nextCmds.some((line) => line.includes("task compose build spa sourcemaps"))).toBe(true)
+    expect(nextCmds.some((line) => line.includes("check-migrations"))).toBe(false)
+    expect(nextCmds.some((line) => line.includes("deploy:migrate"))).toBe(false)
+    expect(nextCmds.some((line) => line.includes("task compose up -d"))).toBe(true)
+  })
+})
+
+Deno.test("selective deploy: migration change builds api worker migrate and runs migrations", async () => {
+  await inSandbox(async ({ deploy, git, repo, cmds }) => {
+    expect(await deploy("first").done).toBe(0)
+    const base = await headOf(repo)
+    await commitFile(repo, git, "libs/server/db/migrations/0001_test.sql", "SELECT 1;\n")
+
+    const next = deploy("next", { args: ["--since", base] })
+    expect(await next.done, next.output()).toBe(0)
+    expect(next.output()).toContain("Deploying affected images (api, worker, migrate)")
+    const nextCmds = (await cmds()).filter((line) => line.startsWith("next: "))
+    expect(nextCmds.some((line) => line.includes("task compose build api worker migrate"))).toBe(
+      true,
+    )
+    expect(nextCmds.some((line) => line.includes("check-migrations"))).toBe(true)
+    expect(nextCmds.some((line) => line.includes("deploy:migrate"))).toBe(true)
+    expect(nextCmds.some((line) => line.includes("task compose up -d"))).toBe(true)
+  })
+})
+
+Deno.test("selective deploy: MPA change runs changelog and builds mpa only when mpa profile is on", async () => {
+  await inSandbox(async ({ deploy, git, repo, log, cmds }) => {
+    // Profile off -> host-only, no changelog.
+    expect(await deploy("first").done).toBe(0)
+    const baseOff = await headOf(repo)
+    await commitFile(repo, git, "apps/mpa/routes/index.tsx")
+    const off = deploy("off", { args: ["--since", baseOff] })
+    expect(await off.done, off.output()).toBe(0)
+    expect(off.output()).toContain("Deploying host files only")
+    expect(await log()).not.toContain("start off changelog")
+
+    // Profile on -> changelog runs and builds mpa.
+    const envPath = join(repo, "infra/envs/.env.prod")
+    const originalEnv = await Deno.readTextFile(envPath)
+    await Deno.writeTextFile(
+      envPath,
+      `${originalEnv}\nCOMPOSE_PROFILES=mpa\nMPA_DOMAIN=example.com\n`,
+    )
+    expect(await deploy("on-base").done).toBe(0)
+    const baseOn = await headOf(repo)
+    await commitFile(repo, git, "apps/mpa/routes/about.tsx")
+    const on = deploy("on", { args: ["--since", baseOn] })
+    expect(await on.done, on.output()).toBe(0)
+    expect(on.output()).toContain("Deploying affected images (mpa)")
+    expect(await log()).toContain("start on changelog")
+    const onCmds = (await cmds()).filter((line) => line.startsWith("on: "))
+    expect(onCmds.some((line) => line.includes("task compose build mpa"))).toBe(true)
+  })
+})
+
+for (
+  const [reason, setup] of [
+    ["missing receipt", async ({ server }: { server: string }) => {
+      await Deno.remove(join(server, "app.deploy.live"))
+    }],
+    ["different receipt commit", async ({ server }: { server: string }) => {
+      const receipt = join(server, "app.deploy.live")
+      await Deno.writeTextFile(
+        receipt,
+        (await Deno.readTextFile(receipt)).replace(/^[a-f0-9]{40}/, "a".repeat(40)),
+      )
+    }],
+    ["changed local .env", async ({ repo }: { repo: string }) => {
+      await Deno.writeTextFile(join(repo, "infra/envs/.env.prod"), "# extra\n", { append: true })
+    }],
+    ["edited live .env", async ({ server }: { server: string }) => {
+      await Deno.writeTextFile(join(server, "app/infra/envs/.env"), "# live edit\n", {
+        append: true,
+      })
+    }],
+    ["held engine", async ({ server }: { server: string }) => {
+      await Deno.mkdir(join(server, ".local/state/issuemill"), { recursive: true })
+      await Deno.writeTextFile(join(server, ".local/state/issuemill/deploy-held"), "held")
+    }],
+  ] as const
+) {
+  Deno.test(`selective deploy falls back to full build on ${reason}`, async () => {
+    await inSandbox(async ({ deploy, git, repo, server, cmds }) => {
+      expect(await deploy("first").done).toBe(0)
+      const base = await headOf(repo)
+      await commitFile(repo, git, "infra/scripts/engine-tick.ts")
+      await setup({ server, repo })
+
+      const next = deploy("next", { args: ["--since", base] })
+      expect(await next.done, next.output()).toBe(0)
+      expect(next.output()).toContain("Deploying everything:")
+      const nextCmds = (await cmds()).filter((line) => line.startsWith("next: "))
+      expect(nextCmds.some((line) => line.includes("task compose build'"))).toBe(true)
+    })
+  })
+}
+
+for (
+  const flag of ["--force", "--allow-dirty", "--allow-missing-migrations"] as const
+) {
+  Deno.test(`selective deploy falls back to full build when ${flag} is given`, async () => {
+    await inSandbox(async ({ deploy, git, repo, cmds }) => {
+      expect(await deploy("first").done).toBe(0)
+      const base = await headOf(repo)
+      await commitFile(repo, git, "infra/scripts/engine-tick.ts")
+
+      const next = deploy("next", { args: [flag, "--since", base] })
+      expect(await next.done, next.output()).toBe(0)
+      expect(next.output()).toContain(`Deploying everything: ${flag} was given.`)
+      const nextCmds = (await cmds()).filter((line) => line.startsWith("next: "))
+      expect(nextCmds.some((line) => line.includes("task compose build'"))).toBe(true)
+    })
+  })
+}
+
+Deno.test("selective deploy falls back to full build on unknown path, unresolvable --since and rollback", async () => {
+  await inSandbox(async ({ deploy, git, repo, cmds }) => {
+    expect(await deploy("first").done).toBe(0)
+    const base = await headOf(repo)
+
+    // Unknown path
+    await commitFile(repo, git, "mystery/file.txt")
+    const unknown = deploy("unknown", { args: ["--since", base] })
+    expect(await unknown.done, unknown.output()).toBe(0)
+    expect(unknown.output()).toContain("Deploying everything:")
+    expect(
+      (await cmds()).some((line) =>
+        line.startsWith("unknown: ") && line.includes("task compose build'")
+      ),
+    ).toBe(true)
+
+    // Unresolvable --since
+    const missing = await headOf(repo)
+    await commitFile(repo, git, "infra/scripts/engine-tick.ts", "v2\n")
+    const bad = deploy("bad", { args: ["--since", "0".repeat(40)] })
+    expect(await bad.done, bad.output()).toBe(0)
+    expect(bad.output()).toContain("was not found")
+    expect(
+      (await cmds()).some((line) =>
+        line.startsWith("bad: ") && line.includes("task compose build'")
+      ),
+    ).toBe(true)
+
+    // Rollback (non-ancestor)
+    const tip = await headOf(repo)
+    await git("checkout", "-q", missing)
+    const rollback = deploy("rollback", { args: ["--since", tip] })
+    expect(await rollback.done, rollback.output()).toBe(0)
+    expect(rollback.output()).toContain("is not an ancestor")
+    expect(
+      (await cmds()).some((line) =>
+        line.startsWith("rollback: ") && line.includes("task compose build'")
+      ),
+    ).toBe(true)
+  })
+})
 
 /** Observe real contention, failing early if the second client started writing or exited. */
 async function startRemote(sandbox: Sandbox, args: string[] = []): Promise<Running> {

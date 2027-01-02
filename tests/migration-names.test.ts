@@ -1,21 +1,22 @@
 /**
  * Holds migration file names to the rule in docs/aggregates.md ("Naming a migration"): a new
- * migration is named `t_YYYY_MM_DD_HHMMSS_<words>.sql` by the UTC time it was written, and sorts
+ * migration is named `YYYY_MM_DD_HHMMSS_<words>.sql` by the UTC time it was written, and sorts
  * after every migration its branch has seen.
  *
- * The runner applies files in name order and skips the ones a database has recorded. A new file
- * that sorts before an applied one it depends on would run before it on an empty database
- * (spy4x/template#351). A migration can depend only on one its author could see, which was written
- * earlier, so a name taken from the time of writing sorts after it. Two branches that cannot see
- * each other's migrations may land in either order, with no rename (spy4x/ringmaster-next#312).
- * Older migrations carry a counter, `YYYY_MM_DD_NNNN_<words>.sql`, ahead of the calendar; the `t_`
- * prefix sorts after every one of them. They keep their names: databases know them by name.
+ * The runner applies files by era (counter, then `t_`, then plain UTC) and lexically within each
+ * era, skipping the ones a database has recorded. A new file that sorts before an applied one it
+ * depends on would run before it on an empty database (spy4x/template#351). A migration can depend
+ * only on one its author could see, which was written earlier, so a name taken from the time of
+ * writing sorts after it. Two branches that cannot see each other's migrations may land in either
+ * order, with no rename (spy4x/ringmaster-next#312). Older migrations carry a counter,
+ * `YYYY_MM_DD_NNNN_<words>.sql`, or the `t_` prefix, `t_YYYY_MM_DD_HHMMSS_<words>.sql`. They keep
+ * their names: databases know them by name.
  *
  * The test compares the working tree with a base it reads from git, and uses no network: only
  * Woodpecker's clone step fetches.
  *
  * - A `pull_request` run compares with `refs/remotes/origin/<target>`, which its clone fetches, and
- *   where the branch forked from it. A new file must be named by the time and sort after the newest
+ *   where the branch forked from it. A new file must be plain UTC and sort after the newest
  *   migration at the fork point. Only a file present at the fork point can be renamed or deleted: a
  *   file newer on the target is one the branch has not merged yet. Its time may be up to an hour
  *   past the clock, or past the newest migration when that one is named later, so a future-named
@@ -23,8 +24,9 @@
  * - A `pull_request_metadata` run (a title edit) checks name format only: its clone fetches no
  *   target branch, and the head's `pull_request` run made the comparison.
  * - Any other Woodpecker run compares with `HEAD^`, for renames and deletions and for a file its
- *   commit adds with a time past the same limit, and accepts a counter name too: a pull request
- *   that forked before this rule may still land one, and two pull requests land in either order.
+ *   commit adds with a time past the same limit, and accepts counter and `t_` names too: a pull
+ *   request that forked before this rule may still land one, and two pull requests land in either
+ *   order.
  * - A local run, such as the pre-push hook, compares with `origin/main` like a pull request, or with
  *   `HEAD^` like a push when `HEAD` is `origin/main`.
  *
@@ -34,8 +36,13 @@
 
 import { expect } from "@std/expect"
 import { fromFileUrl } from "@std/path"
-import { type AppliedMigration, type MigrationDriver, runMigrations } from "@spy4x/server/db"
-import { BAD_NAME, nameProblems } from "../infra/scripts/early-guards.ts"
+import {
+  type AppliedMigration,
+  compareMigrationFiles as serverCompareMigrationFiles,
+  type MigrationDriver,
+  runMigrations,
+} from "@spy4x/server/db"
+import { BAD_NAME, compareMigrationFiles, nameProblems } from "../infra/scripts/early-guards.ts"
 import { git } from "../infra/scripts/test.ts"
 
 const MIGRATIONS_DIR = fromFileUrl(new URL("../libs/server/db/migrations", import.meta.url))
@@ -134,8 +141,11 @@ const A = "2026_10_27_0001_tags.sql"
 const B = "2026_10_28_0001_api_tokens_purged_audit.sql"
 /** A counter name an older pull request may still land. */
 const COUNTER = "2026_12_16_0063_ci_red_heads_redelivered.sql"
-const MORNING = "t_2026_11_26_100000_runs_note.sql"
-const NOON = "t_2026_11_26_120000_queue_flag.sql"
+/** A t_-prefixed name from before plain UTC names. */
+const T_MORNING = "t_2026_11_26_100000_runs_note.sql"
+const T_NOON = "t_2026_11_26_120000_queue_flag.sql"
+const MORNING = "2026_11_26_100000_runs_note.sql"
+const NOON = "2026_11_26_120000_queue_flag.sql"
 
 const TARGET = `refs/remotes/origin/main`
 const FORK_POINT = `fork-point`
@@ -174,9 +184,9 @@ async function check(
 const listed = (calls: string[][]) =>
   calls.filter((args) => args[0] === `ls-tree`).map((args) => args[4])
 
-Deno.test("a pull request's migration named by the time of writing passes", async () => {
-  const commits = { [TARGET]: [A, B], [FORK_POINT]: [A, B] }
-  const { problems, calls } = await check([A, B, MORNING], PULL_REQUEST, commits)
+Deno.test("a pull request's migration named by plain UTC time passes", async () => {
+  const commits = { [TARGET]: [A, B, T_NOON], [FORK_POINT]: [A, B, T_NOON] }
+  const { problems, calls } = await check([A, B, T_NOON, MORNING], PULL_REQUEST, commits)
   expect(problems).toEqual([])
   expect(listed(calls)).toEqual([TARGET, FORK_POINT])
 })
@@ -199,7 +209,7 @@ Deno.test("a pull request's migration that sorts before the newest at its fork p
   const commits = { [TARGET]: [A, B, NOON], [FORK_POINT]: [A, B, NOON] }
   expect((await check([A, B, NOON, MORNING], PULL_REQUEST, commits)).problems).toEqual([
     `${MORNING} sorts before ${NOON}, the newest migration where this branch forked from ` +
-    `${TARGET}: rename it to t_YYYY_MM_DD_HHMMSS_runs_note.sql, the UTC time now.`,
+    `${TARGET}: rename it to YYYY_MM_DD_HHMMSS_runs_note.sql, the UTC time now.`,
   ])
 })
 
@@ -207,101 +217,112 @@ Deno.test("a pull request's new migration named by the old counter is told to re
   const commits = { [TARGET]: [A, B], [FORK_POINT]: [A, B] }
   expect((await check([A, B, COUNTER], PULL_REQUEST, commits)).problems).toEqual([
     `${COUNTER} is named by the old counter: rename it to ` +
-    `t_YYYY_MM_DD_HHMMSS_ci_red_heads_redelivered.sql, the UTC time now.`,
+    `YYYY_MM_DD_HHMMSS_ci_red_heads_redelivered.sql, the UTC time now.`,
   ])
 })
 
-Deno.test("a counter name that landed before a branch's migration passes on either side", async () => {
-  // The counter landed first, and the branch merged main.
-  const merged = { [TARGET]: [A, B, COUNTER], [FORK_POINT]: [A, B, COUNTER] }
-  expect((await check([A, B, COUNTER, MORNING], PULL_REQUEST, merged)).problems).toEqual([])
-  // The branch had not merged it.
-  const behind = { [TARGET]: [A, B, COUNTER], [FORK_POINT]: [A, B] }
-  expect((await check([A, B, MORNING], PULL_REQUEST, behind)).problems).toEqual([])
-  // The counter lands after a time-named one: main takes it.
-  const onMain = { "HEAD^": [A, B, MORNING] }
-  expect((await check([A, B, MORNING, COUNTER], { CI_PIPELINE_EVENT: `push` }, onMain)).problems)
-    .toEqual([])
+Deno.test("a pull request's new migration using the old t_ prefix is told to rename it", async () => {
+  const commits = { [TARGET]: [A, B], [FORK_POINT]: [A, B] }
+  expect((await check([A, B, T_MORNING], PULL_REQUEST, commits)).problems).toEqual([
+    `${T_MORNING} uses the old t_ prefix: rename it to ` +
+    `YYYY_MM_DD_HHMMSS_runs_note.sql, the UTC time now.`,
+  ])
+})
+
+Deno.test("a counter or t_ name that landed before a branch's migration passes on either side", async () => {
+  for (const older of [COUNTER, T_NOON]) {
+    // The older style landed first, and the branch merged main.
+    const merged = { [TARGET]: [A, B, older], [FORK_POINT]: [A, B, older] }
+    expect((await check([A, B, older, MORNING], PULL_REQUEST, merged)).problems).toEqual([])
+    // The branch had not merged it.
+    const behind = { [TARGET]: [A, B, older], [FORK_POINT]: [A, B] }
+    expect((await check([A, B, MORNING], PULL_REQUEST, behind)).problems).toEqual([])
+    // The older style lands after a plain UTC one: main takes it.
+    const onMain = { "HEAD^": [A, B, MORNING] }
+    expect((await check([A, B, MORNING, older], { CI_PIPELINE_EVENT: `push` }, onMain)).problems)
+      .toEqual([])
+  }
 })
 
 Deno.test("a migration named by a time more than an hour ahead of the clock is refused", () => {
   const base = { tip: TARGET, onTip: [A], atForkPoint: [A], branch: true }
   const now = new Date(`2026-11-27T12:00:00Z`)
-  const soon = "t_2026_11_27_125959_probe.sql"
-  const later = "t_2026_11_27_130001_probe.sql"
+  const soon = "2026_11_27_125959_probe.sql"
+  const later = "2026_11_27_130001_probe.sql"
   expect(nameProblems([A, soon], base, now)).toEqual([])
   expect(nameProblems([A, later], base, now)).toEqual([
-    `${later} is named by a time still to come: rename it to t_YYYY_MM_DD_HHMMSS_probe.sql, ` +
+    `${later} is named by a time still to come: rename it to YYYY_MM_DD_HHMMSS_probe.sql, ` +
     `the UTC time now.`,
   ])
 })
 
 Deno.test("a branch whose base's newest migration is named in the future can still add one", () => {
-  const future = "t_2026_12_15_230000_runs_lead.sql"
+  const future = "2026_12_15_230000_runs_lead.sql"
   const base = { tip: TARGET, onTip: [A, future], atForkPoint: [A, future], branch: true }
   const now = new Date(`2026-12-15T10:00:00Z`)
-  const after = "t_2026_12_15_230001_probe.sql"
-  const hourAfter = "t_2026_12_16_000000_probe.sql"
-  const pastHour = "t_2026_12_16_000001_probe.sql"
-  const byClock = "t_2026_12_15_100000_probe.sql"
+  const after = "2026_12_15_230001_probe.sql"
+  const hourAfter = "2026_12_16_000000_probe.sql"
+  const pastHour = "2026_12_16_000001_probe.sql"
+  const byClock = "2026_12_15_100000_probe.sql"
   expect(nameProblems([A, future, after], base, now)).toEqual([])
   expect(nameProblems([A, future, hourAfter], base, now)).toEqual([])
   expect(nameProblems([A, future, pastHour], base, now)).toEqual([
-    `${pastHour} is named by a time still to come: rename it to t_YYYY_MM_DD_HHMMSS_probe.sql, ` +
+    `${pastHour} is named by a time still to come: rename it to YYYY_MM_DD_HHMMSS_probe.sql, ` +
     `the UTC time now.`,
   ])
   // The time now sorts before the newest, so the message names the first name after it.
   expect(nameProblems([A, future, byClock], base, now)).toEqual([
     `${byClock} sorts before ${future}, the newest migration where this branch forked from ` +
-    `${TARGET}: rename it to t_2026_12_15_230001_probe.sql, just after it.`,
+    `${TARGET}: rename it to 2026_12_15_230001_probe.sql, just after it.`,
   ])
 })
 
 Deno.test("a local check names late migrations after the newest on main, in their own order", () => {
   const base = {
     tip: TARGET,
-    onTip: [A, `t_2026_12_15_230059_runs_lead.sql`],
+    onTip: [A, `2026_12_15_230059_runs_lead.sql`],
     atForkPoint: [A],
     branch: true,
     orderByTip: true,
   }
   const now = new Date(`2026-12-16T10:00:00Z`)
-  const table = `t_2026_12_15_100000_table.sql`
-  const column = `t_2026_12_15_110000_column.sql`
-  const late = `sorts before t_2026_12_15_230059_runs_lead.sql on ${TARGET}: rename it to`
+  const table = `2026_12_15_100000_table.sql`
+  const column = `2026_12_15_110000_column.sql`
+  const late = `sorts before 2026_12_15_230059_runs_lead.sql on ${TARGET}: rename it to`
   expect(nameProblems([A, table, column], base, now)).toEqual([
-    `${table} ${late} t_2026_12_15_230100_table.sql, just after it.`,
-    `${column} ${late} t_2026_12_15_230101_column.sql, just after it.`,
+    `${table} ${late} 2026_12_15_230100_table.sql, just after it.`,
+    `${column} ${late} 2026_12_15_230101_column.sql, just after it.`,
   ])
 })
 
 Deno.test("a run on main refuses a new migration named by a time still to come", async () => {
-  const future = "t_2099_01_01_000000_probe.sql"
-  const refused = [
-    `${future} is named by a time still to come: rename it to t_YYYY_MM_DD_HHMMSS_probe.sql, ` +
-    `the UTC time now.`,
-  ]
-  for (const event of PARENT_EVENTS) {
-    const env = { CI_PIPELINE_EVENT: event }
-    // The commit adds it: refused.
-    expect((await check([A, future], env, { "HEAD^": [A] })).problems).toEqual(refused)
-    // An earlier commit added it: this run does not refuse it again.
-    expect((await check([A, future, MORNING], env, { "HEAD^": [A, future] })).problems)
-      .toEqual([])
+  for (const future of ["2099_01_01_000000_probe.sql", "t_2099_01_01_000000_probe.sql"]) {
+    const refused = [
+      `${future} is named by a time still to come: rename it to YYYY_MM_DD_HHMMSS_probe.sql, ` +
+      `the UTC time now.`,
+    ]
+    for (const event of PARENT_EVENTS) {
+      const env = { CI_PIPELINE_EVENT: event }
+      // The commit adds it: refused.
+      expect((await check([A, future], env, { "HEAD^": [A] })).problems).toEqual(refused)
+      // An earlier commit added it: this run does not refuse it again.
+      expect((await check([A, future, MORNING], env, { "HEAD^": [A, future] })).problems)
+        .toEqual([])
+    }
+    // A local run on origin/main itself checks the same way.
+    expect((await check([A, future], {}, { [TARGET]: [A], "HEAD^": [A] }, true)).problems)
+      .toEqual(refused)
   }
-  // A local run on origin/main itself checks the same way.
-  expect((await check([A, future], {}, { [TARGET]: [A], "HEAD^": [A] }, true)).problems)
-    .toEqual(refused)
 })
 
 Deno.test("a run on main takes a migration named just after a future newest one", () => {
-  const future = "t_2026_12_15_230000_runs_lead.sql"
+  const future = "2026_12_15_230000_runs_lead.sql"
   const base = { tip: `HEAD^`, onTip: [A, future], atForkPoint: [A, future], branch: false }
   const now = new Date(`2026-12-15T10:00:00Z`)
-  const pastHour = "t_2026_12_16_000001_probe.sql"
-  expect(nameProblems([A, future, "t_2026_12_15_230001_probe.sql"], base, now)).toEqual([])
+  const pastHour = "2026_12_16_000001_probe.sql"
+  expect(nameProblems([A, future, "2026_12_15_230001_probe.sql"], base, now)).toEqual([])
   expect(nameProblems([A, future, pastHour], base, now)).toEqual([
-    `${pastHour} is named by a time still to come: rename it to t_YYYY_MM_DD_HHMMSS_probe.sql, ` +
+    `${pastHour} is named by a time still to come: rename it to YYYY_MM_DD_HHMMSS_probe.sql, ` +
     `the UTC time now.`,
   ])
 })
@@ -347,7 +368,11 @@ Deno.test("a pull request run with no target branch throws without asking git", 
 
 Deno.test("a title edit checks the name format only and runs no git", async () => {
   const env = { CI_PIPELINE_EVENT: `pull_request_metadata`, CI_COMMIT_TARGET_BRANCH: `main` }
-  const { problems, calls } = await check([A, COUNTER, MORNING, `not-a-migration.sql`], env, {})
+  const { problems, calls } = await check(
+    [A, COUNTER, T_MORNING, MORNING, `not-a-migration.sql`],
+    env,
+    {},
+  )
   expect(problems).toEqual([`not-a-migration.sql ${BAD_NAME}`])
   expect(calls).toEqual([])
 })
@@ -381,7 +406,11 @@ Deno.test("a local run on a branch compares with origin/main like a pull request
   expect(listed(passing.calls)).toEqual([TARGET, FORK_POINT])
   expect((await check([A, B, COUNTER], {}, commits)).problems).toEqual([
     `${COUNTER} is named by the old counter: rename it to ` +
-    `t_YYYY_MM_DD_HHMMSS_ci_red_heads_redelivered.sql, the UTC time now.`,
+    `YYYY_MM_DD_HHMMSS_ci_red_heads_redelivered.sql, the UTC time now.`,
+  ])
+  expect((await check([A, B, T_MORNING], {}, commits)).problems).toEqual([
+    `${T_MORNING} uses the old t_ prefix: rename it to ` +
+    `YYYY_MM_DD_HHMMSS_runs_note.sql, the UTC time now.`,
   ])
   expect((await check([A, MORNING], {}, commits)).problems).toEqual([gone(B)])
 })
@@ -405,7 +434,7 @@ Deno.test("a base that holds no migrations throws rather than passes", async () 
   await expect(check([A], {}, { [TARGET]: [], [FORK_POINT]: [] })).rejects.toThrow(empty)
 })
 
-Deno.test("a name outside both patterns is refused on every kind of run", async () => {
+Deno.test("a name outside all three patterns is refused on every kind of run", async () => {
   const commits = { [TARGET]: [A], [FORK_POINT]: [A], "HEAD^": [A] }
   for (
     const env of [
@@ -418,9 +447,13 @@ Deno.test("a name outside both patterns is refused on every kind of run", async 
     for (
       const name of [
         "2026_10_29_1_probe.sql",
+        "2026_10_29_12345_probe.sql",
+        "2026_10_29_1234567_probe.sql",
         "2026-10-29-0001-probe.sql",
         "2026_10_29_0001_Probe.sql",
         "t_2026_11_27_1200_probe.sql",
+        "t_2026_11_27_12345_probe.sql",
+        "t_2026_11_27_1234567_probe.sql",
         "T_2026_11_27_120000_probe.sql",
         "t_2026_11_27_120000_Probe.sql",
       ]
@@ -450,12 +483,14 @@ function memoryDriver(applied: AppliedMigration[]): MigrationDriver & { ran: str
   }
 }
 
-Deno.test("the runner applies a time-named migration after every counter one, and only once", async () => {
+Deno.test("the runner applies counter, t_ and plain UTC migrations in that order, and only once", async () => {
   const files: Record<string, string> = {
-    [NOON]: `SELECT 3`,
+    [NOON]: `SELECT 6`,
+    "2026_11_26_100000_plain_index.no_transaction.sql": `SELECT 5`,
+    [T_NOON]: `SELECT 4`,
+    "t_2026_11_26_100000_index.no_transaction.sql": `SELECT 3`,
     [COUNTER]: `SELECT 2`,
     [A]: `SELECT 1`,
-    "t_2026_11_26_100000_index.no_transaction.sql": `SELECT 4`,
   }
   const reader = {
     list: () => Promise.resolve(Object.keys(files)),
@@ -469,9 +504,37 @@ Deno.test("the runner applies a time-named migration after every counter one, an
     stem(A),
     stem(COUNTER),
     `t_2026_11_26_100000_index`,
+    stem(T_NOON),
+    `2026_11_26_100000_plain_index`,
     stem(NOON),
   ])
   const again = memoryDriver(history)
   await runMigrations(again, { folder: `migrations`, reader })
   expect(again.ran).toEqual([])
+})
+
+Deno.test("early-guards compareMigrationFiles matches the server runner on every existing and mixed name", () => {
+  const existing = [...Deno.readDirSync(MIGRATIONS_DIR)].map((entry) => entry.name)
+  expect(existing.length).toBeGreaterThan(0)
+  const mixed = [
+    ...existing,
+    "2025_01_01_0001_early_counter.sql",
+    "2099_12_31_9999_late_counter.sql",
+    "t_2025_01_01_000000_early_t.sql",
+    "t_2026_11_26_100000_index.no_transaction.sql",
+    "t_2099_12_31_235959_late_t.sql",
+    "2025_01_01_000000_early_plain.sql",
+    "2026_11_26_100000_plain_index.no_transaction.sql",
+    "2026_11_26_100000_plain_index.sql",
+    "2099_12_31_235959_late_plain.sql",
+    "0001_other.sql",
+  ]
+  expect([...mixed].sort(compareMigrationFiles)).toEqual(
+    [...mixed].sort(serverCompareMigrationFiles),
+  )
+  expect([...existing].sort(compareMigrationFiles)).toEqual(
+    [...existing].sort(serverCompareMigrationFiles),
+  )
+  expect(compareMigrationFiles("2026_11_26_100000_plain.sql", "2026_11_26_100000_plain.sql"))
+    .toBe(0)
 })

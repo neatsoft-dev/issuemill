@@ -1,7 +1,7 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { createEnvReader, type EnvReader } from "@spy4x/server/config"
-import { BillingPeriod, SubscriptionStatus } from "@spy4x/billing"
+import { BillingPeriod, CheckoutStatus, SubscriptionStatus } from "@spy4x/billing"
 import {
   CREDITS_PRODUCT_ID,
   DEFAULT_GRACE_DAYS,
@@ -564,18 +564,42 @@ describe("billing configuration", () => {
     expect(readBillingSetup(createEnvReader({}), "dev", API).dashboardUrl).toBeNull()
   })
 
-  it("reports missing checkouts even for repeated reads of development checkout ids", async () => {
+  it("reads development checkouts as open until their deadline and expired otherwise", async () => {
     const billing = createFakeBilling("price_dev")
     expect(typeof billing.readCheckout).toBe("function")
     const back = { successUrl: "https://app.example.com/ok", cancelUrl: "https://a.example" }
-    const plan = await billing.createCheckout({ planId: PRO_PLAN_ID, reference: "g", ...back })
+    const openNoExpiry = await billing.createCheckout({
+      planId: PRO_PLAN_ID,
+      reference: "g",
+      ...back,
+    })
+    const openFuture = await billing.createCheckout({
+      planId: PRO_PLAN_ID,
+      reference: "g",
+      expiresAt: new Date(Date.now() + 60_000),
+      ...back,
+    })
+    const expiredPast = await billing.createCheckout({
+      planId: PRO_PLAN_ID,
+      reference: "g",
+      expiresAt: new Date(Date.now() - 1_000),
+      ...back,
+    })
     const sale = await billing.createPurchaseCheckout({ productId: CREDITS_PRODUCT_ID, ...back })
-    if (!plan.ok || !sale.ok) throw new Error("expected both checkouts")
+    if (!openNoExpiry.ok || !openFuture.ok || !expiredPast.ok || !sale.ok) {
+      throw new Error("expected all checkouts")
+    }
 
-    for (const checkoutId of ["unknown", plan.value.id, sale.value.id, plan.value.id]) {
+    for (const checkoutId of [openNoExpiry.value.id, openFuture.value.id]) {
       expect(await billing.readCheckout({ checkoutId })).toEqual({
-        ok: false,
-        error: { code: "provider_error", message: "checkout not found", status: 404 },
+        ok: true,
+        value: { id: checkoutId, status: CheckoutStatus.Open, subscriptionId: null },
+      })
+    }
+    for (const checkoutId of ["unknown", expiredPast.value.id, sale.value.id]) {
+      expect(await billing.readCheckout({ checkoutId })).toEqual({
+        ok: true,
+        value: { id: checkoutId, status: CheckoutStatus.Expired, subscriptionId: null },
       })
     }
   })

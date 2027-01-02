@@ -57,8 +57,11 @@ image-spa-prod, image-admin-prod
 ```
 
 Ready PRs run `check` and `secrets`. The check also refuses unreleased links, including
-`linked.txt`, local `links` or `patch`. Changes under `libs/server/db/migrations/` or
-`tests/integration/`, or to `libs/server/db/schema.sql`, also run integration. The same
+`linked.txt`, local `links` or `patch`. Changes under `tests/integration/`, to any `deno.json` or
+`deno.jsonc`, or to `RUN_ALL` in `infra/scripts/test.ts` (including `deno.lock`,
+`libs/server/db/migrations/`, `libs/server/db/schema.sql`, `infra/scripts/db-schema.ts`,
+`infra/scripts/db-migrate.ts`, `infra/scripts/migration-run.ts` and
+`infra/scripts/rollback-newsletter.sh`) also run integration. The same
 paths apply to restarted title edits. The [video tests](video.md#tests) run after `check`
 only on pull requests and metadata retries that change the demo encoder, cutter, cutter tests
 or `.woodpecker/ci.yml`. Runtime checks run hourly, nightly and on tags.
