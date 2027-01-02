@@ -335,6 +335,11 @@ Deno.test(`a direction run reads milestones by one exact command per named repos
     `Bash(gh api repos/acme/globex-app/milestones)`,
   ])
   expect(brief).toContain(`\`gh api repos/acme/globex-app/milestones\``)
+  expect(brief).toContain(`\`gitleaks stdin --redact <<'EOF'\``)
+  expect(brief).toContain(
+    `Any command these notes do not name is refused: do not try variants of it.`,
+  )
+  expect(brief).not.toContain(`Any other command is refused`)
   expect(brief).toContain(`Could not read:`)
 })
 
