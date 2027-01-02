@@ -71,10 +71,10 @@ async function contents(
   return all
 }
 
-/** Waits until `check` holds, for at most `ms`; the notification arrives on its own connection. */
-async function until(check: () => boolean, ms = 30_000): Promise<void> {
+/** Waits until `check` holds, for at most `ms`. */
+async function until(check: () => boolean | Promise<boolean>, ms = 30_000): Promise<void> {
   const deadline = Date.now() + ms
-  while (!check()) {
+  while (!await check()) {
     if (Date.now() > deadline) throw new Error(`timed out after ${ms} ms waiting for ${check}`)
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
@@ -549,7 +549,12 @@ Deno.test("a pass waits for one already running and then reads the file as it is
     await isLocked
     const waiting = mirrorEngine(db, sql)
     // Written while the pass waits for the lock: a pass that read before locking misses it.
-    await new Promise((resolve) => setTimeout(resolve, 200))
+    await until(async () => {
+      const blocked = await sql`SELECT 1 FROM pg_locks JOIN pg_stat_activity USING (pid)
+        WHERE locktype = 'advisory' AND objid = ${MIRROR_LOCK} AND NOT granted
+          AND application_name = current_setting('application_name')`
+      return blocked.length > 0
+    })
     insertRow(db, `meta`, { key: `written_while_waiting`, value: `yes` })
     release()
     await holder

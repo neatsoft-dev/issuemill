@@ -9563,7 +9563,10 @@ Deno.test(`#1806 seven repositories' lanes run at once`, async () => {
     undefined,
     mergingTo({ kind: MainMerged.Nothing }, { merges: { calls: [], mergeMain } }),
   )
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  // Every merge is still held, so the count rises to 7 only if the lanes do not wait on each other.
+  for (let i = 0; i < 100 && calls.length < 7; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
   const started = calls.length
   release.resolve({ kind: MainMerged.Nothing })
   await pass

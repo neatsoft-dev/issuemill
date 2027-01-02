@@ -313,14 +313,18 @@ Deno.test(`a run named review that is not a review run (write mode, or no review
  * Waits until `check` holds while `first` runs. Throws the error of `first`, or `never` when it
  * ends or 30 s pass without `check` holding.
  */
-async function whileRunning(first: Promise<unknown>, check: () => boolean, never: string) {
+async function whileRunning(
+  first: Promise<unknown>,
+  check: () => boolean | Promise<boolean>,
+  never: string,
+) {
   const deadline = Date.now() + 30_000
-  while (!check()) {
+  while (!await check()) {
     const ended = await Promise.race([
       first.then(() => true),
       new Promise<boolean>((ok) => setTimeout(() => ok(false), 10)),
     ])
-    if (!check() && (ended || Date.now() > deadline)) throw new Error(never)
+    if (!await check() && (ended || Date.now() > deadline)) throw new Error(never)
   }
 }
 
@@ -341,7 +345,15 @@ Deno.test(`two reviews of one project run one after the other inside the lock`, 
         throw error
       })
     const second = exclusive(`seed`, () => Promise.resolve(order.push(`second in`)))
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    const blocked = async () =>
+      (await sql`SELECT 1 FROM pg_locks JOIN pg_stat_activity USING (pid)
+        WHERE locktype = 'advisory' AND NOT granted
+          AND application_name = current_setting('application_name')`).length > 0
+    await whileRunning(second, blocked, `the second review never waited for the lock`)
+      .catch((error) => {
+        release()
+        throw error
+      })
     expect(order).toEqual([`first in`])
     release()
     await Promise.all([first, second])

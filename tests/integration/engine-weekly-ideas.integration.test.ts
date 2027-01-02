@@ -394,8 +394,11 @@ Deno.test(`record() leaves row untouched and emits no notification on concurrent
         await readIdea(sql, statusChangedId),
       ]
       expect(after).toEqual(before)
-      await new Promise((resolve) => setTimeout(resolve, 100))
-      expect(notices.filter((payload) => JSON.parse(payload).schema === schema)).toEqual([])
+      // Notices arrive in commit order, so one from record() would be here before this one.
+      const end = JSON.stringify({ schema, end: true })
+      await sql`SELECT pg_notify(${ENGINE_CHANGE_CHANNEL}, ${end})`
+      expect(await waitForNotice(notices, schema)).toBe(true)
+      expect(notices.filter((payload) => JSON.parse(payload).schema === schema)).toEqual([end])
     })
   })
 })

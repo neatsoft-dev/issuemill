@@ -394,7 +394,12 @@ Deno.test("a pass waits for one already running before it reads anything", async
     try {
       await holder`SELECT pg_advisory_lock(${IMPORT_LOCK})`
       const waiting = pass(sql, files)
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      await waitFor(async () => {
+        const blocked = await sql`SELECT 1 FROM pg_locks JOIN pg_stat_activity USING (pid)
+          WHERE locktype = 'advisory' AND objid = ${IMPORT_LOCK} AND NOT granted
+            AND application_name = current_setting('application_name')`
+        return blocked.length > 0
+      })
       expect(files.reads).toEqual([])
       const whileLocked = await completion(sql)
       // Written while the pass waits: a pass that read before locking would miss it.
