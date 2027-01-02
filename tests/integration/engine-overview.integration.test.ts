@@ -394,13 +394,18 @@ for (const [live, own, mirror, shown] of PAUSE_ROWS) {
 Deno.test(`#3528 the banner shows GitHub's reset while its requests are used up, not while they are low`, async () => {
   await withSchema(async (sql, app) => {
     const now = new Date(FIXTURE_NOW)
-    const shown = async (usedUp: boolean, minutes: number) => {
+    const shown = async (usedUp: boolean, minutes: number, guessed?: boolean) => {
       const reset = now.getTime() + minutes * 60_000
-      await sqlMarks(sql).set(GITHUB_REST_KEY, JSON.stringify({ reset, usedUp, pushed: false }))
+      await sqlMarks(sql).set(
+        GITHUB_REST_KEY,
+        JSON.stringify({ reset, usedUp, guessed, pushed: false }),
+      )
       return (await readEngineOverview(app, now)).banner?.githubUntil
     }
     expect(await shown(true, 30)).toBe(new Date(now.getTime() + 30 * 60_000).toISOString())
     expect(await shown(false, 30)).toBeNull()
+    // No headers gave this reset, so there is no time to name.
+    expect(await shown(true, 30, true)).toBeNull()
     expect(await shown(true, 0)).toBeNull()
   })
 })

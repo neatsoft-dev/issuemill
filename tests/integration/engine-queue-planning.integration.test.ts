@@ -1645,7 +1645,7 @@ Deno.test(`a gh list that fails or answers bad JSON fails the tick and writes no
       await project(sql, SHOP, 1)
       const fake = github(issue(1, [`p1-critical`]))
       if (raw === null) fake.failing.add(SHOP)
-      else fake.raw.set(`issue list -R ${SHOP}`, raw)
+      else fake.raw.set(`api repos/${SHOP}/issues?state=open&per_page=100 --paginate`, raw)
       const outcome = await main([], deps(sql, fake))
       expect(outcome.code).toBe(1)
       expect(outcome.body.success).toBe(false)
