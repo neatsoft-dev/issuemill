@@ -1,5 +1,6 @@
 import { expect } from "@std/expect"
 import postgres from "postgres"
+import { compareMigrationFiles } from "@spy4x/server/db"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -716,7 +717,7 @@ Deno.test(`fractional quota migration keeps whole readings and rejects nonfinite
         `engine_quota_history_percent_check`,
       )
     }
-  }, migrationNames().filter((name) => name < migration))
+  }, migrationNames().filter((name) => compareMigrationFiles(name, migration) < 0))
 })
 
 Deno.test(`fractional weekly changes and the first deadline survive per pool (#3198)`, () =>

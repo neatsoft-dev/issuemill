@@ -420,7 +420,7 @@ Deno.test(`#2580 ready PRs run light checks and reserve integration for schema a
         `apps/mpa/routes/index.tsx`,
         `infra/scripts/engine-update.ts`,
         `e2e/notes.e2e.ts`,
-        `deno.lock`,
+        `docs/readme.md`,
         `Dockerfile.base`,
         `infra/backup/backup.sh`,
         `infra/configs/alerts.yml`,
@@ -430,23 +430,39 @@ Deno.test(`#2580 ready PRs run light checks and reserve integration for schema a
     ) {
       expect({ file, ran: (await ranInCi(event, [file])).sort() }).toEqual({ file, ran: light })
     }
-    for (const file of [`.woodpecker/ci.yml`, `media/demo/recipe/encode.ts`]) {
-      expect({ file, ran: (await ranInCi(event, [file])).sort() }).toEqual({
-        file,
-        ran: [...light, `video`].sort(),
-      })
-    }
+    expect({
+      file: `media/demo/recipe/encode.ts`,
+      ran: (await ranInCi(event, [`media/demo/recipe/encode.ts`])).sort(),
+    }).toEqual({
+      file: `media/demo/recipe/encode.ts`,
+      ran: [...light, `video`].sort(),
+    })
+    expect({
+      file: `.woodpecker/ci.yml`,
+      ran: (await ranInCi(event, [`.woodpecker/ci.yml`])).sort(),
+    }).toEqual({
+      file: `.woodpecker/ci.yml`,
+      ran: [...light, `integration`, `video`].sort(),
+    })
     for (
       const file of [
+        `deno.lock`,
+        `deno.jsonc`,
+        `libs/ui/deno.json`,
+        `infra/scripts/db-schema.ts`,
+        `infra/scripts/db-migrate.ts`,
+        `infra/scripts/migration-run.ts`,
+        `infra/scripts/rollback-newsletter.sh`,
         `libs/server/db/migrations/m.sql`,
         `libs/server/db/schema.sql`,
         `tests/integration/db.integration.test.ts`,
         `tests/integration/fixtures/setup.ts`,
       ]
     ) {
-      expect((await ranInCi(event, [`README.md`, file])).sort()).toEqual(
-        [...light, `integration`].sort(),
-      )
+      expect({ file, ran: (await ranInCi(event, [`README.md`, file])).sort() }).toEqual({
+        file,
+        ran: [...light, `integration`].sort(),
+      })
     }
   }
 })

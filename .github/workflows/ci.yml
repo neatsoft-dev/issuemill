@@ -44,9 +44,11 @@ jobs:
           changed="$(mktemp)"
           trap 'find "${changed:?}" -delete' EXIT
           git diff -z --name-only --no-renames HEAD^1 HEAD > "$changed"
+          integration="$(deno run --no-config --no-lock infra/scripts/test.ts --runs-all < "$changed")"
+          [ "$integration" = true ] || [ "$integration" = false ]
           while IFS= read -r -d '' file; do
             case "$file" in
-              libs/server/db/migrations/*|libs/server/db/schema.sql|tests/integration/*)
+              tests/integration/*)
                 integration=true
                 ;;
             esac

@@ -27,6 +27,24 @@ deno task deploy infra/envs/.env.staging
 Use `deno task deploy --force` to rebuild a version that is already live, for example after
 changing a setting outside the env file. The usual safety checks still run.
 
+Use `deno task deploy --since <commit>` to deploy only what changed since `<commit>`. The deploy
+reuses `infra/scripts/affected.ts` to map changed paths to enabled Compose services.
+
+- When only host files changed (such as engine scripts or systemd units), it skips the changelog,
+  image build, migrations, `compose up -d` and image prune, switches the files and reloads the
+  engine units.
+- When only some images changed, it builds only those services (`compose build <services>`), runs
+  migrations only when `api` is affected, and runs an ordinary `compose up -d` so unchanged
+  containers stay running with their existing container IDs.
+- It runs `deno task changelog` only when the `mpa` profile is on and the website image is built.
+- It falls back to a full deploy and prints why whenever `--force`, `--allow-dirty` or
+  `--allow-missing-migrations` is given, the live receipt is missing, held or mismatched, `--since`
+  does not match the receipt commit or is not an ancestor of `HEAD` (including rollbacks), `.env`
+  changed, or any path is unmapped or affects all images.
+
+Two accepted effects: un-rebuilt containers still report the commit they were built from, and the
+website changelog updates only when the website image is next built.
+
 To send uncommitted changes anyway, add `--allow-dirty`. The server then runs code that matches no
 commit:
 

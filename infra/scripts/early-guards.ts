@@ -7,15 +7,24 @@ export const MAIN = "refs/remotes/origin/main"
 
 // `.no_transaction.sql` is the runner's ending for a statement that cannot run in a transaction.
 const WORDS = `[a-z0-9]+(_[a-z0-9]+)*(\\.no_transaction)?\\.sql$`
-/** A name taken from the UTC time of writing: year, month, day, hours, minutes, seconds. */
-const NAME = new RegExp(`^t_(\\d{4})_(\\d{2})_(\\d{2})_(\\d{2})(\\d{2})(\\d{2})_${WORDS}`)
+/** A plain UTC name: year, month, day, hours, minutes, seconds. */
+const PLAIN_NAME = new RegExp(`^(\\d{4})_(\\d{2})_(\\d{2})_(\\d{2})(\\d{2})(\\d{2})_${WORDS}`)
+/** A time-based name with the old `t_` prefix. */
+const T_NAME = new RegExp(`^t_(\\d{4})_(\\d{2})_(\\d{2})_(\\d{2})(\\d{2})(\\d{2})_${WORDS}`)
 /** The counter every migration before spy4x/ringmaster-next#312 is named by. */
 const COUNTER_NAME = new RegExp(`^\\d{4}_\\d{2}_\\d{2}_\\d{4}_${WORDS}`)
 /** How far ahead of the checking clock a name's time may be, for clocks that disagree. */
 const CLOCK_SLACK_MS = 60 * 60 * 1000
 
+/** Orders migrations by era (counter/other, `t_`, plain UTC), then lexically within each era. */
+export function compareMigrationFiles(a: string, b: string): number {
+  const era = (name: string) =>
+    /^t_\d{4}_\d{2}_\d{2}_\d{6}_/.test(name) ? 1 : /^\d{4}_\d{2}_\d{2}_\d{6}_/.test(name) ? 2 : 0
+  return era(a) - era(b) || (a < b ? -1 : a > b ? 1 : 0)
+}
+
 export const BAD_NAME =
-  `is not named t_YYYY_MM_DD_HHMMSS_words_in_snake_case.sql, by the UTC time it ` +
+  `is not named YYYY_MM_DD_HHMMSS_words_in_snake_case.sql, by the UTC time it ` +
   `was written, or .no_transaction.sql.`
 
 /** The migrations of the base, read from `BaseRefs`. */
@@ -45,30 +54,34 @@ export function nameProblems(
       )
     }
   }
-  const newest = base && [...(base.orderByTip ? base.onTip : base.atForkPoint)].sort().at(-1)
-  const newestTime = newest ? NAME.exec(newest) : null
+  const newest = base &&
+    [...(base.orderByTip ? base.onTip : base.atForkPoint)].sort(compareMigrationFiles).at(-1)
+  const newestTime = newest ? (PLAIN_NAME.exec(newest) ?? T_NAME.exec(newest)) : null
   // Each late name gets a second of its own, so several keep their order.
   let free = newestTime ? writtenAt(newestTime) : 0
   // A newest migration named in the future would leave no valid name until its time came, so a
   // new name may also carry a time up to the slack past it.
   const latest = Math.max(now.getTime(), free) + CLOCK_SLACK_MS
-  for (const name of [...inTree].sort()) {
-    const time = NAME.exec(name)
+  for (const name of [...inTree].sort(compareMigrationFiles)) {
+    const plain = PLAIN_NAME.exec(name)
+    const time = plain ?? T_NAME.exec(name)
     if (!base || base.onTip.includes(name)) {
       if (!time && !COUNTER_NAME.test(name)) problems.push(`${name} ${BAD_NAME}`)
     } else if (!base.branch) {
-      // A commit on the tip's line adds this file: a counter name may still land, a future one not.
+      // A commit on the tip's line adds this file: older styles may still land, a future one not.
       if (!time && !COUNTER_NAME.test(name)) problems.push(`${name} ${BAD_NAME}`)
       else if (time && writtenAt(time) > latest) {
         problems.push(`${name} is named by a time still to come: ${renameTo(name)}.`)
       }
     } else if (COUNTER_NAME.test(name)) {
       problems.push(`${name} is named by the old counter: ${renameTo(name)}.`)
-    } else if (!time) {
+    } else if (T_NAME.test(name)) {
+      problems.push(`${name} uses the old t_ prefix: ${renameTo(name)}.`)
+    } else if (!plain) {
       problems.push(`${name} ${BAD_NAME}`)
-    } else if (writtenAt(time) > latest) {
+    } else if (writtenAt(plain) > latest) {
       problems.push(`${name} is named by a time still to come: ${renameTo(name)}.`)
-    } else if (newest && name < newest) {
+    } else if (newest && compareMigrationFiles(name, newest) < 0) {
       const rename = newestTime && (base.orderByTip || writtenAt(newestTime) >= now.getTime())
         ? renameAt(name, free += 1000)
         : renameTo(name)
@@ -85,24 +98,24 @@ export function nameProblems(
 function renameAt(name: string, time: number): string {
   const stamp = new Date(time).toISOString().replace(
     /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2}).*$/,
-    `t_$1_$2_$3_$4$5$6`,
+    `$1_$2_$3_$4$5$6`,
   )
   return `rename it to ${stamp}_${words(name)}, just after it`
 }
 
-/** The UTC time a `NAME` match carries, in milliseconds. */
+/** The UTC time a `PLAIN_NAME` or `T_NAME` match carries, in milliseconds. */
 function writtenAt([, year, month, day, hours, minutes, seconds]: RegExpExecArray): number {
   return Date.UTC(+year, +month - 1, +day, +hours, +minutes, +seconds)
 }
 
 /** How to rename `name` by the rule: the UTC time now, the same words. */
 function renameTo(name: string): string {
-  return `rename it to t_YYYY_MM_DD_HHMMSS_${words(name)}, the UTC time now`
+  return `rename it to YYYY_MM_DD_HHMMSS_${words(name)}, the UTC time now`
 }
 
 /** `name` without its time or counter. */
 function words(name: string): string {
-  return name.replace(/^(t_\d{4}_\d{2}_\d{2}_\d{6}|\d{4}_\d{2}_\d{2}_\d{4})_/, ``)
+  return name.replace(/^((t_)?\d{4}_\d{2}_\d{2}_\d{6}|\d{4}_\d{2}_\d{2}_\d{4})_/, ``)
 }
 
 /** `nameProblems` for the repository in `root`, its files on disk against its git history. */

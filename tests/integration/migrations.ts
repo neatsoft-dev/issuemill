@@ -1,20 +1,22 @@
 import type postgres from "postgres"
+import { compareMigrationFiles } from "@spy4x/server/db"
 import "@server/engine-settings/testing.ts"
 import { recordTimeZone } from "@server/engine-settings/+lib.ts"
 
 /**
- * The migrations as production applies them: every `.sql` file in the folder, in file-name order.
- * A test that builds its schema from here gets a new migration without anyone editing the test.
+ * The migrations as production applies them: every `.sql` file in the folder, in runner order
+ * (counter, then `t_`, then plain UTC, lexically within each era). A test that builds its schema
+ * from here gets a new migration without anyone editing the test.
  */
 
 export const MIGRATIONS_DIR = "libs/server/db/migrations"
 
-/** Every migration file name in the folder, sorted, which is the order the runner applies them. */
+/** Every migration file name in the folder, sorted in the order the runner applies them. */
 export function migrationNames(): string[] {
   return [...Deno.readDirSync(MIGRATIONS_DIR)]
     .filter((entry) => entry.isFile && entry.name.endsWith(".sql"))
     .map((entry) => entry.name)
-    .sort()
+    .sort(compareMigrationFiles)
 }
 
 /**

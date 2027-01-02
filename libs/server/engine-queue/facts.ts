@@ -1,7 +1,7 @@
 /**
  * `engine:facts <pr> <facts-file>` validates evidence for the current PR head and writes each
- * command's literal output to the Facts block. Reused checks identify the earlier commit that
- * ran them (docs/engine-runs.md, "Facts").
+ * command's output to the Facts block (passed checks keep their last 3 lines; failures keep up
+ * to 40). Reused checks identify the earlier commit that ran them (docs/engine-runs.md, "Facts").
  *
  * The commands come only from the lead's local facts file, never from the PR body or any GitHub
  * text: running text from GitHub is running someone else's code. So the file must not be tracked in
@@ -66,6 +66,10 @@ export const STEP_TIMEOUT_MS = 60_000
 export const MAX_LINES = 40
 export const MAX_CHARS = 3_000
 
+/** The most lines and characters of one passed fact's output the block keeps. */
+export const PASS_MAX_LINES = 3
+export const PASS_MAX_CHARS = 300
+
 /** How the command is called. */
 export const USAGE = `usage: engine:facts <pr-number> <facts-file> [--worktree <dir>]`
 
@@ -101,6 +105,8 @@ export interface FactsDeps {
   factTimeoutMs?: number
   /** Receives progress lines as facts start, wait for a slot, finish, are reused or stop. */
   log?: (line: string) => void
+  /** Saves a fact's full cleaned output to a private store and returns its path, or null. */
+  saveOutput?(fileName: string, text: string): Promise<string | null>
   /** Stops running facts between or during commands while keeping already saved proofs. */
   signal?: AbortSignal
 }
@@ -120,6 +126,8 @@ export interface FactResult extends Fact {
   /** `exit <n>`, `timed out after <s> s`, `killed by <signal>` or `did not start: <why>`. */
   status: string
   output: string
+  /** Full escape-stripped output before cutting, for the run's private store. */
+  fullOutput?: string
   /** Why the run proves nothing, as the refusal says it; absent when it does. */
   unproven?: string
 }
@@ -309,27 +317,36 @@ function maskWindow(lines: string[], cut: number): string[] {
  * window also holds the lines just before the cut (see {@link maskWindow}), and only lines of the
  * masked result are kept. Cutting masked text is always safe.
  */
-export function tailOutput(stdout: string, stderr = ``): string {
+export function tailOutput(
+  stdout: string,
+  stderr = ``,
+  options?: { maxLines?: number; maxChars?: number; showLineCount?: boolean },
+): string {
+  const maxLines = options?.maxLines ?? MAX_LINES
+  const maxChars = options?.maxChars ?? MAX_CHARS
+  const showLineCount = options?.showLineCount ?? false
   let truncated = false
   function maskedTail(text: string, context: string[]) {
     if (!text) return []
     const lines = [...context, ...text.split(`\n`)]
-    let cut = Math.max(context.length, lines.length - MAX_LINES)
-    while (cut < lines.length - 1 && lines.slice(cut).join(`\n`).length > MAX_CHARS) cut++
-    if (cut > context.length || text.length > MAX_CHARS) truncated = true
+    let cut = Math.max(context.length, lines.length - maxLines)
+    while (cut < lines.length - 1 && lines.slice(cut).join(`\n`).length > maxChars) cut++
+    if (cut > context.length || text.length > maxChars) truncated = true
     const masked = maskWindow(lines, cut)
     return masked.length ? masked : [`<REDACTED>`]
   }
 
   stdout = stdout.trimEnd()
   stderr = stderr.trimEnd()
+  const totalLines = (stdout ? stdout.split(`\n`).length : 0) +
+    (stderr ? stderr.split(`\n`).length : 0)
   const outLines = maskedTail(stdout, [])
   // Include stdout as masking context before inserting the heading, which could consume a mask.
   const errLines = maskedTail(stderr, stdout && stderr ? stdout.split(`\n`) : [])
   const separator = stderr ? (stdout ? `\nstderr:\n` : `stderr:\n`) : ``
   // Drop whole lines from the larger stream first. Only split a line after masking it.
-  const lineLimit = stderr ? MAX_LINES - 1 : MAX_LINES
-  const charLimit = MAX_CHARS - separator.length
+  const lineLimit = stderr ? Math.max(1, maxLines - 1) : maxLines
+  const charLimit = Math.max(1, maxChars - separator.length)
   while (outLines.length + errLines.length > lineLimit) {
     truncated = true
     const longer = outLines.length > errLines.length ? outLines : errLines
@@ -344,7 +361,30 @@ export function tailOutput(stdout: string, stderr = ``): string {
     return lines.join(`\n`).slice(-limit)
   }
   const out = fit(outLines, share) + separator + fit(errLines, charLimit - share)
-  return truncated ? `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n${out}` : out
+  if (!truncated) return out
+  const count = showLineCount ? ` (${totalLines} ${totalLines === 1 ? `line` : `lines`} total)` : ``
+  return `… cut to the last ${maxLines} lines or ${maxChars} characters${count}\n${out}`
+}
+
+/** Combine trimmed stdout and stderr for storage in the run's private output folder. */
+function formatFullOutput(stdout: string, stderr: string): string {
+  const out = stdout.trimEnd()
+  const err = stderr.trimEnd()
+  if (out && err) return `${out}\nstderr:\n${err}`
+  if (err) return `stderr:\n${err}`
+  return out
+}
+
+/** Safe `.log` file name for a fact's saved output under `facts-output/`. */
+export function factOutputFileName(name: string, index: number): string {
+  const clean = name
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, `-`)
+    .replace(/\.{2,}/g, `-`)
+    .replace(/^[-.]+|[-.]+$/g, ``)
+    .slice(0, 60)
+    .replace(/^[-.]+|[-.]+$/g, ``) || `fact`
+  return index > 0 ? `${clean}-${index + 1}.log` : `${clean}.log`
 }
 
 /** The longest run of backticks in `text`. */
@@ -375,7 +415,8 @@ export function renderFact(fact: FactResult): string {
 /** The whole block, markers included, for the facts run at `head`. */
 export function renderBlock(sections: string[], head: string): string {
   return `${BEGIN}\n## Facts\n\nChecks validated at \`${head}\`. Reused checks name the tested commit ` +
-    `(\`deno task engine:facts\`); the output is literal.\n\n${sections.join(`\n\n`)}\n${END}`
+    `(\`deno task engine:facts\`); passed checks keep their last ${PASS_MAX_LINES} lines; ` +
+    `failures keep up to ${MAX_LINES}.\n\n${sections.join(`\n\n`)}\n${END}`
 }
 
 /** Where `marker` stands as a whole line of `body`, so a sentence that names it does not count. */
@@ -616,7 +657,7 @@ function unproven(
 }
 
 /** Runs `fact` in `cwd` and records its status, combined output and whether it proves anything. */
-async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactResult> {
+export async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactResult> {
   const { argv, prefix, task } = factCommand(fact)
   const heavy = task && SLOT_TASKS.has(task)
   // Integration groups have a 2700s ceiling of their own.
@@ -644,11 +685,21 @@ async function runFact(fact: Fact, cwd: string, deps: FactsDeps): Promise<FactRe
     : out.error
     ? `did not start: ${out.error}`
     : `exit ${out.code}`
+  const passed = !timedOut && !out.signal && !out.error && out.code === 0
+  const cleanStdout = stripEscapes(out.stdout)
+  const cleanStderr = out.error ? `` : stripEscapes(out.stderr)
   return {
     ...fact,
     timedOut,
     status,
-    output: tailOutput(stripEscapes(out.stdout), out.error ? `` : stripEscapes(out.stderr)),
+    output: passed
+      ? tailOutput(cleanStdout, cleanStderr, {
+        maxLines: PASS_MAX_LINES,
+        maxChars: PASS_MAX_CHARS,
+        showLineCount: true,
+      })
+      : tailOutput(cleanStdout, cleanStderr),
+    fullOutput: formatFullOutput(cleanStdout, cleanStderr),
     unproven: reserved ? status : unproven(fact, out, timedOut, status),
   }
 }
@@ -804,7 +855,7 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     const bad = checkClaims(pull.body, facts, head)
     if (bad.length) return refuse(`the body's claims need fixing:\n- ${bad.join(`\n- `)}`)
 
-    const scope = JSON.stringify([6, repo, pr, tree, pull.author])
+    const scope = JSON.stringify([7, repo, pr, tree, pull.author])
     const retry = deps.retry(pr)
     const saved = await takeProofs(retry, scope, repo, deps, tree, head, pull.body)
     const retryBody = await sha256Hex(pull.body)
@@ -820,6 +871,7 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     const flagged: string[] = []
     const empty: string[] = []
     const occurrences = new Map<string, number>()
+    const usedOutputs = new Set<string>()
     let timedOut = false
     for (const fact of facts) {
       if (deps.signal?.aborted) break
@@ -848,6 +900,17 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
           break
         }
         deps.log?.(`fact ${fact.name}: ${result.status}`)
+        if (result.fullOutput && deps.saveOutput) {
+          let suffix = 0
+          let fileName = factOutputFileName(fact.name, suffix)
+          while (usedOutputs.has(fileName)) fileName = factOutputFileName(fact.name, ++suffix)
+          usedOutputs.add(fileName)
+          const savedPath = await deps.saveOutput(
+            fileName,
+            result.fullOutput,
+          ).catch(() => null)
+          if (savedPath) deps.log?.(`fact ${fact.name}: full output at ${savedPath}`)
+        }
       }
       if (result?.timedOut) timedOut = true
       const section = result ? renderFact(result) : cached!.section
