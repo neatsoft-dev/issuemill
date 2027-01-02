@@ -2949,7 +2949,9 @@ CREATE TABLE queue_projects (
     -- Restart a failed main push build once on a known passing fault before filing a fix.
     restart_main BOOLEAN NOT NULL DEFAULT FALSE,
     -- The checks that stay red until a named person approves a PR's head.
-    approval_checks TEXT[] NOT NULL DEFAULT '{}'
+    approval_checks TEXT[] NOT NULL DEFAULT '{}',
+    -- The deno task name for local trunk-based landings; NULL when disabled.
+    trunk_check TEXT
 );
 
 -- The mirror views that read the new engine's tables too (migrations

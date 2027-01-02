@@ -30,7 +30,7 @@ import { failureHold, limitHold, RunMode } from "@domain/engine"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { recordPass } from "@server/engine-queue/store.ts"
 import { readPriorities } from "@server/engine-settings/+lib.ts"
-import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { type FakeGh, issueListRepo } from "@server/engine-queue/testing/fake-gh.ts"
 import { signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
 import { getRun, RunStatus } from "@server/engine-runs/+lib.ts"
@@ -156,11 +156,11 @@ Deno.test(`a gate-passed PR is a would-start row and an adoption, and takes no l
     fake.issues.set(`acme/rostok`, [])
     const result = await tick(deps(sql, fake))
     const lists = fake.calls.filter((args) =>
-      args[1] === `issue` && args[2] === `list` ||
+      issueListRepo(args) !== undefined ||
       args[2]?.includes(`/milestones?`)
     )
     // Both focus issue reads start before either repository's milestones are read.
-    expect(lists.slice(0, 2).map((args) => args[4])).toEqual([SHOP, `acme/rostok`])
+    expect(lists.slice(0, 2).map(issueListRepo)).toEqual([SHOP, `acme/rostok`])
     expect(await gateRows(sql)).toEqual([adopted()])
     // The one lead slot under the ceiling still goes to the queued item.
     expect(rowsOf(result?.decisions).slice(1)).toEqual([
