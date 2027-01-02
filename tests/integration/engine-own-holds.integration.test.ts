@@ -1,4 +1,5 @@
-import "@server/engine-settings/testing.ts"
+import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
+import { setInstall } from "@server/engine-settings/install.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -722,6 +723,7 @@ async function runQuarterPass(
   sql: postgres.Sql,
   repos: Record<string, ReturnType<typeof issue>[]>,
   ceiling: number | null = null,
+  milestones: Record<string, string> = {},
 ) {
   if (ceiling !== null) {
     await sql`INSERT INTO engine_ceiling (id, max_leads, updated_by, updated_at)
@@ -730,6 +732,15 @@ async function runQuarterPass(
   }
   const fake = fakeGh()
   for (const r of [`acme/dotfiles`, `acme/ringmaster`]) fake.issues.set(r, [])
+  for (const [repo, title] of Object.entries(milestones)) {
+    fake.milestones.set(repo, [{
+      number: 1,
+      title,
+      due_on: null,
+      open_issues: 1,
+      closed_issues: 0,
+    }])
+  }
   for (const [repo, issues] of Object.entries(repos)) {
     fake.issues.set(repo, issues)
     for (const each of issues) fake.views.set(`${repo}#${each.number}`, fake.view(each, repo))
@@ -1009,4 +1020,88 @@ Deno.test(`quarter cap: p1-tooling is held without 3h open standstill and bypass
       }
     })
   }
+})
+
+const MOVED = `neatsoft-dev/issuemill`
+
+/** Runs `fn` on a migrated schema of an installation whose Issuemill repository is {@link MOVED}. */
+async function withMovedRepo(fn: (sql: postgres.Sql) => Promise<void>) {
+  setInstall({ ...TEST_INSTALL, issuemillRepo: MOVED, issuemillRepoSet: true })
+  try {
+    await withSchema(async (sql) => {
+      await seedAccount(sql)
+      await fn(sql)
+    })
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+}
+
+Deno.test(`quarter cap: readRanking counts the active repository's starts as own`, async () => {
+  await withMovedRepo(async (sql) => {
+    await seedLiveProject(sql, `seed`, SEED, { position: 0, weight: 1 })
+    await seedStartedRun(sql, { issue: `${MOVED}#1`, project: `seed` })
+    await seedStartedRun(sql, { issue: `${SEED}#2`, project: `seed` })
+    const inputs = await sql.begin(async (tx) =>
+      await ownInputs(
+        tx as unknown as postgres.Sql,
+        await readInputs(tx, true),
+        NOW,
+        new Set([`seed`]),
+      )
+    )
+    expect(inputs.ranking?.starts).toEqual({ own: 1, total: 2 })
+  })
+})
+
+Deno.test(`quarter cap: an active repository's planning run counts within the pass`, async () => {
+  await withMovedRepo(async (sql) => {
+    await seedLiveProject(sql, `issuemill`, MOVED, { position: 0, weight: 1, planned: false })
+    await seedLiveProject(sql, `ringmaster`, RINGMASTER, { position: 1, weight: 1 })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 2, weight: 0 })
+    await seedStarts(sql, 7, 32)
+    const decisions = await runQuarterPass(sql, {
+      [MOVED]: [issue(1), issue(2)],
+      [RINGMASTER]: [issue(1)],
+      [SHOP]: [issue(1)],
+    })
+    expect(decisions.filter((d) => d.kind === DecisionKind.Plan).map((d) => d.project))
+      .toEqual([`issuemill`])
+    const started = decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue)
+    expect(started).toEqual([`${SHOP}#1`, `${RINGMASTER}#1`])
+  })
+})
+
+Deno.test(`quarter cap: the active repository's planning run waits behind other projects`, async () => {
+  await withMovedRepo(async (sql) => {
+    await seedLiveProject(sql, `issuemill`, MOVED, { position: 0, weight: 1, planned: false })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 1 })
+    await seedStarts(sql, 9, 32)
+    const decisions = await runQuarterPass(sql, {
+      [MOVED]: [issue(1), issue(2)],
+      [SHOP]: [issue(1), issue(2)],
+    }, 3)
+    const started = decisions.filter((d) =>
+      d.kind === DecisionKind.Start || d.kind === DecisionKind.Plan
+    )
+    expect(started.map((d) => d.issue ?? d.project))
+      .toEqual([`${SHOP}#1`, `${SHOP}#2`, `issuemill`])
+  })
+})
+
+Deno.test(`quarter cap: a standstill frees the active repository's p1-tooling milestone work`, async () => {
+  await withMovedRepo(async (sql) => {
+    await seedLiveProject(sql, `issuemill`, MOVED, { position: 0, weight: 1 })
+    await seedLiveProject(sql, `shop`, SHOP, { position: 1, weight: 1 })
+    await seedStarts(sql, 9, 32)
+    await seedStandstill(sql, STANDSTILL_PUSH_MS)
+    const decisions = await runQuarterPass(
+      sql,
+      { [MOVED]: [issue(1, [`p1-tooling`], `M1`)], [SHOP]: [issue(1), issue(2)] },
+      null,
+      { [MOVED]: `M1` },
+    )
+    const started = decisions.filter((d) => d.kind === DecisionKind.Start).map((d) => d.issue)
+    expect(started[0]).toBe(`${MOVED}#1`)
+  })
 })

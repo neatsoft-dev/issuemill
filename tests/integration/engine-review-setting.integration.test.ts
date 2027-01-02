@@ -89,7 +89,8 @@ Deno.test(`#3256 the last paused owner inherits the old switch without writing o
     await renamed(sql)
     await setProjectLive(app, `beta`, false, by)
     expect((await readEngineProject(app, NOW, `beta`))?.review).toBe(true)
-    expect((await readEngineProject(app, NOW, `alpha`))?.review).toBe(false)
+    // `alpha` resolves to its owner `beta`'s unified project page.
+    expect((await readEngineProject(app, NOW, `alpha`))?.review).toBe(true)
     expect(await readProjectReviews(sql)).toEqual([`beta`])
     expect((await setProjectReview(app, { name: `beta`, on: true }, by)).outcome).toBe(`unchanged`)
     for (const name of [`alpha`, `ghost`]) {

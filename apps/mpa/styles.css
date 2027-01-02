@@ -45,6 +45,19 @@ html:has([data-pinned-result]) {
   }
 }
 
+/* Defer the site footer while it is offscreen, keeping it laid out when a fragment targets it
+   or anything inside it. */
+:where(body > footer:not(:target):not(:has(:target))) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 32rem;
+}
+
+/* Multi-pass balance and pretty wrapping re-shape Arabic text repeatedly during initial layout,
+   which amplifies main-thread long tasks under CPU load. */
+:is(.text-balance, .text-pretty):lang(ar) {
+  text-wrap: wrap;
+}
+
 /* A faint 32 px line grid behind the hero, fading out downwards. Decoration only. */
 .site-grid {
   background-image:
