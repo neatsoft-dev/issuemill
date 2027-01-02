@@ -4,7 +4,12 @@ import { compareMigrationFiles } from "@spy4x/server/db"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { type GroupScope, Provider, QUOTA_GAP_MS } from "@domain/engine"
+import {
+  type GroupScope,
+  Provider,
+  QUOTA_GAP_MS,
+  recoverLocalHourObservations,
+} from "@domain/engine"
 import { holdStore, usageRefresher, usageStore } from "@server/engine-queue/+lib.ts"
 import { insertRun, saveIngest } from "@server/engine-runs/+lib.ts"
 import { readAgyQuota } from "@server/engine-runs/agy-quota.ts"
@@ -1401,7 +1406,7 @@ Deno.test(`#36 concurrent shared Claude alias confirmations write only one refil
   }))
 
 Deno.test(`#35 equal readings across local hour and day boundaries stay one row with exact quarter ends`, () =>
-  withSchema(async (sql) => {
+  withSchema(async (sql, _app, schema) => {
     await offer(sql, `agy`)
     const start = new Date(`2026-12-26T22:50:00.000Z`)
     const reset = new Date(`2027-01-01T00:00:00.000Z`)
@@ -1428,15 +1433,81 @@ Deno.test(`#35 equal readings across local hour and day boundaries stay one row 
       new Date(`2026-12-26T23:51:00.000Z`),
       new Date(`2026-12-27T00:06:00.000Z`),
     ])
-    const [pool] = await recorded(sql, new Date(`2026-12-27T00:25:00.000Z`))
-    expect(pool.history).toEqual([{
-      firstAt: start.toISOString(),
-      lastAt: new Date(start.getTime() + 91 * MINUTE).toISOString(),
-      percent: 40,
-      resetsAt: reset.toISOString(),
-      refill: false,
-      quarterEnds: stored[0].quarterEnds!.map((t) => t.toISOString()),
-    }])
+    const restarted = postgres({
+      ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
+      connection: { options: `-c search_path=${schema}` },
+      max: 1,
+      transform: postgres.camel,
+    })
+    try {
+      const [pool] = await recorded(restarted, new Date(`2026-12-27T00:25:00.000Z`))
+      expect(pool.history).toEqual([{
+        firstAt: start.toISOString(),
+        lastAt: new Date(start.getTime() + 91 * MINUTE).toISOString(),
+        percent: 40,
+        resetsAt: reset.toISOString(),
+        refill: false,
+        quarterEnds: stored[0].quarterEnds!.map((t) => t.toISOString()),
+      }])
+      expect(
+        recoverLocalHourObservations(pool.history, `UTC`)
+          .map((h) => [h.localDate, h.localHour, h.lastObservedAt]),
+      ).toEqual([
+        [`2026-12-26`, 22, `2026-12-26T22:55:00.000Z`],
+        [`2026-12-26`, 23, `2026-12-26T23:51:00.000Z`],
+        [`2026-12-27`, 0, `2026-12-27T00:21:00.000Z`],
+      ])
+      expect(
+        recoverLocalHourObservations(pool.history, `Asia/Kathmandu`)
+          .map((h) => [h.localDate, h.localHour, h.offset, h.lastObservedAt]),
+      ).toEqual([
+        [`2026-12-27`, 4, `GMT+5:45`, `2026-12-26T23:06:00.000Z`],
+        [`2026-12-27`, 5, `GMT+5:45`, `2026-12-27T00:06:00.000Z`],
+        [`2026-12-27`, 6, `GMT+5:45`, `2026-12-27T00:21:00.000Z`],
+      ])
+    } finally {
+      await restarted.end({ timeout: 5 })
+    }
+  }))
+
+Deno.test(`#35 repeated DST hour survives restart as one row with distinct offsets`, () =>
+  withSchema(async (sql, _app, schema) => {
+    await offer(sql, `agy`)
+    const reset = new Date(`2026-11-08T00:00:00.000Z`)
+    const times = [
+      `2026-11-01T05:10:00.000Z`,
+      `2026-11-01T05:25:00.000Z`,
+      `2026-11-01T05:40:00.000Z`,
+      `2026-11-01T05:53:00.000Z`,
+      `2026-11-01T06:07:00.000Z`,
+      `2026-11-01T06:22:00.000Z`,
+      `2026-11-01T06:37:00.000Z`,
+      `2026-11-01T06:48:00.000Z`,
+    ]
+    for (const iso of times) {
+      await record(sql, { at: new Date(iso), percent: 50, resetsAt: reset })
+    }
+    const restarted = postgres({
+      ...buildPostgresOptions(requireDbConnection()),
+      database: schema,
+      connection: { options: `-c search_path=${schema}` },
+      max: 1,
+      transform: postgres.camel,
+    })
+    try {
+      const [pool] = await recorded(restarted, new Date(`2026-11-01T07:00:00.000Z`))
+      expect(pool.history.length).toBe(1)
+      expect(
+        recoverLocalHourObservations(pool.history, `America/New_York`)
+          .map((h) => [h.localDate, h.localHour, h.offset, h.lastObservedAt]),
+      ).toEqual([
+        [`2026-11-01`, 1, `GMT-4`, `2026-11-01T05:53:00.000Z`],
+        [`2026-11-01`, 1, `GMT-5`, `2026-11-01T06:48:00.000Z`],
+      ])
+    } finally {
+      await restarted.end({ timeout: 5 })
+    }
   }))
 
 Deno.test(`#35 exact 15-minute gap coalesces with previous bucket end; gap plus 1ms starts a new row`, () =>
@@ -1636,6 +1707,8 @@ Deno.test(`#35 rollover, confirmed refill, delayed reading and 7-day purge prese
     const t0 = new Date(`2026-12-26T10:05:00.000Z`)
     const t1 = new Date(`2026-12-26T10:20:00.000Z`)
     const t2 = new Date(`2026-12-26T10:25:00.000Z`)
+    const tRoll = new Date(`2026-12-26T10:40:00.000Z`)
+    const tGap = new Date(`2026-12-26T14:40:00.000Z`)
     // Initial reading, then delayed older reading rejected.
     expect(await saveUsage(sql, `agy`, weekly(72, RESET), t0, QuotaSource.Ping)).toBe(true)
     expect(
@@ -1661,12 +1734,31 @@ Deno.test(`#35 rollover, confirmed refill, delayed reading and 7-day purge prese
       ),
     )
       .toBe(false)
-    const [pool] = await recorded(sql, t2)
+    // Rollover (new later resetsAt) within the same hour, then a 3-hour gap (hours 11, 12, 13 missing).
+    expect(await saveUsage(sql, `agy`, weekly(1, LATER), tRoll, QuotaSource.Ping)).toBe(true)
+    expect(await saveUsage(sql, `agy`, weekly(3, LATER), tGap, QuotaSource.Ping)).toBe(true)
+    const [pool] = await recorded(sql, tGap)
     expect(pool.history.map((s) => [s.percent, s.refill, s.firstAt, s.lastAt])).toEqual([
       [72, false, t0.toISOString(), t0.toISOString()],
       [8, true, t1.toISOString(), t2.toISOString()],
+      [1, false, tRoll.toISOString(), tRoll.toISOString()],
+      [3, false, tGap.toISOString(), tGap.toISOString()],
     ])
-    // 7-day purge removes both rows with quarter_ends atomically.
-    const purged = await purgeQuotaHistory(sql, new Date(t2.getTime() + QUOTA_HISTORY_MS + MINUTE))
-    expect(purged).toBe(2)
+    const hours = recoverLocalHourObservations(pool.history, `UTC`)
+    expect(hours.map((h) => [h.localHour, h.lastObservedAt, h.percent, h.resetsAt])).toEqual([
+      [10, tRoll.toISOString(), 1, LATER.toISOString()],
+      [14, tGap.toISOString(), 3, LATER.toISOString()],
+    ])
+    expect(hours[0].events.map((e) => [e.at, e.percent, e.refill, e.resetsAt])).toEqual([
+      [t0.toISOString(), 72, false, RESET.toISOString()],
+      [t1.toISOString(), 8, true, RESET.toISOString()],
+      [t2.toISOString(), 8, false, RESET.toISOString()],
+      [tRoll.toISOString(), 1, false, LATER.toISOString()],
+    ])
+    // 7-day purge removes all rows with quarter_ends atomically.
+    const purged = await purgeQuotaHistory(
+      sql,
+      new Date(tGap.getTime() + QUOTA_HISTORY_MS + MINUTE),
+    )
+    expect(purged).toBe(4)
   }))

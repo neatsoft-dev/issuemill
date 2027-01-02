@@ -204,3 +204,38 @@ Deno.test(`recoverLocalHourObservations never invents intervening hours for lega
     [13, `2026-12-26T13:14:00.000Z`],
   ])
 })
+
+Deno.test(`recoverLocalHourObservations marks only firstAt as a refill when a refill stretch extends`, () => {
+  const history: QuotaStretch[] = [
+    stretch(`2026-12-26T09:05:00.000Z`, `2026-12-26T10:05:00.000Z`, 8, {
+      refill: true,
+      quarterEnds: [
+        `2026-12-26T09:12:00.000Z`,
+        `2026-12-26T09:25:00.000Z`,
+      ],
+    }),
+  ]
+  const hours = recoverLocalHourObservations(history, `UTC`)
+  expect(hours.map((h) => ({
+    localHour: h.localHour,
+    lastObservedAt: h.lastObservedAt,
+    events: h.events.map((e) => [e.at, e.refill]),
+  }))).toEqual([
+    {
+      localHour: 9,
+      lastObservedAt: `2026-12-26T09:25:00.000Z`,
+      events: [
+        [`2026-12-26T09:05:00.000Z`, true],
+        [`2026-12-26T09:12:00.000Z`, false],
+        [`2026-12-26T09:25:00.000Z`, false],
+      ],
+    },
+    {
+      localHour: 10,
+      lastObservedAt: `2026-12-26T10:05:00.000Z`,
+      events: [
+        [`2026-12-26T10:05:00.000Z`, false],
+      ],
+    },
+  ])
+})

@@ -119,20 +119,25 @@ export function recoverLocalHourObservations(
   const byHour = new Map<string, LocalHourObservation & { hourStartMs: number }>()
   for (const stretch of history) {
     const { times } = stretchObservationTimes(stretch)
-    for (const at of times) {
+    const eventTimes = stretch.refill && times[0] !== stretch.firstAt
+      ? [stretch.firstAt, ...times]
+      : times
+    for (const at of eventTimes) {
       const { hourStart, hourStartMs, localDate, localHour, offset } = localParts(formatter, at)
       const event: LocalHourEvent = {
         at,
         percent: stretch.percent,
         resetsAt: stretch.resetsAt,
-        refill: stretch.refill,
+        refill: stretch.refill && at === stretch.firstAt,
       }
       const existing = byHour.get(hourStart)
       if (existing) {
         existing.events.push(event)
-        existing.lastObservedAt = at
-        existing.percent = stretch.percent
-        existing.resetsAt = stretch.resetsAt
+        if (Date.parse(at) >= Date.parse(existing.lastObservedAt)) {
+          existing.lastObservedAt = at
+          existing.percent = stretch.percent
+          existing.resetsAt = stretch.resetsAt
+        }
       } else {
         byHour.set(hourStart, {
           hourStart,
