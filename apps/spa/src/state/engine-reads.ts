@@ -6,6 +6,7 @@ import { allGroupsStore, engineProjectsStore } from "./engine-projects.ts"
 import { enginePushesStore } from "./engine-pushes.ts"
 import { engineSpendStore } from "./engine-spend.ts"
 import { digestsStore, digestStore } from "./engine-digests.ts"
+import { engineDayStore } from "./engine-days.ts"
 import { weeklyListStore, weeklyStore } from "./engine-weekly.ts"
 import { resetRunForms } from "./run-forms.ts"
 import { engineAnswers } from "./engine-answers.ts"
@@ -25,6 +26,7 @@ const stores = [
   enginePushesStore,
   digestsStore,
   digestStore,
+  engineDayStore,
   weeklyListStore,
   weeklyStore,
 ]
