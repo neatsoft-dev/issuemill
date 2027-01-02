@@ -105,6 +105,7 @@ export {
   startTimeZone,
   warnOwnerCasing,
 } from "./install.ts"
+export { readProjectCloud, setProjectCloud, type SetProjectCloudOutcome } from "./cloud.ts"
 export { setLeadLimit, type SetLeadLimitOutcome } from "./lead-limit.ts"
 export { setProjectLive, type SetProjectLiveOutcome } from "./live.ts"
 export {

@@ -43,6 +43,7 @@ const settings = (): EngineSettings => ({
       name: `ringmaster-next`,
       repo: `acme/ringmaster-next`,
       live: true,
+      cloud: false,
       review: true,
       checks: { required: [`ci/woodpecker/pr/ci`], withoutCi: false, merging: true },
       stop: null,
@@ -53,6 +54,7 @@ const settings = (): EngineSettings => ({
       name: `seed`,
       repo: `spy4x/seed`,
       live: false,
+      cloud: false,
       review: false,
       checks: { required: [], withoutCi: true, merging: false },
       stop: null,
@@ -124,6 +126,7 @@ function fakeStore(
     setLoadLimits: record(`setLoadLimits`),
     setPriorities: record(`setPriorities`),
     setProjectLive: record(`setProjectLive`),
+    setProjectCloud: record(`setProjectCloud`),
     setProjectReview: record(`setProjectReview`),
     setProjectChecks: record(`setProjectChecks`),
     setProjectStop: record(`setProjectStop`),
@@ -269,6 +272,7 @@ Deno.test(`on and off are read in any letter case by every setting that takes th
       `set command ${off} --account work`,
       `set checks ${off} --project seed`,
       `set live ${off} --project seed`,
+      `set cloud ${off} --project seed`,
       `set review ${off} --project seed`,
       `set merge-on-green ${off} --project seed`,
       `set merge-without-ci ${off} --project seed`,
@@ -283,6 +287,7 @@ Deno.test(`on and off are read in any letter case by every setting that takes th
       [`setAccountCommand`, null],
       [`setProjectChecks`, { required: [] }],
       [`setProjectLive`, false],
+      [`setProjectCloud`, false],
       [`setProjectReview`, false],
       [`setProjectChecks`, { merging: false }],
       [`setProjectChecks`, { withoutCi: false }],
@@ -291,7 +296,8 @@ Deno.test(`on and off are read in any letter case by every setting that takes th
   const { store, calls } = fakeStore()
   await run(`set review On --project seed`, store)
   await run(`set live ON --project seed`, store)
-  expect(calls.map(({ args }) => args[1])).toEqual([true, true])
+  await run(`set cloud ON --project seed`, store)
+  expect(calls.map(({ args }) => args[1])).toEqual([true, true, true])
 })
 
 Deno.test(`a reason that only holds the word off, or starts with one dash, is still a reason`, async () => {
@@ -677,6 +683,7 @@ Deno.test(`account-pause that returns not_found exits 1 with a refusal`, async (
 /** A value each per-project setting takes. */
 const PROJECT_VALUES: Record<string, string> = {
   live: `on`,
+  cloud: `on`,
   review: `on`,
   checks: `test`,
   "merge-without-ci": `on`,
@@ -684,6 +691,7 @@ const PROJECT_VALUES: Record<string, string> = {
   "merge-all": `on`,
   "manual-only": `on`,
   "restart-main": `on`,
+  "reserve-files": `on`,
   "approval-checks": `test`,
   "trunk-check": `trunk:check`,
   stop: `broken`,
@@ -789,6 +797,17 @@ Deno.test(`restart-main accepts only on and off for the named project`, async ()
   ])
 })
 
+Deno.test(`reserve-files accepts only on and off for the named project`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set reserve-files on --project seed`, store)).code).toBe(0)
+  expect((await run(`set reserve-files off --project seed`, store)).code).toBe(0)
+  expect((await run(`set reserve-files maybe --project seed`, store)).code).toBe(1)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { reserveFiles: true }],
+    [`seed`, { reserveFiles: false }],
+  ])
+})
+
 Deno.test(`group-pause pauses with or without --until, resumes with off, and refuses invalid or ambiguous input`, async () => {
   const until = `2026-11-28T09:00:00Z`
   const pausedState = settings()
@@ -834,6 +853,48 @@ Deno.test(`group-pause pauses with or without --until, resumes with off, and ref
   const conflict = await run(`set group-pause off --group Personal`, stale)
   expect(conflict.code).toBe(1)
   expect(conflict.body).toMatchObject({ success: false })
+})
+
+Deno.test(`cloud setting toggles on and off, reports unchanged, and refuses invalid values or unknown projects`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set cloud on --project seed`, store)).code).toBe(0)
+  expect((await run(`set cloud off --project seed`, store)).code).toBe(0)
+  expect(calls.map(({ name, args }) => [name, args[0], args[1]])).toEqual([
+    [`setProjectCloud`, `seed`, true],
+    [`setProjectCloud`, `seed`, false],
+  ])
+
+  const invalid = await run(`set cloud maybe --project seed`, fakeStore().store)
+  expect(invalid).toEqual({
+    code: 1,
+    body: {
+      success: false,
+      error: `cloud: Turn Cloud on or off. Nothing was saved.`,
+      code: `PROJECT_CLOUD_INVALID`,
+    },
+  })
+
+  const missing = fakeStore().store
+  missing.setProjectCloud = () => Promise.resolve({ outcome: `not_found` })
+  expect(await run(`set cloud on --project seed`, missing)).toEqual({
+    code: 1,
+    body: {
+      success: false,
+      error: `cloud: Project not found`,
+      code: `PROJECT_NOT_FOUND`,
+    },
+  })
+
+  const unchanged = fakeStore().store
+  unchanged.setProjectCloud = () =>
+    Promise.resolve({ outcome: `unchanged`, change: { name: `seed`, cloud: true, previous: true } })
+  expect(await run(`set cloud on --project seed`, unchanged)).toEqual({
+    code: 0,
+    body: {
+      success: true,
+      output: { name: `seed`, cloud: true, previous: true },
+    },
+  })
 })
 
 Deno.test(`#3271 approval-checks replaces the named project's list, and off clears it`, async () => {

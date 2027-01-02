@@ -7,6 +7,7 @@ import type {
   ProjectListRow,
   SettingChanges,
 } from "@domain/engine"
+import { createReadLifetime } from "@spy4x/realtime/read-cache"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { createDataAge } from "./data-age.ts"
@@ -102,9 +103,8 @@ export function createEngineProjectsStore(
   // When the device's copy shown was taken (ISO); `null` while fresh or within the grace period.
   const readAt = age.readAt
   const refreshing = signal(false)
-  let opened = 0
-  const isOpen = () => opened > 0
-  let reads = 0
+  const lifetime = createReadLifetime()
+  const isOpen = () => lifetime.isOpen
   let saves = 0
   // The group the rows shown were read for; `undefined` while none are shown.
   let shownFor: string | null | undefined
@@ -152,12 +152,11 @@ export function createEngineProjectsStore(
 
   async function refresh(): Promise<void> {
     if (!isOpen()) return
-    const read = ++reads
+    const current = lifetime.begin()
     const savesBefore = saves
     const startedAt = Date.now()
     const group = selected.peek()
     if (group === undefined) return
-    const current = () => read === reads && opened > 0
     refreshing.value = true
     try {
       const answer = await device.through(
@@ -226,7 +225,7 @@ export function createEngineProjectsStore(
    * timed pause ends ({@link watchPauseEnd}), until the returned close runs.
    */
   function open(): () => void {
-    opened++
+    const close = lifetime.open()
     if (stopWatching === null) {
       const stopPauseEnd = watchPauseEnd(pauseUntil, pauseEnded)
       const stopGroup = effect(() => {
@@ -243,12 +242,9 @@ export function createEngineProjectsStore(
         stopPauseEnd()
       }
     } else void refresh()
-    let closed = false
     return () => {
-      if (closed) return
-      closed = true
-      opened--
-      if (opened === 0) {
+      close()
+      if (!lifetime.isOpen) {
         stopWatching?.()
         stopWatching = null
       }
@@ -256,7 +252,7 @@ export function createEngineProjectsStore(
   }
 
   function reset(): void {
-    reads++
+    lifetime.invalidate()
     refreshing.value = false
     shownFor = undefined
     projects.value = null

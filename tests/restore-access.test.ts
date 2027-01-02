@@ -45,6 +45,7 @@ const GIVES_NO_ACCESS = new Set(
 const ENGINE_GIVES_NO_ACCESS = `
   account_commands account_groups ask_answers asks chat_images chat_turns chats ci_red_heads
   contact_messages digests docs_runs engine_account_holds engine_account_pauses engine_accounts
+  daily_digests
   engine_api_call_bins engine_api_calls engine_asks engine_budget_changes engine_ceiling
   engine_checkouts engine_events engine_expired_messages engine_expired_transcripts
   engine_group_pauses engine_import_completion engine_issue_links engine_lessons engine_limit_changes
@@ -54,7 +55,7 @@ const ENGINE_GIVES_NO_ACCESS = `
   engine_red_mains engine_releases engine_runs engine_session_prs engine_sessions
   engine_standstill_causes engine_standstills engine_time_zone engine_tool_calls
   engine_transcript_files engine_usage engine_waiting engine_waiting_checks
-  engine_workstation_cpu engine_workstation_cpu_status gate_adoptions gate_sweep
+  engine_workstation_cpu engine_workstation_cpu_status file_reservations gate_adoptions gate_sweep
   group_daily_limits initial_planning issue_links lessons project_accounts project_lead_limits
   project_priorities project_reviews project_stops projects_added pull_steps pushes
   queue_evidence queue_items queue_plan queue_projects queue_releases recovery_claims

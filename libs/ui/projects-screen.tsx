@@ -461,6 +461,7 @@ function GroupName(
   if (group !== null) {
     return (
       <bdi
+        key="named"
         translate={false}
         class="min-w-0 wrap-anywhere whitespace-normal text-start"
         data-e2e="projects-row-group"
@@ -471,6 +472,7 @@ function GroupName(
   }
   return (
     <bdi
+      key="missing"
       class="min-w-0 wrap-anywhere whitespace-normal text-start max-lg:basis-full max-lg:py-1"
       data-e2e="projects-row-group"
     >

@@ -42,6 +42,7 @@ import {
   CHATS_QUERY_INVALID,
   CHECK_ADMIN_ONLY,
   createEngineRoute,
+  DAYS_QUERY_INVALID,
   DIGEST_NOT_FOUND,
   DIGESTS_QUERY_INVALID,
   ENGINE_NOT_FOUND,
@@ -275,6 +276,37 @@ function buildApp(
       calls.push([id, now, viewer])
       if (failing) return Promise.reject(new Error(`relation does not exist`))
       return Promise.resolve(id === RUN_ID ? run : null)
+    },
+    days: (opts, viewer) => {
+      calls.push([`days`, opts, viewer])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      if (opts.group === OTHER_DAY_GROUP) return Promise.resolve(null)
+      return Promise.resolve({ days: [], next: null })
+    },
+    day: (date, group, viewer) => {
+      calls.push([`day`, date, group, viewer])
+      if (failing) return Promise.reject(new Error(`relation does not exist`))
+      if (group === OTHER_DAY_GROUP) return Promise.resolve(null)
+      return Promise.resolve({
+        date,
+        windowStart: `${date}T00:00:00.000Z`,
+        windowEnd: `${date}T23:59:59.000Z`,
+        previousDate: null,
+        nextDate: null,
+        empty: true,
+        spend: {
+          spendMicros: 0,
+          billedCashMicros: null,
+          pendingEstimateCount: 0,
+          pendingEstimateMicros: 0,
+          limitUsd: 0,
+          heldAt: null,
+          previousDaySpendMicros: null,
+        },
+        providers: [],
+        projects: [],
+        groups: [],
+      })
     },
     digests: (before, viewer) => {
       calls.push([`digests`, before, viewer])
@@ -1022,6 +1054,78 @@ const getDigest = (
   id: string,
   headers = sameOriginHeaders,
 ) => app.request(`${API_URL}/engine/digests/${id}`, { headers })
+
+const OTHER_DAY_GROUP = `01a1cc62-8ac8-75b4-ba95-0229c4530d99`
+
+describe(`day routes`, () => {
+  const viewer = buildAuthData({ user: { id: 7, role: UserRole.VIEWER } })
+
+  it(`answers the days list to an operator and passes group and before`, async () => {
+    const { app, calls } = buildApp(operator)
+    const response = await app.request(
+      `${API_URL}/engine/days?before=2026-06-10&group=${digestList.digests[0].id}`,
+      { headers: sameOriginHeaders },
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ days: [], next: null })
+    expect(calls).toEqual([[
+      `days`,
+      { group: digestList.digests[0].id, before: `2026-06-10` },
+      { id: 7, role: UserRole.OPERATOR },
+    ]])
+  })
+
+  it(`answers 400 to invalid dates or group ids and reads nothing`, async () => {
+    const { app, calls } = buildApp(operator)
+    for (
+      const path of [
+        `/engine/days?before=2026-02-30`,
+        `/engine/days?group=not-a-uuid`,
+        `/engine/days/2026-02-30`,
+        `/engine/days/abc`,
+        `/engine/days/2026-06-09?group=bad`,
+      ]
+    ) {
+      const response = await app.request(`${API_URL}${path}`, { headers: sameOriginHeaders })
+      expect(response.status, path).toBe(400)
+      expect((await apiError(response)).message).toBe(DAYS_QUERY_INVALID)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it(`answers 404 GROUP_NOT_FOUND when group is outside viewer scope`, async () => {
+    const { app } = buildApp(operator)
+    const listRes = await app.request(`${API_URL}/engine/days?group=${OTHER_DAY_GROUP}`, {
+      headers: sameOriginHeaders,
+    })
+    expect([listRes.status, (await apiError(listRes)).reason]).toEqual([404, `GROUP_NOT_FOUND`])
+
+    const dayRes = await app.request(`${API_URL}/engine/days/2026-06-09?group=${OTHER_DAY_GROUP}`, {
+      headers: sameOriginHeaders,
+    })
+    expect([dayRes.status, (await apiError(dayRes)).reason]).toEqual([404, `GROUP_NOT_FOUND`])
+  })
+
+  it(`answers 404 to non-operator and 401 without session`, async () => {
+    const viewerApp = buildApp(viewer).app
+    expect(
+      (await viewerApp.request(`${API_URL}/engine/days`, { headers: sameOriginHeaders })).status,
+    ).toBe(404)
+    expect(
+      (await viewerApp.request(`${API_URL}/engine/days/2026-06-09`, { headers: sameOriginHeaders }))
+        .status,
+    ).toBe(404)
+
+    const anonApp = buildApp(null).app
+    expect(
+      (await anonApp.request(`${API_URL}/engine/days`, { headers: sameOriginHeaders })).status,
+    ).toBe(401)
+    expect(
+      (await anonApp.request(`${API_URL}/engine/days/2026-06-09`, { headers: sameOriginHeaders }))
+        .status,
+    ).toBe(401)
+  })
+})
 
 describe(`digest routes`, () => {
   const viewer = buildAuthData({ user: { id: 7, role: UserRole.VIEWER } })
