@@ -92,6 +92,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-review/direction.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-queue/library-unlink.test.ts`,
+      `libs/server/engine-queue/library-upgrade-bump.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
       `libs/server/engine-queue/merge-train.test.ts`,
@@ -205,6 +206,7 @@ export const GROUPS: TestGroup[] = [
     paths: [
       `libs/server/engine-queue/pin-bump.test.ts`,
       `libs/server/engine-queue/library-unlink.test.ts`,
+      `libs/server/engine-queue/library-upgrade-bump.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
       `libs/server/engine-queue/merge-train.test.ts`,
       `libs/server/engine-docs/publish.test.ts`,
@@ -615,6 +617,10 @@ export const GROUPS: TestGroup[] = [
     paths: [`tests/ci-tools.test.ts`, `tests/ci-runtimes.test.ts`, `tests/release-private.test.ts`],
   },
   {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=bash,git`, `--allow-env=PATH`],
+    paths: [`tests/release-translations.test.ts`],
+  },
+  {
     flags: [
       `--allow-read=.github/workflows,.woodpecker,/tmp`,
       `--allow-write=/tmp`,
@@ -680,7 +686,9 @@ export const GROUPS: TestGroup[] = [
     paths: [`tests/lighthouse-rounds.test.ts`],
   },
   // The catalogs, and the apps' and libraries' sources for the keys they name.
-  { flags: [`--allow-read=i18n,apps,libs`], paths: [`i18n`] },
+  { flags: [`--allow-read=i18n,apps,libs`], paths: [`i18n`], ignore: [`i18n/pending.test.ts`] },
+  // Creates a temporary flat catalog folder to test collectCatalogProblems.
+  { flags: [`--allow-read`, `--allow-write`], paths: [`i18n/pending.test.ts`] },
 ]
 
 /**
