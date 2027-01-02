@@ -770,8 +770,8 @@ Japanese, which put no spaces between words, by their characters. The editor's l
 the same way and says "characters" instead of "words" when the post's Chinese and Japanese
 characters outnumber its other words.
 The `reading_minutes` column that the index and the post page read is the same count in SQL
-(`blog_reading_minutes` in `deno task db:schema blog_reading_minutes`); a change to one changes the other, and
-`tests/integration/blog.integration.test.ts` checks that they agree.
+(`blog_reading_minutes` in `deno task db:schema blog_reading_minutes`); a change to one changes the
+other, and `tests/integration/blog.integration.test.ts` checks that they agree.
 
 A Japanese or Chinese post keeps each paragraph on one line. The renderer keeps a line break inside
 a paragraph, and a browser can show it as a space between two characters that need none.
