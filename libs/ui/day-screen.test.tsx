@@ -185,7 +185,9 @@ describe(`DayScreen`, () => {
     expect(one(`day-pending-estimates`)?.textContent).toContain(`2 pending estimates`)
     expect(one(`day-spend-delta`)?.textContent).toContain(`$27`)
     expect(one(`day-spend-delta`)?.textContent).toContain(`more than yesterday`)
-    expect(one(`day-held`)?.textContent).toContain(`ledger group held from`)
+    expect(one(`day-held`)?.textContent?.replace(/[\u2066-\u2069]/g, ``)).toContain(
+      `ledger group held from 16:40`,
+    )
     expect(one(`day-shared-caps`)?.textContent).toContain(`work, personal`)
 
     // Providers: Claude shows runs/closed/billed cash/shared caps; connected idle Codex shows $0 and idle line.
@@ -200,12 +202,18 @@ describe(`DayScreen`, () => {
     expect(codex?.textContent).toContain(`$0`)
     expect(codex?.textContent).toContain(DAY_TEXT.idleConnected)
 
-    // Projects: known remaining vs explicit unknown (never claiming 0 remaining).
+    // Projects: known remaining vs explicit unknown (never claiming 0 remaining or drawing a fake 0% bar).
     const projectRows = all(`day-project-row`)
     expect(projectRows).toHaveLength(2)
-    expect(projectRows[0].textContent).toContain(`1 closed, 5 still open`)
-    expect(projectRows[1].textContent).toContain(`2 closed, open count unknown`)
+    expect(projectRows[0].textContent?.replace(/[\u2066-\u2069]/g, ``)).toContain(
+      `1 closed, 5 still open`,
+    )
+    expect(projectRows[0].querySelector(`[role="progressbar"]`)).not.toBeNull()
+    expect(projectRows[1].textContent?.replace(/[\u2066-\u2069]/g, ``)).toContain(
+      `2 closed, open count unknown`,
+    )
     expect(projectRows[1].textContent).not.toContain(`0 still open`)
+    expect(projectRows[1].querySelector(`[role="progressbar"]`)).toBeNull()
 
     // Finished runs: grouped by project, linked to /runs/:id, estimate marker and unknown cost/duration.
     const runLinks = all(`day-run-link`)
@@ -227,14 +235,16 @@ describe(`DayScreen`, () => {
     expect(spend?.textContent).not.toContain(`of $0`)
   })
 
-  it(`shows top 6 projects and 3 runs per project, then expands on click`, async () => {
+  it(`shows top 6 projects and 3 runs per project, expands on click, and moves focus to revealed items`, async () => {
     const day = makeDay({ projects: makeProjects(8, 5) })
     await draw(<DayScreen {...dayProps({ day })} />)
 
     expect(all(`day-project-row`)).toHaveLength(6)
     expect(one(`day-projects-more`)?.textContent).toContain(`Show 2 more projects`)
     await click(one(`day-projects-more`))
-    expect(all(`day-project-row`)).toHaveLength(8)
+    const expandedProjects = all(`day-project-row`)
+    expect(expandedProjects).toHaveLength(8)
+    expect(document.activeElement).toBe(expandedProjects[6])
 
     expect(all(`day-runs-group`)).toHaveLength(6)
     expect(one(`day-runs-more-projects`)?.textContent).toContain(`Show runs of 2 more projects`)
@@ -244,20 +254,48 @@ describe(`DayScreen`, () => {
     const moreRuns = firstGroup.querySelector(`[data-e2e="day-runs-more"]`)
     expect(moreRuns?.textContent).toContain(`Show all 5 runs`)
     await click(moreRuns)
-    expect(firstGroup.querySelectorAll(`[data-e2e="day-run-row"]`)).toHaveLength(5)
+    const expandedRunLinks = firstGroup.querySelectorAll(`[data-e2e="day-run-link"]`)
+    expect(expandedRunLinks).toHaveLength(5)
+    expect(document.activeElement).toBe(expandedRunLinks[3])
 
     await click(one(`day-runs-more-projects`))
-    expect(all(`day-runs-group`)).toHaveLength(8)
+    const expandedGroups = all(`day-runs-group`)
+    expect(expandedGroups).toHaveLength(8)
+    expect(document.activeElement).toBe(
+      expandedGroups[6].querySelector(`[data-e2e="day-run-link"]`),
+    )
   })
 
-  it(`renders empty state with PrevNext preserved`, async () => {
+  it(`renders empty state with PrevNext preserved, shows error above it, and collapses top row when no providers`, async () => {
     const day = makeDay({ empty: true, projects: [], providers: [] })
-    await draw(<DayScreen {...dayProps({ day })} />)
+    await draw(<DayScreen {...dayProps({ day, error: `down` })} />)
+    expect(one(`day-error`)).not.toBeNull()
     expect(one(`day-empty`)?.textContent).toContain(`Nothing ran on`)
     expect(one(`prev-next`)).not.toBeNull()
+
+    const noProviders = makeDay({ providers: [] })
+    await draw(<DayScreen {...dayProps({ day: noProviders })} />)
+    expect(one(`day-top-row`)?.className).not.toContain(`lg:grid-cols-2`)
+    expect(one(`day-run-row`)?.className).toContain(`items-start`)
   })
 
-  it(`renders loading, error with retry, invalid date, and offline copy`, async () => {
+  it(`renders active group scope, dir="ltr" on English blocks, and isolates interpolated labels`, async () => {
+    await draw(
+      <DayScreen
+        {...dayProps({
+          scope: { group: `ledger`, allGroups: { pressed: false, onToggle: () => {} } },
+        })}
+      />,
+    )
+    expect(one(`dashboard-groups`)?.textContent).toContain(`ledger`)
+    expect(one(`day-spend`)?.closest(`[dir="ltr"]`)).not.toBeNull()
+    expect(one(`day-projects`)?.closest(`[dir="ltr"]`)).not.toBeNull()
+    expect(one(`day-runs`)?.closest(`[dir="ltr"]`)).not.toBeNull()
+    expect(one(`day-held`)?.textContent).toContain(`\u2068ledger\u2069`)
+    expect(one(`day-runs-group`)?.querySelector(`h3 bdi`)?.textContent).toBe(`org/repo-1`)
+  })
+
+  it(`renders loading, error with retry, invalid date without duplicate heading, and offline copy`, async () => {
     await draw(<DayScreen {...dayProps({ day: null, error: null })} />)
     expect(one(`day-loading`)).not.toBeNull()
 
@@ -270,8 +308,10 @@ describe(`DayScreen`, () => {
     expect(retried).toBe(1)
 
     await draw(<DayScreen {...dayProps({ date: `2026-02-30`, day: null, invalidDate: true })} />)
+    expect(one(`day-invalid`)?.tagName).toBe(`P`)
     expect(one(`day-invalid`)?.textContent).toContain(`2026-02-30`)
     expect(one(`day-title`)?.textContent).toBe(DAY_TEXT.invalidTitle)
+    expect(document.querySelectorAll(`h2`)).toHaveLength(0)
 
     await draw(<DayScreen {...dayProps({ readAt: `2026-12-16T12:00:00Z` })} />)
     expect(one(`day-copy`)).not.toBeNull()

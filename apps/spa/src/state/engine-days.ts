@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals"
 import type { DailyDigestPage } from "@domain/engine"
+import { createReadLifetime } from "@spy4x/realtime/read-cache"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { createDataAge } from "./data-age.ts"
@@ -31,7 +32,8 @@ export const engineDayHttp: EngineDayDependencies = {
 /**
  * The Day page's state: mirrors {@link createEngineSpendStore} so switching the active group
  * immediately clears and isolates the device cache (zero cross-group leaks), late responses from
- * an earlier date or group are dropped, and `404 GROUP_NOT_FOUND` clears any shown copy.
+ * an earlier date or group are dropped, and `404` with an API error code (such as `not_found`
+ * with reason `GROUP_NOT_FOUND`) clears any shown copy.
  */
 export function createEngineDayStore(
   dependencies: EngineDayDependencies = engineDayHttp,
@@ -46,15 +48,13 @@ export function createEngineDayStore(
   let group: string | null = null
   let key: string | null = null
   let shown: string | null = null
-  let opened = 0
-  const isOpen = () => opened > 0
-  let reads = 0
+  const lifetime = createReadLifetime()
+  const isOpen = () => lifetime.isOpen
 
   async function refresh(): Promise<void> {
     if (!isOpen() || key === null || date === null) return
-    const read = ++reads
+    const current = lifetime.begin()
     const startedAt = Date.now()
-    const current = () => read === reads && opened > 0
     const askedDate = date
     const askedGroup = group
     const askedKey = key
@@ -105,7 +105,7 @@ export function createEngineDayStore(
    * Switching group clears shown data immediately so another group's cache never leaks.
    */
   function open(askedDate: string, selected: string | null = null): () => void {
-    opened++
+    const close = lifetime.open()
     if (group !== selected) reset()
     group = selected
     const next = READ_KEYS.engineDay(askedDate, selected)
@@ -118,16 +118,11 @@ export function createEngineDayStore(
     key = next
     date = askedDate
     void refresh()
-    let closed = false
-    return () => {
-      if (closed) return
-      closed = true
-      opened--
-    }
+    return close
   }
 
   function reset(): void {
-    reads++
+    lifetime.invalidate()
     refreshing.value = false
     date = null
     group = null

@@ -6,7 +6,7 @@
  * @module
  */
 import type { JSX } from "preact"
-import { useRef, useState } from "preact/hooks"
+import { useEffect, useRef, useState } from "preact/hooks"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { Button } from "@spy4x/preact-ui/button"
 import { Card } from "@spy4x/preact-ui/card"
@@ -30,6 +30,7 @@ import {
   MICROS_PER_USD,
 } from "@domain/engine"
 import { AGENT_NAMES } from "./account-label.tsx"
+import { DashboardGroups, type DashboardScope } from "./dashboard-groups.tsx"
 import { centsMicros, count, duration, runStatus, usd, usdMicros } from "./engine-overview-text.ts"
 import { EngineStatus, INLINE_ROW_LINK, OfflineCopy, OfflinePage } from "./engine-parts.tsx"
 import { HistoryError, HistoryLoading, useTitleFocus } from "./history-parts.tsx"
@@ -89,6 +90,8 @@ export const DAY_TEXT = {
 } as const
 
 export interface DayScreenProps {
+  /** Active group scope control, matching Spend. */
+  scope?: DashboardScope
   /** Calendar date requested (`YYYY-MM-DD`). */
   date: string
   /** Loaded Day page; `null` while loading, failed, or invalid date. */
@@ -131,68 +134,70 @@ function SpendWidget({ day }: { day: DailyDigestPage }): JSX.Element {
   const sharedCaps = [...new Set(providers.flatMap((provider) => provider.sharedCapAccounts))]
 
   return (
-    <WidgetCard
-      title={DAY_TEXT.spendTitle}
-      size="stat"
-      status="ready"
-      loadingLabel={DAY_TEXT.loading}
-      dataE2E="day-spend"
-    >
-      <div class="flex flex-col gap-3">
-        {limitUsd > 0
-          ? (
-            <UsageMeter
-              used={usedUsd}
-              limit={limitUsd}
-              format={(value) => usd(value)}
-              label={DAY_TEXT.dailyLimit}
-              labels={{
-                valueOver: DAY_TEXT.meterValueOver,
-                over: DAY_TEXT.meterOver,
-              }}
-            />
-          )
-          : (
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <span class="text-2xl font-semibold tabular-nums">
-                {isolate(usdMicros(spend.spendMicros))}
-              </span>
-              <span class="text-sm text-muted">{DAY_TEXT.noLimitSet}</span>
-            </div>
-          )}
-        <div class="flex flex-col gap-1 text-sm text-muted">
-          <p class="tabular-nums">
-            {DAY_TEXT.apiValueLabel(isolate(usdMicros(spend.spendMicros)))}
-          </p>
-          <p class="tabular-nums" data-e2e="day-billed-cash">
-            {DAY_TEXT.billedCashLabel(billedCash)}
-          </p>
-          {spend.pendingEstimateCount > 0
+    <div dir="ltr">
+      <WidgetCard
+        title={DAY_TEXT.spendTitle}
+        size="stat"
+        status="ready"
+        loadingLabel={DAY_TEXT.loading}
+        dataE2E="day-spend"
+      >
+        <div class="flex flex-col gap-3">
+          {limitUsd > 0
             ? (
-              <p class="tabular-nums" data-e2e="day-pending-estimates">
-                {DAY_TEXT.pendingEstimates(
-                  spend.pendingEstimateCount,
-                  isolate(usdMicros(spend.pendingEstimateMicros)),
-                )}
-              </p>
+              <UsageMeter
+                used={usedUsd}
+                limit={limitUsd}
+                format={(value) => isolate(usd(value))}
+                label={DAY_TEXT.dailyLimit}
+                labels={{
+                  valueOver: DAY_TEXT.meterValueOver,
+                  over: DAY_TEXT.meterOver,
+                }}
+              />
             )
-            : null}
-          {delta ? <p data-e2e="day-spend-delta">{delta}</p> : null}
-          {groupHolds.length > 0
-            ? groupHolds.map((group) => (
-              <p key={group.id} data-e2e="day-held">
-                {DAY_TEXT.groupHeldFrom(group.name, format.time(group.heldAt!))}
-              </p>
-            ))
-            : spend.heldAt
-            ? <p data-e2e="day-held">{DAY_TEXT.heldFrom(format.time(spend.heldAt))}</p>
-            : null}
-          {sharedCaps.length > 0
-            ? <p data-e2e="day-shared-caps">{DAY_TEXT.sharedCaps(sharedCaps)}</p>
-            : null}
+            : (
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <span class="text-2xl font-semibold tabular-nums">
+                  {isolate(usdMicros(spend.spendMicros))}
+                </span>
+                <span class="text-sm text-muted">{DAY_TEXT.noLimitSet}</span>
+              </div>
+            )}
+          <div class="flex flex-col gap-1 text-sm text-muted">
+            <p class="tabular-nums">
+              {DAY_TEXT.apiValueLabel(isolate(usdMicros(spend.spendMicros)))}
+            </p>
+            <p class="tabular-nums" data-e2e="day-billed-cash">
+              {DAY_TEXT.billedCashLabel(billedCash)}
+            </p>
+            {spend.pendingEstimateCount > 0
+              ? (
+                <p class="tabular-nums" data-e2e="day-pending-estimates">
+                  {DAY_TEXT.pendingEstimates(
+                    spend.pendingEstimateCount,
+                    isolate(usdMicros(spend.pendingEstimateMicros)),
+                  )}
+                </p>
+              )
+              : null}
+            {delta ? <p data-e2e="day-spend-delta">{delta}</p> : null}
+            {groupHolds.length > 0
+              ? groupHolds.map((group) => (
+                <p key={group.id} data-e2e="day-held">
+                  {DAY_TEXT.groupHeldFrom(isolate(group.name), isolate(format.time(group.heldAt!)))}
+                </p>
+              ))
+              : spend.heldAt
+              ? <p data-e2e="day-held">{DAY_TEXT.heldFrom(isolate(format.time(spend.heldAt)))}</p>
+              : null}
+            {sharedCaps.length > 0
+              ? <p data-e2e="day-shared-caps">{DAY_TEXT.sharedCaps(sharedCaps)}</p>
+              : null}
+          </div>
         </div>
-      </div>
-    </WidgetCard>
+      </WidgetCard>
+    </div>
   )
 }
 
@@ -222,72 +227,93 @@ function ProviderCard({ provider }: { provider: DailyDigestProvider }): JSX.Elem
   }
 
   return (
-    <WidgetCard
-      title={name}
-      size="stat"
-      status="ready"
-      loadingLabel={DAY_TEXT.loading}
-      dataE2E={`day-provider-${provider.provider}`}
-    >
-      <WidgetStat value={isolate(usdMicros(provider.spendMicros))} lines={lines} />
-    </WidgetCard>
+    <div dir="ltr">
+      <WidgetCard
+        title={name}
+        size="stat"
+        status="ready"
+        loadingLabel={DAY_TEXT.loading}
+        dataE2E={`day-provider-${provider.provider}`}
+      >
+        <WidgetStat value={isolate(usdMicros(provider.spendMicros))} lines={lines} />
+      </WidgetCard>
+    </div>
   )
 }
 
 function ProjectsCard({ projects }: { projects: readonly DailyDigestProject[] }): JSX.Element {
   const [expanded, setExpanded] = useState(false)
+  const listRef = useRef<HTMLDivElement>(null)
+  const focusMore = useRef(false)
   const visible = expanded ? projects : projects.slice(0, DEFAULT_PROJECTS)
   const remaining = projects.length - visible.length
 
+  useEffect(() => {
+    if (!expanded || !focusMore.current) return
+    focusMore.current = false
+    listRef.current?.querySelectorAll<HTMLElement>(`[data-e2e="day-project-row"]`)[DEFAULT_PROJECTS]
+      ?.focus()
+  }, [expanded])
+
   return (
-    <WidgetCard
-      title={DAY_TEXT.projectsTitle}
-      size="stat"
-      status="ready"
-      loadingLabel={DAY_TEXT.loading}
-      dataE2E="day-projects"
-    >
-      <div class="flex flex-col gap-4">
-        {visible.map((project) => {
-          const label = DAY_TEXT.projectCounts(
-            project.project,
-            project.closedCount,
-            project.remainingCount,
-          )
-          const knownRemaining = project.remainingCount !== null
-          const total = knownRemaining
-            ? Math.max(project.closedCount + project.remainingCount!, 1)
-            : 1
-          return (
-            <div key={project.project} class="flex flex-col gap-1" data-e2e="day-project-row">
-              <p class="text-sm wrap-anywhere">{label}</p>
-              <Progress
-                ariaLabel={label}
-                value={knownRemaining ? project.closedCount : 0}
-                max={total}
-                tone={knownRemaining ? `success` : `primary`}
-                showValue={false}
-              />
-            </div>
-          )
-        })}
-        {remaining > 0
-          ? (
-            <div>
-              <Button
-                variant="secondary"
-                type="button"
-                class={TOUCH_HEIGHT}
-                onClick={() => setExpanded(true)}
-                data-e2e="day-projects-more"
+    <div dir="ltr">
+      <WidgetCard
+        title={DAY_TEXT.projectsTitle}
+        size="stat"
+        status="ready"
+        loadingLabel={DAY_TEXT.loading}
+        dataE2E="day-projects"
+      >
+        <div ref={listRef} class="flex flex-col gap-4">
+          {visible.map((project) => {
+            const label = DAY_TEXT.projectCounts(
+              isolate(project.project),
+              project.closedCount,
+              project.remainingCount,
+            )
+            return (
+              <div
+                key={project.project}
+                tabIndex={-1}
+                class="flex flex-col gap-1"
+                data-e2e="day-project-row"
               >
-                {DAY_TEXT.showMoreProjects(remaining)}
-              </Button>
-            </div>
-          )
-          : null}
-      </div>
-    </WidgetCard>
+                <p class="text-sm wrap-anywhere">{label}</p>
+                {project.remainingCount !== null
+                  ? (
+                    <Progress
+                      ariaLabel={label}
+                      value={project.closedCount}
+                      max={Math.max(project.closedCount + project.remainingCount, 1)}
+                      tone="success"
+                      showValue={false}
+                    />
+                  )
+                  : null}
+              </div>
+            )
+          })}
+          {remaining > 0
+            ? (
+              <div>
+                <Button
+                  variant="secondary"
+                  type="button"
+                  class={TOUCH_HEIGHT}
+                  onClick={() => {
+                    focusMore.current = true
+                    setExpanded(true)
+                  }}
+                  data-e2e="day-projects-more"
+                >
+                  {DAY_TEXT.showMoreProjects(remaining)}
+                </Button>
+              </div>
+            )
+            : null}
+        </div>
+      </WidgetCard>
+    </div>
   )
 }
 
@@ -310,7 +336,7 @@ function RunRow(
 
   return (
     <li
-      class="grid grid-cols-[minmax(6rem,auto)_minmax(0,1fr)] items-center gap-x-3 gap-y-1 py-2 sm:grid-cols-[minmax(6rem,auto)_minmax(0,1fr)_auto]"
+      class="grid grid-cols-[minmax(6rem,auto)_minmax(0,1fr)] items-start gap-x-3 gap-y-1 py-2 sm:grid-cols-[minmax(6rem,auto)_minmax(0,1fr)_auto]"
       data-e2e="day-run-row"
     >
       <EngineStatus label={label} />
@@ -338,11 +364,15 @@ function FinishedRunsCard(
 ): JSX.Element {
   const [expandedProjects, setExpandedProjects] = useState(false)
   const [expandedRuns, setExpandedRuns] = useState<ReadonlySet<string>>(() => new Set())
+  const listRef = useRef<HTMLDivElement>(null)
+  const focusRunsProject = useRef<string | null>(null)
+  const focusMoreProjects = useRef(false)
   const withRuns = projects.filter((project) => project.runs.length > 0)
   const visible = expandedProjects ? withRuns : withRuns.slice(0, DEFAULT_PROJECTS)
   const hiddenProjects = withRuns.length - visible.length
 
   const expandProjectRuns = (project: string) => {
+    focusRunsProject.current = project
     setExpandedRuns((prev) => {
       const next = new Set(prev)
       next.add(project)
@@ -350,67 +380,100 @@ function FinishedRunsCard(
     })
   }
 
+  useEffect(() => {
+    const project = focusRunsProject.current
+    if (!project || !expandedRuns.has(project)) return
+    focusRunsProject.current = null
+    const group = [
+      ...listRef.current?.querySelectorAll<HTMLElement>(`[data-e2e="day-runs-group"]`) ?? [],
+    ]
+      .find((el) => el.dataset.project === project)
+    group?.querySelectorAll<HTMLElement>(`[data-e2e="day-run-link"]`)[DEFAULT_RUNS_PER_PROJECT]
+      ?.focus()
+  }, [expandedRuns])
+
+  useEffect(() => {
+    if (!expandedProjects || !focusMoreProjects.current) return
+    focusMoreProjects.current = false
+    listRef.current?.querySelectorAll<HTMLElement>(`[data-e2e="day-runs-group"]`)[DEFAULT_PROJECTS]
+      ?.querySelector<HTMLElement>(`[data-e2e="day-run-link"]`)
+      ?.focus()
+  }, [expandedProjects])
+
   return (
-    <WidgetCard
-      title={DAY_TEXT.runsTitle}
-      size="stat"
-      status="ready"
-      loadingLabel={DAY_TEXT.loading}
-      dataE2E="day-runs"
-    >
-      <div class="divide-y divide-subtle">
-        {visible.map((project) => {
-          const allShown = expandedRuns.has(project.project)
-          const shown = allShown ? project.runs : project.runs.slice(0, DEFAULT_RUNS_PER_PROJECT)
-          return (
-            <div key={project.project} class="py-3 first:pt-0 last:pb-0" data-e2e="day-runs-group">
-              <h3 class="mb-1 font-medium wrap-anywhere">{project.project}</h3>
-              <ul class="divide-y divide-subtle">
-                {shown.map((run) => (
-                  <RunRow key={run.id} run={run} runHref={runHref} navigate={navigate} />
-                ))}
-              </ul>
-              {!allShown && project.runs.length > DEFAULT_RUNS_PER_PROJECT
-                ? (
-                  <div class="pt-2">
-                    <Button
-                      variant="secondary"
-                      type="button"
-                      class={TOUCH_HEIGHT}
-                      onClick={() => expandProjectRuns(project.project)}
-                      data-e2e="day-runs-more"
-                    >
-                      {DAY_TEXT.showAllRuns(project.runs.length)}
-                    </Button>
-                  </div>
-                )
-                : null}
-            </div>
-          )
-        })}
-        {hiddenProjects > 0
-          ? (
-            <div class="pt-3">
-              <Button
-                variant="secondary"
-                type="button"
-                class={TOUCH_HEIGHT}
-                onClick={() => setExpandedProjects(true)}
-                data-e2e="day-runs-more-projects"
+    <div dir="ltr">
+      <WidgetCard
+        title={DAY_TEXT.runsTitle}
+        size="stat"
+        status="ready"
+        loadingLabel={DAY_TEXT.loading}
+        dataE2E="day-runs"
+      >
+        <div ref={listRef} class="divide-y divide-subtle">
+          {visible.map((project) => {
+            const allShown = expandedRuns.has(project.project)
+            const shown = allShown ? project.runs : project.runs.slice(0, DEFAULT_RUNS_PER_PROJECT)
+            return (
+              <div
+                key={project.project}
+                class="py-3 first:pt-0 last:pb-0"
+                data-e2e="day-runs-group"
+                data-project={project.project}
               >
-                {DAY_TEXT.showMoreRunProjects(hiddenProjects)}
-              </Button>
-            </div>
-          )
-          : null}
-      </div>
-    </WidgetCard>
+                <h3 class="mb-1 font-medium wrap-anywhere">
+                  <bdi>{project.project}</bdi>
+                </h3>
+                <ul class="divide-y divide-subtle">
+                  {shown.map((run) => (
+                    <RunRow key={run.id} run={run} runHref={runHref} navigate={navigate} />
+                  ))}
+                </ul>
+                {!allShown && project.runs.length > DEFAULT_RUNS_PER_PROJECT
+                  ? (
+                    <div class="pt-2">
+                      <Button
+                        variant="secondary"
+                        type="button"
+                        class={TOUCH_HEIGHT}
+                        onClick={() => expandProjectRuns(project.project)}
+                        data-e2e="day-runs-more"
+                      >
+                        {DAY_TEXT.showAllRuns(project.runs.length)}
+                      </Button>
+                    </div>
+                  )
+                  : null}
+              </div>
+            )
+          })}
+          {hiddenProjects > 0
+            ? (
+              <div class="pt-3">
+                <Button
+                  variant="secondary"
+                  type="button"
+                  class={TOUCH_HEIGHT}
+                  onClick={() => {
+                    focusMoreProjects.current = true
+                    setExpandedProjects(true)
+                  }}
+                  data-e2e="day-runs-more-projects"
+                >
+                  {DAY_TEXT.showMoreRunProjects(hiddenProjects)}
+                </Button>
+              </div>
+            )
+            : null}
+        </div>
+      </WidgetCard>
+    </div>
   )
 }
 
 /** One calendar day's structured digest page; see the module's comment. */
 export function DayScreen(props: DayScreenProps): JSX.Element {
   const {
+    scope,
     date,
     day,
     readAt,
@@ -453,40 +516,61 @@ export function DayScreen(props: DayScreenProps): JSX.Element {
   let body: JSX.Element
   if (invalidDate) {
     body = (
-      <Card data-e2e="day-invalid">
-        <EmptyState
-          inset
-          headingLevel={2}
-          title={DAY_TEXT.invalidTitle}
-          description={DAY_TEXT.invalidBody(date)}
-        />
-      </Card>
+      <p dir="ltr" class="wrap-anywhere text-muted" data-e2e="day-invalid">
+        {DAY_TEXT.invalidBody(date)}
+      </p>
     )
   } else if (day === null) {
     body = error !== null
-      ? <HistoryError dataE2E="day-error" message={DAY_TEXT.error} onRetry={onRetry} />
-      : <HistoryLoading dataE2E="day-loading" label={DAY_TEXT.loading} rows={4} />
+      ? (
+        <div dir="ltr">
+          <HistoryError dataE2E="day-error" message={DAY_TEXT.error} onRetry={onRetry} />
+        </div>
+      )
+      : (
+        <div dir="ltr">
+          <HistoryLoading dataE2E="day-loading" label={DAY_TEXT.loading} rows={4} />
+        </div>
+      )
   } else if (day.empty) {
     body = (
-      <div data-e2e="day-empty">
-        <Card>
-          <EmptyState
-            inset
-            headingLevel={2}
-            title={DAY_TEXT.emptyTitle(formatDay(day.date))}
-            description={DAY_TEXT.emptyBody}
-          />
-        </Card>
-      </div>
+      <Stack gap="lg">
+        {error !== null
+          ? (
+            <div dir="ltr">
+              <HistoryError dataE2E="day-error" message={DAY_TEXT.error} onRetry={onRetry} />
+            </div>
+          )
+          : null}
+        <div dir="ltr" data-e2e="day-empty">
+          <Card>
+            <EmptyState
+              inset
+              headingLevel={2}
+              title={DAY_TEXT.emptyTitle(formatDay(day.date))}
+              description={DAY_TEXT.emptyBody}
+            />
+          </Card>
+        </div>
+      </Stack>
     )
   } else {
     const hasRuns = day.projects.some((project) => project.runs.length > 0)
     body = (
       <Stack gap="lg">
         {error !== null
-          ? <HistoryError dataE2E="day-error" message={DAY_TEXT.error} onRetry={onRetry} />
+          ? (
+            <div dir="ltr">
+              <HistoryError dataE2E="day-error" message={DAY_TEXT.error} onRetry={onRetry} />
+            </div>
+          )
           : null}
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2" data-e2e="day-top-row">
+        <div
+          class={day.providers.length > 0
+            ? `grid grid-cols-1 gap-4 lg:grid-cols-2`
+            : `grid grid-cols-1 gap-4`}
+          data-e2e="day-top-row"
+        >
           <SpendWidget day={day} />
           {day.providers.length > 0
             ? (
@@ -517,6 +601,7 @@ export function DayScreen(props: DayScreenProps): JSX.Element {
           titleDataE2E="day-title"
           navigate={navigate}
         />
+        {scope ? <DashboardGroups {...scope} /> : null}
         {day && readAt
           ? <OfflineCopy page={OfflinePage.Page} at={readAt} dataE2E="day-copy" />
           : null}

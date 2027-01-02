@@ -6,7 +6,7 @@ import { singleKeys } from "@platform/shortcuts.ts"
 import { DayScreen } from "@ui/day-screen.tsx"
 import { dayPath, runPath, SCREEN_PATHS } from "@ui/shell/progressive.tsx"
 import { engineDayStore as store } from "../state/engine-days.ts"
-import { nowGroup } from "../state/now-scope.ts"
+import { dashboardScope, nowGroup } from "../state/now-scope.ts"
 import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
 
@@ -30,6 +30,7 @@ export function DayView({ date }: { date: string }) {
   if (!operator) return <Redirect to={SCREEN_PATHS.home} replace />
   return (
     <DayScreen
+      scope={dashboardScope.value}
       date={date}
       day={store.page.value?.date === date ? store.page.value : null}
       readAt={store.readAt.value}
