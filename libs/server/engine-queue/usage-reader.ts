@@ -113,7 +113,7 @@ export interface UsageStore {
   accounts(): Promise<UsageAccount[]>
   /** When `account`'s stored reading was taken, by a run or here, or `null`. */
   readAt(account: string): Promise<Date | null>
-  /** Stores `reading` as `account`'s (`saveUsage`, which keeps a window the reading lacks). */
+  /** Stores `reading` as `account`'s (`saveProviderUsage`, which keeps a window the reading lacks). */
   save(account: string, reading: UsageReading, readAt: Date, previous?: Date | null): Promise<void>
 }
 

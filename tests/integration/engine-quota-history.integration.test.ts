@@ -1328,3 +1328,69 @@ Deno.test(`#36 Claude confirmation isolates groups and shared aliases`, () =>
       [[`claude-b`], [[75, false]]],
     ])
   }))
+
+Deno.test(`#36 shared Claude alias duplicate confirmation updates usage and keeps one refill row`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude-a`, null, Provider.Claude)
+    await offer(sql, `claude-b`, `claude-a`, Provider.Claude)
+    const store = usageStore(sql)
+    await saveUsage(sql, `claude-a`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    await saveUsage(sql, `claude-b`, weekly(80, RESET), NOW, QuotaSource.Ping)
+
+    await store.save(`claude-a`, weekly(20, RESET), minutes(1))
+    await store.save(`claude-b`, weekly(20, RESET), minutes(2))
+
+    expect(await sql`SELECT account, weekly, read_at FROM engine_usage ORDER BY account`).toEqual([
+      { account: `claude-a`, weekly: 20, read_at: minutes(1) },
+      { account: `claude-b`, weekly: 20, read_at: minutes(2) },
+    ])
+    expect(
+      (await rows(sql)).map((r) => [r.percent, r.firstAt, r.lastAt, r.refill]),
+    ).toEqual([
+      [80, NOW, NOW, false],
+      [20, minutes(1), minutes(2), true],
+    ])
+  }))
+
+Deno.test(`#36 shared Claude alias higher reading after refill updates usage with an ordinary row`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude-a`, null, Provider.Claude)
+    await offer(sql, `claude-b`, `claude-a`, Provider.Claude)
+    const store = usageStore(sql)
+    await saveUsage(sql, `claude-a`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    await saveUsage(sql, `claude-b`, weekly(80, RESET), NOW, QuotaSource.Ping)
+
+    await store.save(`claude-a`, weekly(20, RESET), minutes(1))
+    await store.save(`claude-b`, weekly(25, RESET), minutes(2))
+
+    expect(await sql`SELECT account, weekly, read_at FROM engine_usage ORDER BY account`).toEqual([
+      { account: `claude-a`, weekly: 20, read_at: minutes(1) },
+      { account: `claude-b`, weekly: 25, read_at: minutes(2) },
+    ])
+    expect(
+      (await rows(sql)).map((r) => [r.percent, r.firstAt, r.lastAt, r.refill]),
+    ).toEqual([
+      [80, NOW, NOW, false],
+      [20, minutes(1), minutes(1), true],
+      [25, minutes(2), minutes(2), false],
+    ])
+  }))
+
+Deno.test(`#36 concurrent shared Claude alias confirmations write only one refill row`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `claude-a`, null, Provider.Claude)
+    await offer(sql, `claude-b`, `claude-a`, Provider.Claude)
+    const store = usageStore(sql)
+    await saveUsage(sql, `claude-a`, weekly(80, RESET), NOW, QuotaSource.Ping)
+    await saveUsage(sql, `claude-b`, weekly(80, RESET), NOW, QuotaSource.Ping)
+
+    await Promise.all([
+      store.save(`claude-a`, weekly(20, RESET), minutes(1)),
+      store.save(`claude-b`, weekly(20, RESET), minutes(1)),
+    ])
+
+    const refillRows = (await rows(sql)).filter((r) => r.refill)
+    expect(refillRows.map((r) => [r.percent, r.firstAt, r.lastAt, r.refill])).toEqual([
+      [20, minutes(1), minutes(1), true],
+    ])
+  }))

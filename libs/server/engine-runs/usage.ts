@@ -7,7 +7,13 @@
 import type postgres from "postgres"
 import type { Provider } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { QUOTA_POOL_ALL, QuotaSource, recordQuota, refillBlocks } from "./quota-history.ts"
+import {
+  latestQuotaLocked,
+  QUOTA_POOL_ALL,
+  QuotaSource,
+  recordQuota,
+  refillBlocks,
+} from "./quota-history.ts"
 
 /** One window of a reading: percent used, and when it resets, `null` when the source says not. */
 export interface UsageWindow {
@@ -106,9 +112,21 @@ export async function saveUsage(
   previous?: Date | null,
   dated = true,
   clearSession = refillStartedAt !== undefined,
+  historyRefill = refillStartedAt !== undefined,
 ): Promise<boolean> {
   const write = (tx: postgres.TransactionSql) =>
-    writeUsage(tx, account, reading, at, source, refillStartedAt, previous, dated, clearSession)
+    writeUsage(
+      tx,
+      account,
+      reading,
+      at,
+      source,
+      refillStartedAt,
+      previous,
+      dated,
+      clearSession,
+      historyRefill,
+    )
   return await (`savepoint` in sql ? sql.savepoint(write) : sql.begin(write)) as boolean
 }
 
@@ -123,6 +141,7 @@ async function writeUsage(
   previous?: Date | null,
   dated = true,
   clearSession = refillStartedAt !== undefined,
+  historyRefill = refillStartedAt !== undefined,
 ): Promise<boolean> {
   if (!dated && source === QuotaSource.HostFiles) return false
   const { session, weekly } = reading
@@ -183,7 +202,7 @@ async function writeUsage(
         resetsAt: weekly.resetsAt,
         at,
         source,
-        refill: refillStartedAt !== undefined,
+        refill: historyRefill,
       })
       if (!accepted) {
         await sql.rollback()
@@ -248,14 +267,7 @@ export async function saveProviderUsage(
       identity = row
     }
 
-    if (await saveUsage(tx, account, reading, at, source, undefined, options.previous)) {
-      return true
-    }
-
-    if (options.allowRefill === false) return false
-    const weekly = reading.weekly
-    if (!weekly || weekly.resetsAt === null || weekly.resetsAt <= at) return false
-
+    // Lock engine_account_holds before ordinary saveUsage locks engine_usage, matching holdStore.lift.
     const [held] = await tx`
       SELECT 1 FROM engine_account_holds h
       JOIN engine_accounts a ON a.account = h.account
@@ -264,9 +276,17 @@ export async function saveProviderUsage(
         AND h.until > ${at}
       FOR SHARE OF h
       LIMIT 1`
+
+    if (await saveUsage(tx, account, reading, at, source, undefined, options.previous)) {
+      return true
+    }
+
+    if (options.allowRefill === false) return false
+    const weekly = reading.weekly
+    if (!weekly || weekly.resetsAt === null || weekly.resetsAt <= at) return false
     if (held) return false
 
-    // Lock engine_usage before reading engine_quota_history (and QUOTA_LOCK inside saveUsage).
+    // Lock engine_usage before taking QUOTA_LOCK inside latestQuotaLocked / saveUsage.
     const [current] = await tx<{
       weekly: number
       weeklyResetsAt: Date | null
@@ -278,33 +298,37 @@ export async function saveProviderUsage(
       FOR UPDATE`
     if (current && current.readAt.getTime() >= at.getTime()) return false
 
+    const latest = await latestQuotaLocked(
+      tx,
+      identity.provider,
+      identity.subscription,
+      QUOTA_POOL_ALL,
+    )
+    if (latest && latest.lastAt.getTime() >= at.getTime()) return false
+
     const resetMs = weekly.resetsAt.getTime()
     const usageDrop = current !== undefined &&
       current.weeklyResetsAt !== null &&
       current.weeklyResetsAt.getTime() === resetMs &&
       current.weekly > weekly.percent
-    let historyDrop = false
-    if (!usageDrop) {
-      const [latest] = await tx<{
-        percent: number
-        resetsAt: Date | null
-        lastAt: Date
-      }[]>`
-        SELECT percent, resets_at AS "resetsAt", last_at AS "lastAt"
-        FROM engine_quota_history
-        WHERE provider = ${identity.provider}
-          AND subscription = ${identity.subscription}
-          AND pool = ${QUOTA_POOL_ALL}
-        ORDER BY first_at DESC, tie_order DESC
-        LIMIT 1`
-      historyDrop = latest !== undefined &&
-        latest.resetsAt !== null &&
-        latest.resetsAt.getTime() === resetMs &&
-        latest.percent > weekly.percent &&
-        latest.lastAt.getTime() < at.getTime()
-    }
+    const sameHistoryReset = latest !== undefined &&
+      latest.resetsAt !== null &&
+      latest.resetsAt.getTime() === resetMs
+    const historyDrop = sameHistoryReset && latest.percent > weekly.percent
     if (!usageDrop && !historyDrop) return false
+    const historyRefill = !(sameHistoryReset && latest.percent <= weekly.percent)
 
-    return await saveUsage(tx, account, reading, at, source, at, undefined, true, false)
+    return await saveUsage(
+      tx,
+      account,
+      reading,
+      at,
+      source,
+      at,
+      undefined,
+      true,
+      false,
+      historyRefill,
+    )
   })
 }

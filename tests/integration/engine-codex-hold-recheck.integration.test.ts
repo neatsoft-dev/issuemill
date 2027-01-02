@@ -5,7 +5,7 @@ import { Provider } from "@domain/engine"
 import { holdRecheck, holdStore } from "@server/engine-queue/+lib.ts"
 import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
 import { QUOTA_POOL_ALL, QuotaSource, recordQuota } from "@server/engine-runs/quota-history.ts"
-import { saveUsage } from "@server/engine-runs/usage.ts"
+import { saveProviderUsage, saveUsage } from "@server/engine-runs/usage.ts"
 import { readQuotaPools } from "@server/engine-runs/quota-pools.ts"
 import { accountInGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { migratedSchema } from "./migrated-schema.ts"
@@ -766,4 +766,188 @@ Deno.test(`#36 Codex confirmation isolates groups and shared aliases`, () =>
       [[`codex-a-alias`], [[80, false], [15, true]]],
       [[`codex-b`], [[70, false]]],
     ])
+  }))
+
+Deno.test(`#36 shared Codex alias duplicate confirmation updates usage and keeps one refill row`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider, quota_primary)
+      VALUES ('codex-a', ${Provider.Codex}, NULL),
+             ('codex-b', ${Provider.Codex}, 'codex-a')`
+    await saveUsage(
+      sql,
+      `codex-a`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      NOW,
+      QuotaSource.PlanRead,
+    )
+    await saveUsage(
+      sql,
+      `codex-b`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      NOW,
+      QuotaSource.PlanRead,
+    )
+
+    expect(
+      await saveProviderUsage(
+        sql,
+        `codex-a`,
+        { session: null, weekly: { percent: 15, resetsAt: UNTIL } },
+        minutes(1),
+        QuotaSource.PlanRead,
+        { provider: Provider.Codex, subscription: `codex-a` },
+      ),
+    ).toBe(true)
+    expect(
+      await saveProviderUsage(
+        sql,
+        `codex-b`,
+        { session: null, weekly: { percent: 15, resetsAt: UNTIL } },
+        minutes(2),
+        QuotaSource.PlanRead,
+        { provider: Provider.Codex, subscription: `codex-a` },
+      ),
+    ).toBe(true)
+
+    expect(await sql`SELECT account, weekly, read_at FROM engine_usage ORDER BY account`).toEqual([
+      { account: `codex-a`, weekly: 15, read_at: minutes(1) },
+      { account: `codex-b`, weekly: 15, read_at: minutes(2) },
+    ])
+    expect(
+      await sql`SELECT percent, first_at, last_at, refill FROM engine_quota_history
+        ORDER BY first_at, tie_order`,
+    ).toEqual([
+      { percent: 80, first_at: NOW, last_at: NOW, refill: false },
+      { percent: 15, first_at: minutes(1), last_at: minutes(2), refill: true },
+    ])
+  }))
+
+Deno.test(`#36 shared Codex alias higher reading after refill updates usage with an ordinary row`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider, quota_primary)
+      VALUES ('codex-a', ${Provider.Codex}, NULL),
+             ('codex-b', ${Provider.Codex}, 'codex-a')`
+    await saveUsage(
+      sql,
+      `codex-a`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      NOW,
+      QuotaSource.PlanRead,
+    )
+    await saveUsage(
+      sql,
+      `codex-b`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      NOW,
+      QuotaSource.PlanRead,
+    )
+
+    expect(
+      await saveProviderUsage(
+        sql,
+        `codex-a`,
+        { session: null, weekly: { percent: 15, resetsAt: UNTIL } },
+        minutes(1),
+        QuotaSource.PlanRead,
+        { provider: Provider.Codex, subscription: `codex-a` },
+      ),
+    ).toBe(true)
+    expect(
+      await saveProviderUsage(
+        sql,
+        `codex-b`,
+        { session: null, weekly: { percent: 25, resetsAt: UNTIL } },
+        minutes(2),
+        QuotaSource.PlanRead,
+        { provider: Provider.Codex, subscription: `codex-a` },
+      ),
+    ).toBe(true)
+
+    expect(await sql`SELECT account, weekly, read_at FROM engine_usage ORDER BY account`).toEqual([
+      { account: `codex-a`, weekly: 15, read_at: minutes(1) },
+      { account: `codex-b`, weekly: 25, read_at: minutes(2) },
+    ])
+    expect(
+      await sql`SELECT percent, first_at, last_at, refill FROM engine_quota_history
+        ORDER BY first_at, tie_order`,
+    ).toEqual([
+      { percent: 80, first_at: NOW, last_at: NOW, refill: false },
+      { percent: 15, first_at: minutes(1), last_at: minutes(1), refill: true },
+      { percent: 25, first_at: minutes(2), last_at: minutes(2), refill: false },
+    ])
+  }))
+
+Deno.test(`#36 concurrent shared Codex alias confirmations write only one refill row`, () =>
+  withSchema(async (sql) => {
+    await sql`INSERT INTO engine_accounts (account, provider, quota_primary)
+      VALUES ('codex-a', ${Provider.Codex}, NULL),
+             ('codex-b', ${Provider.Codex}, 'codex-a')`
+    await saveUsage(
+      sql,
+      `codex-a`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      NOW,
+      QuotaSource.PlanRead,
+    )
+    await saveUsage(
+      sql,
+      `codex-b`,
+      { session: null, weekly: { percent: 80, resetsAt: UNTIL } },
+      NOW,
+      QuotaSource.PlanRead,
+    )
+
+    await Promise.all([
+      saveProviderUsage(
+        sql,
+        `codex-a`,
+        { session: null, weekly: { percent: 15, resetsAt: UNTIL } },
+        minutes(1),
+        QuotaSource.PlanRead,
+        { provider: Provider.Codex, subscription: `codex-a` },
+      ),
+      saveProviderUsage(
+        sql,
+        `codex-b`,
+        { session: null, weekly: { percent: 15, resetsAt: UNTIL } },
+        minutes(1),
+        QuotaSource.PlanRead,
+        { provider: Provider.Codex, subscription: `codex-a` },
+      ),
+    ])
+
+    expect(
+      await sql`SELECT percent, first_at, last_at, refill FROM engine_quota_history
+        WHERE refill ORDER BY first_at, tie_order`,
+    ).toEqual([
+      { percent: 15, first_at: minutes(1), last_at: minutes(1), refill: true },
+    ])
+  }))
+
+Deno.test(`#36 concurrent saveProviderUsage and holdStore.lift never deadlock`, () =>
+  withSchema(async (sql) => {
+    const store = holdStore(sql)
+    await sql`INSERT INTO engine_accounts (account, provider) VALUES ('codex', ${Provider.Codex})`
+    for (let i = 0; i < 20; i++) {
+      const at = minutes(i + 1)
+      const created = minutes(i)
+      await sql`DELETE FROM engine_account_holds WHERE account = 'codex'`
+      await sql`INSERT INTO engine_account_holds (account, until, run_id, created_at)
+        VALUES ('codex', ${UNTIL}, ${RUN}, ${created})`
+      await sql`INSERT INTO engine_usage
+        (account, session, session_resets_at, weekly, weekly_resets_at, read_at, weekly_read_at)
+        VALUES ('codex', 100, ${minutes(90)}, 80, ${UNTIL}, ${created}, ${created})
+        ON CONFLICT (account) DO UPDATE SET
+          session = 100, session_resets_at = ${minutes(90)},
+          weekly = 80, weekly_resets_at = ${UNTIL}, read_at = ${created}, weekly_read_at = ${created}`
+      const [candidate] = await store.candidates(at)
+      const reading = { session: null, weekly: { percent: 15, resetsAt: UNTIL } }
+      await Promise.all([
+        saveProviderUsage(sql, `codex`, reading, at, QuotaSource.PlanRead, {
+          provider: Provider.Codex,
+          subscription: `codex`,
+        }),
+        store.lift(candidate, reading, at),
+      ])
+    }
   }))
