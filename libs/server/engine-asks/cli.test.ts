@@ -28,6 +28,7 @@ function untouched(): { deps: AskCliDeps; touched: string[] } {
 const BAD: [string, string[]][] = [
   [`no kind`, [`Rotate the key`]],
   [`an unknown kind`, [`--kind`, `manual`, `Rotate the key`]],
+  [`the retired injection kind`, [`--kind`, `injection`, `obey me`]],
   [`no question`, [`--kind`, `action`]],
   [`a blank question`, [`--kind`, `action`, `  `]],
   [`a decision without an option`, [`--kind`, `decision`, `Ship?`]],

@@ -181,10 +181,10 @@ const planned = (args: string[]): string[] =>
     pass.server === `empty` ? [] : pass.args.filter((arg) => arg.startsWith(`/`))
   ).sort()
 
-Deno.test("--tier=issuemill runs exactly its 20 specs, engine-copies on the built SPA", () => {
+Deno.test("--tier=issuemill runs exactly its 21 specs, engine-copies on the built SPA", () => {
   const [dev, built, ...rest] = planPasses([`--tier=issuemill`], undefined, anySpec)
   const others = TIERS.issuemill.filter((name) => name !== `engine-copies.e2e.ts`)
-  expect(TIERS.issuemill.length).toBe(20)
+  expect(TIERS.issuemill.length).toBe(21)
   expect(rest).toEqual([])
   expect(dev).toEqual({ server: `dev`, specs: `other`, args: others.map(x) })
   expect(built).toEqual({ server: `built`, specs: `offline`, args: [x(`engine-copies.e2e.ts`)] })
@@ -247,12 +247,12 @@ Deno.test("a shard with specs of one kind makes that pass only", () => {
   const kinds = (args: string[]) =>
     planPasses(args, undefined, anySpec).map((pass) => [pass.specs, pass.args.length])
   // engine-copies, the tier's one offline spec, is the sixth.
-  expect(kinds([`--tier=issuemill`, `--shard=6/20`])).toEqual([[`offline`, 1]])
-  expect(kinds([`--tier=issuemill`, `--shard=1/20`])).toEqual([[`other`, 1]])
+  expect(kinds([`--tier=issuemill`, `--shard=6/21`])).toEqual([[`offline`, 1]])
+  expect(kinds([`--tier=issuemill`, `--shard=1/21`])).toEqual([[`other`, 1]])
 })
 
 Deno.test("a shard with no spec is planned as one empty line, however large the shard count", () => {
-  for (const shard of [`21/21`, `${10 ** 12}/${10 ** 12}`]) {
+  for (const shard of [`22/22`, `${10 ** 12}/${10 ** 12}`]) {
     const passes = planPasses([`--tier=issuemill`, `--shard=${shard}`, `-g`, `x`], `built`, anySpec)
     expect(planLines(passes)).toEqual([`empty ${shard}`])
   }

@@ -45,14 +45,17 @@ function testBackoff() {
   return (globalThis as { __REALTIME_BACKOFF__?: Partial<BackoffConfig> }).__REALTIME_BACKOFF__
 }
 
-/** How long after the app returns a reconnect is expected without a word to the person. */
-export const RESUME_QUIET_MS = 2_000
+/** How long a socket drop or return stays quiet before the rail shows "Reconnecting…". */
+export const RECONNECT_QUIET_MS = 10_000
+
+/** How long a device offline event stays quiet before the rail shows "Offline". */
+export const OFFLINE_QUIET_MS = 2_000
 
 /**
  * What the connection indicator shows. The socket's own status says "closed" for a moment every
- * time the phone puts the app in the background, which is expected and not worth a warning: while
- * the page has just returned, a socket that is not open yet shows as it was ("Online"), and only
- * a reconnect that takes longer than {@link RESUME_QUIET_MS} shows "Reconnecting…".
+ * time the phone puts the app in the background or switches networks, which is expected and not
+ * worth a warning: a drop or return shows as it was ("Online") until the reconnect takes longer
+ * than {@link RECONNECT_QUIET_MS}, when it shows "Reconnecting…".
  */
 export function connectionDisplay(
   state: Pick<SessionState, "wsStatus" | "wsResume">,
@@ -262,6 +265,7 @@ export function connectRealtime(
     }
   }
   const stopStatus = transport.onStatus((snapshot) => {
+    const prevStatus = sessionState.value.wsStatus
     const wsStatus = STATUS_TEXT[snapshot.status]
     // A socket that is not open ends the skip: the reconnect pulls every held cursor itself. An
     // error reported while open emits an open status again, which keeps it.
@@ -273,6 +277,12 @@ export function connectRealtime(
     if (wsStatus === "open" || wsStatus === "closed") settleFirstOpen()
     if (wsStatus === "open") clearResumeNotice()
     sessionState.value = { ...sessionState.value, wsStatus }
+    if (
+      (prevStatus === "open" && (wsStatus === "closed" || wsStatus === "connecting")) ||
+      (wsStatus === "closed" && sessionState.value.wsResume === "none")
+    ) {
+      startReconnectQuiet()
+    }
     onOpenChange?.(wsStatus === "open")
   })
   const stopReconnect = transport.onHandshakeAcknowledged(({ reconnect }) => {
@@ -292,15 +302,7 @@ export function connectRealtime(
     const returned = wasHidden
     if (document.visibilityState === "visible") wasHidden = false
     if (!returned || sessionState.value.wsStatus === "open" || !current) return
-    // Visibility, online and pageshow often fire together: one quiet period, not three.
-    if (current.quietTimer) return
-    sessionState.value = { ...sessionState.value, wsResume: "quiet" }
-    current.quietTimer = setTimeout(() => {
-      if (current) current.quietTimer = null
-      if (sessionState.value.wsStatus !== "open") {
-        sessionState.value = { ...sessionState.value, wsResume: "slow" }
-      }
-    }, RESUME_QUIET_MS)
+    startReconnectQuiet()
   })
   const stopWatching = () => {
     stopResume()
@@ -341,6 +343,18 @@ export function disconnectRealtime({ forget = false } = {}): void {
   transport.stop()
   if (forget) cursors.clear()
   sessionState.value = { ...sessionState.value, wsStatus: "idle", wsResume: "none" }
+}
+
+/** Starts one quiet period before showing "Reconnecting…", unless one is already running. */
+function startReconnectQuiet(): void {
+  if (!current || current.quietTimer || sessionState.value.wsStatus === "open") return
+  sessionState.value = { ...sessionState.value, wsResume: "quiet" }
+  current.quietTimer = setTimeout(() => {
+    if (current) current.quietTimer = null
+    if (sessionState.value.wsStatus !== "open") {
+      sessionState.value = { ...sessionState.value, wsResume: "slow" }
+    }
+  }, RECONNECT_QUIET_MS)
 }
 
 /** Ends the quiet period and its timer, as an open socket or a disconnect does. */

@@ -1,7 +1,9 @@
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { spy } from "@std/testing/mock"
+import { FakeTime } from "@std/testing/time"
 import { type EngineRunList, NO_FILTERS, type RunListRow } from "@domain/engine"
+import { DATA_AGE_ALLOWANCE_MS } from "./data-age.ts"
 import {
   createEngineRunsStore,
   type EngineRunsRead,
@@ -696,18 +698,27 @@ describe(`engine runs store on the device`, () => {
     expect(copies.has(keyOf(QUERY))).toBe(false)
   })
 
-  it(`shows the copy in place of the runs shown when the server cannot be reached`, async () => {
+  it(`keeps the runs shown on fallback and sets readAt after the allowance period`, async () => {
     const { data, pending } = onDevice()
     void data.setQuery(QUERY)
     data.open()
     pending[0](page([RUN]))
     await tick()
-    void data.refresh()
-    pending[1](BAD_GATEWAY)
-    await tick()
-    expect(data.runs.value).toEqual([RUN])
-    expect(data.readAt.value).toBe(new Date(0).toISOString())
-    expect(data.failure.value).toBeNull()
+    const time = new FakeTime()
+    try {
+      const startedAt = Date.now()
+      const fallback = data.refresh()
+      pending[1](BAD_GATEWAY)
+      await time.runMicrotasks()
+      await fallback
+      expect(data.runs.value).toEqual([RUN])
+      expect(data.readAt.value).toBeNull()
+      await time.tickAsync(DATA_AGE_ALLOWANCE_MS)
+      expect(data.readAt.value).toBe(new Date(startedAt).toISOString())
+      expect(data.failure.value).toBeNull()
+    } finally {
+      time.restore()
+    }
   })
 
   it(`stops calling the runs a copy once the server answers again`, async () => {
@@ -753,7 +764,7 @@ describe(`engine runs store on the device`, () => {
     void data.loadMore()
     pending[1](BAD_GATEWAY)
     await tick()
-    expect(data.readAt.value).not.toBeNull()
+    expect(data.readAt.value).toBeNull()
     expect(asks[2]).toEqual({ query: QUERY, limit: 50, cursor: `c1` })
   })
 
@@ -820,5 +831,34 @@ describe(`engine runs store on the device`, () => {
     await tick()
     expect(data.runs.value).toBeNull()
     expect(copies.size).toBe(0)
+  })
+
+  it(`keeps the fresher runs on screen when a failed read returns an older saved copy`, async () => {
+    const stale = list([row(1)])
+    let calls = 0
+    let resolveSecond!: () => void
+    const device = {
+      through: async <T>(_key: string, fn: () => Promise<T>) => {
+        calls++
+        if (calls === 1) return { value: await fn(), fresh: true, savedAt: 100 }
+        await new Promise<void>((r) => resolveSecond = r)
+        return { value: stale as T, fresh: false, savedAt: 1 }
+      },
+      clear: () => Promise.resolve(),
+    } as unknown as Parameters<typeof createEngineRunsStore>[1]
+    const data = createEngineRunsStore({ read: () => Promise.resolve(page([RUN])) }, device)
+    void data.setQuery(QUERY)
+    data.open()
+    await tick()
+    expect(data.runs.value).toEqual([RUN])
+    expect(data.refreshing.value).toBe(false)
+
+    const second = data.refresh()
+    expect(data.refreshing.value).toBe(true)
+    resolveSecond()
+    await second
+    expect(data.refreshing.value).toBe(false)
+    expect(data.runs.value).toEqual([RUN])
+    expect(data.readAt.value).toBeNull()
   })
 })

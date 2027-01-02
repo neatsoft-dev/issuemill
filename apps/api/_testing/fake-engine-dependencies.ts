@@ -23,6 +23,7 @@ export function fakeEngineDependencies(
   return {
     addProject: missing(`addProject`),
     answer: missing(`answer`),
+    answerWeeklyIdea: missing(`answerWeeklyIdea`),
     messageRun: missing(`messageRun`),
     projectGroupOf: missing(`projectGroupOf`),
     requestTestPush: missing(`requestTestPush`),
@@ -48,6 +49,7 @@ export function fakeEngineDependencies(
     setWorkstationCpu: missing(`setWorkstationCpu`),
     stopRun: missing(`stopRun`),
     undoAnswer: missing(`undoAnswer`),
+    undoWeeklyIdea: missing(`undoWeeklyIdea`),
     ...over,
   }
 }

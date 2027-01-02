@@ -1,7 +1,7 @@
 /**
  * The dependency install of `infra/scripts/e2e-local.sh`: the real script and the `without-slot.sh`
  * it calls, copied into a temp folder with one spec, run with fake `deno`, `sleep`, `timeout`,
- * `curl` and `openssl` first on PATH, so nothing is downloaded and no server starts. The fake
+ * `curl`, `getent` and `openssl` first on PATH, so nothing is downloaded and no server starts. The fake
  * `deno install` does what the scenario names for that attempt: `ok`, `fail`, `stall` (stays until
  * its deadline kills it) or `term` (fails after sending the script SIGTERM). A fake server stays
  * until the script stops it.
@@ -76,6 +76,7 @@ if [ "$1" = build ] && [ "$2" != --help ]; then echo "$*" >> "$FAKE_DIR/builds.l
   sleep: FAKE_SLEEP,
   timeout: FAKE_TIMEOUT,
   curl: `#!/bin/sh\n`,
+  getent: `#!/bin/sh\n`,
   openssl: `#!/bin/sh\necho 0\n`,
 }
 

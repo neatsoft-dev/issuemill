@@ -71,6 +71,7 @@ import {
 } from "../../libs/domain/engine/machine-names.ts"
 import { issuemillRepo } from "../../libs/server/engine-settings/install.ts"
 import { CI_STEPS, neededSteps } from "./affected.ts"
+import { TIERS } from "./e2e-local-plan.ts"
 import { accountsFile } from "./engine-run.ts"
 import type { Git } from "./git-at.ts"
 import { POSTGRES_UPGRADE_NEEDED } from "./postgres-data.ts"
@@ -964,8 +965,21 @@ const Suite = Manual.and({
     ),
   }).array().or(`null`),
 })
-/** The run being waited on; `scopes` are the steps it was limited to, absent for the whole suite. */
-const Pending = Manual.and({ "base?": type(COMMIT), "scopes?": `string[]` })
+/**
+ * The run being waited on; `scopes` are the steps it was limited to, absent for the whole suite,
+ * and `tiers` the browser specs' tiers, absent for every spec.
+ */
+const Pending = Manual.and({
+  "base?": type(COMMIT),
+  "scopes?": `string[]`,
+  "tiers?": `string[]`,
+})
+/** What a run is limited to. */
+interface Scope {
+  base: string
+  scopes: string[]
+  tiers?: string[]
+}
 const Gate = type({
   hour: `number.integer`,
   last: type(COMMIT).or(`null`),
@@ -1167,44 +1181,54 @@ const gitIn = (deps: UpdateDeps): Git => async (args) => {
 }
 
 /**
- * The CI steps that the changes from `base` to `commit` need, or `null` when only the whole suite
- * is safe: git cannot tell, or the table of steps changed since the deployed commit, whose copy
- * this pass runs and CI's `check` would not agree with.
+ * The CI steps and tiers that the changes from `base` to `commit` need, or `null` when only the
+ * whole suite is safe: git cannot tell, or the table of steps or tiers changed since the deployed
+ * commit, whose copy this pass runs and CI's `check` would not agree with.
  */
 async function neededFor(
   deps: UpdateDeps,
   base: string | undefined,
   commit: string,
-): Promise<Set<string> | null> {
+): Promise<{ steps: Set<string>; tiers: Set<string> } | null> {
   const { deployed } = await deps.readState()
   if (!deployed) return null
-  const argv = [`git`, `diff`, `--quiet`, deployed, commit, `--`, `infra/scripts/affected.ts`]
+  const tables = [`infra/scripts/affected.ts`, `infra/scripts/e2e-local-plan.ts`]
+  const argv = [`git`, `diff`, `--quiet`, deployed, commit, `--`, ...tables]
   if (!(await deps.run(argv, DEADLINE_MS.git)).success) return null
-  const { steps, reason } = await neededSteps(base, gitIn(deps), commit)
-  return reason ? null : steps
+  const { reason, ...needed } = await neededSteps(base, gitIn(deps), commit)
+  return reason ? null : needed
 }
 
 /** What an hourly run of `commit` may be limited to, or `undefined` for the whole suite. */
-async function scopeFor(deps: UpdateDeps, gate: typeof Gate.infer, commit: string) {
+async function scopeFor(
+  deps: UpdateDeps,
+  gate: typeof Gate.infer,
+  commit: string,
+): Promise<Scope | undefined> {
   const base = gate.green
   if (!base) return
-  const steps = await neededFor(deps, base, commit)
-  if (!steps) return
+  const needed = await neededFor(deps, base, commit)
+  if (!needed) return
+  const { steps } = needed
   // Skipping an image step is safe only when the base's images are proven.
   if (gate.greenImages !== base) { for (const image of IMAGES) steps.add(image) }
   const all = Object.keys(CI_STEPS)
   const scopes = all.filter((step) => steps.has(step))
+  // Only `e2e-full` runs tiers.
+  const fewer = steps.has(`e2e-full`) && needed.tiers.size < Object.keys(TIERS).length
+  if (fewer) return { base, scopes, tiers: [...needed.tiers] }
   return scopes.length < all.length ? { base, scopes } : undefined
 }
 
-/** Whether the run's scopes hold every step its commit needs: main can move before a start. */
+/** Whether the run has every step and tier its commit needs: main can move before a start. */
 async function covers(deps: UpdateDeps, run: typeof Pending.infer & { scopes: string[] }) {
   const argv = [`git`, `cat-file`, `-e`, `${run.commit}^{commit}`]
   if (!(await deps.run(argv, DEADLINE_MS.git)).success) {
     await deps.run([`git`, `fetch`, `--quiet`, `origin`, `main`], DEADLINE_MS.fetch)
   }
-  const steps = await neededFor(deps, run.base, run.commit)
-  return steps !== null && [...steps].every((step) => run.scopes.includes(step))
+  const needed = await neededFor(deps, run.base, run.commit)
+  return needed !== null && [...needed.steps].every((step) => run.scopes.includes(step)) &&
+    [...needed.tiers].every((tier) => run.tiers?.includes(tier) ?? true)
 }
 
 /** Resume a queued run after a timeout. Only a complete, matching pipeline can advance green. */
@@ -1282,8 +1306,8 @@ async function finishSuite(
 /**
  * The timer and hotfix command hold the same lock. Remember both the last run and
  * last success so a red tip neither runs repeatedly nor erases a release candidate. A timer's run
- * is limited to the steps the changes need ({@link scopeFor}); a hotfix's never is. A limited run
- * whose commit needs more is cancelled for one whole run.
+ * is limited to the steps and tiers the changes need ({@link scopeFor}); a hotfix's never is. A
+ * limited run whose commit needs more is cancelled for one whole run.
  */
 export async function releaseTarget(
   deps: UpdateDeps,
@@ -1329,11 +1353,15 @@ export async function releaseTarget(
         await suiteRequest(`lookup`, ci, token, `repos/lookup/${issuemillRepo()}`),
       )
       if (repo instanceof type.errors) throw new Error(`browser repository lookup failed`)
-      const launch = async (scope?: { base: string; scopes: string[] }) => {
+      const launch = async (scope?: Scope) => {
         const body = JSON.stringify({
           branch: `main`,
           ...(scope && {
-            variables: { AFFECTED_BASE: scope.base, AFFECTED_SCOPES: scope.scopes.join(`,`) },
+            variables: {
+              AFFECTED_BASE: scope.base,
+              AFFECTED_SCOPES: scope.scopes.join(`,`),
+              ...(scope.tiers && { AFFECTED_TIERS: scope.tiers.join(`,`) }),
+            },
           }),
         })
         const run = Manual(
@@ -1359,7 +1387,9 @@ export async function releaseTarget(
         // A hotfix trusts only the whole suite, never the timer's limited run of its commit.
         const whole = hotfix && old.commit === commit
         if (old.scopes && (whole || !(await covers(deps, { ...old, scopes: old.scopes })))) {
-          deps.log(`pipeline ${old.number} is limited to too few steps: starting the whole suite`)
+          deps.log(
+            `pipeline ${old.number} is limited to too few steps or tiers: starting the whole suite`,
+          )
           await launch()
           // Best effort: left alone, its `check` fails and nothing waits on it.
           const path = `repos/${repo.id}/pipelines/${old.number}/cancel`

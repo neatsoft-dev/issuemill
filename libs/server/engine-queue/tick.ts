@@ -241,6 +241,8 @@ export interface TickDeps {
   sql: postgres.Sql
   github: GitHub
   now: () => Date
+  /** The dispatcher checks lease expiry as of the start of ended-run collection. */
+  expireAt?: Date
   /** The load signals the hold reads. */
   signals: LoadSignals
   /** What JSR and Woodpecker say about the conditions parked items wait on. */
@@ -258,6 +260,8 @@ export interface TickDeps {
    * the start writes included. Without it, a pass always keeps what it decided.
    */
   signal?: AbortSignal
+  /** Whether few GitHub REST requests are left, so a full gate sweep waits. */
+  restLow?(): boolean
 }
 
 /**
@@ -539,9 +543,10 @@ async function startWrites(
   now: Date,
   ready: ReadonlySet<string>,
   reviews: readonly ReviewAnswer[],
+  expireAt = now,
 ): Promise<string[]> {
   const lines = [
-    ...(await expireClaims(tx, now)).map((issue) => `lease expired: ${issue}`),
+    ...(await expireClaims(tx, expireAt)).map((issue) => `lease expired: ${issue}`),
     ...await applyAnswers(tx, now, ready),
     ...await applyReviewAnswers(tx, now, reviews),
     ...await applyDone(tx, now, ready),
@@ -602,7 +607,7 @@ async function startReads(
  * race as it writes nothing. A `dry` pass runs both in one transaction and rolls it back.
  */
 async function startPass(
-  sql: postgres.Sql,
+  { sql, expireAt }: TickDeps,
   now: Date,
   ready: ReadonlySet<string>,
   found: Parameters<typeof adoptGates>[1],
@@ -610,7 +615,9 @@ async function startPass(
   reviews: readonly ReviewAnswer[] = [],
 ): Promise<Start> {
   if (!dry) {
-    const lines = await sql.begin((tx) => startWrites(tx, now, ready, reviews)) as string[]
+    const lines = await sql.begin((tx) =>
+      startWrites(tx, now, ready, reviews, expireAt)
+    ) as string[]
     const read = await sql.begin(
       `ISOLATION LEVEL REPEATABLE READ READ ONLY`,
       (tx) => startReads(tx, now, found),
@@ -671,7 +678,7 @@ async function onePass(
     : await readyReviewAnswers(deps.sql, deps.github, now)
   lines.push(...reviews.lines)
   const run = async (): Promise<TickResult> => {
-    const start = await startPass(deps.sql, now, answers.ready, swept.found, dry, reviews.ready)
+    const start = await startPass(deps, now, answers.ready, swept.found, dry, reviews.ready)
     const { live, inputs, records, streaks, rows, versions, carry } = start
     ownStarts = inputs.ranking?.starts ? { ...inputs.ranking.starts } : null
     lines.push(...start.lines)

@@ -344,6 +344,10 @@
       "command": "deno run -N -E -R=./infra/envs --allow-run=deno ./infra/scripts/db-reset.ts",
       "description": "Drops, migrates and seeds a development database (ENV=dev only)"
     },
+    "db:schema": {
+      "command": "deno run --no-prompt -N -E -R -W --allow-run=git,deno,docker,podman ./infra/scripts/db-schema.ts",
+      "description": "Prints the database schema, or one table, view or function of it, without a database; --live renders one (docs/aggregates.md)"
+    },
     "db:seed": {
       "command": "deno run -N=$DB_HOST:$DB_PORT -E -R=./libs/server/blog/seed-posts ./infra/scripts/seed-data.ts",
       "description": "Adds the demo data and the development administrator"
@@ -584,7 +588,7 @@
       "description": "Preview unit tests that import changed source files locally, without type-checking"
     },
     "affected": {
-      "command": "deno run --no-prompt --allow-run=git --allow-env=AFFECTED_BASE,AFFECTED_SCOPES ./infra/scripts/affected.ts",
+      "command": "deno run --no-prompt --allow-run=git --allow-env=AFFECTED_BASE,AFFECTED_SCOPES,AFFECTED_TIERS ./infra/scripts/affected.ts",
       "description": "Prints which deployed parts a change since --base <commit> touches"
     },
     "test:runtime": {
@@ -625,7 +629,7 @@
     },
     "screens": {
       "command": "bash infra/scripts/heavy.sh deno run --allow-read --allow-run=bash infra/scripts/screen-walk.ts",
-      "description": "Screenshots of one route in English and Arabic, light and dark, at 390, 360 and 1440 px, on a stack of its own, in a heavy.sh slot when the machine has one"
+      "description": "Screenshots of one route in English and Arabic, light and dark, at 390, 360 and 1440 px, on a stack of its own, in a heavy.sh slot when the machine has one. --once saves one, --with <spec> runs a spec on the same stack"
     },
     "test:runtimes": {
       "command": "bash tests/runtimes/smoke.sh",

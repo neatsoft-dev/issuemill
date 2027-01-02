@@ -175,14 +175,21 @@ it(`keeps the last 100 engine copies together and leaves other lists readable of
     using _clock = stub(Date, `now`, () => ++now)
     const reads = browserStorage.openReads(7)
     const keys = READ_KEYS
-    const other = [keys.groups, keys.profile, keys.engineProjects(null), keys.engineDigests]
+    const other = [
+      keys.groups,
+      keys.profile,
+      keys.engineProjects(null),
+      keys.engineDigests,
+      keys.engineWeeklyList,
+    ]
     const oldest = [keys.engineRun(`old`), keys.engineChat(`old`)]
     const newest = [
       keys.engineRuns(`filtered`),
       keys.engineChats(null),
       keys.engineDigest(`today`),
+      keys.engineWeekly(`week`),
       keys.engineSpend(`from`, `to`),
-      ...Array.from({ length: 95 }, (_, i) => keys.engineRun(String(i))),
+      ...Array.from({ length: 94 }, (_, i) => keys.engineRun(String(i))),
       keys.engineChat(`new`),
     ]
     for (const key of [...other, ...oldest, ...newest]) await reads.set(key, key)

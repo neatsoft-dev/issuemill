@@ -1,8 +1,8 @@
 /**
- * The screen walk (`deno task screens`): one route of the SPA or the admin app saved as screenshots
- * in English and Arabic, light and dark, at every width of {@link WIDTHS}, so looking at a screen
- * needs no spec of its own. `infra/scripts/screen-walk.ts` parses the arguments with
- * {@link parseWalkArgs} and hands the result to `e2e/screen-walk.e2e.ts` in {@link WALK_ENV}.
+ * The screen walk (`deno task screens`): one route of the SPA or the admin app saved as the
+ * screenshots {@link walkShots} lists, so looking at a screen needs no spec of its own.
+ * `infra/scripts/screen-walk.ts` parses the arguments with {@link parseWalkArgs} and hands the
+ * result to `e2e/screen-walk.e2e.ts` in {@link WALK_ENV}.
  */
 
 /** Who looks at the route: nobody signed in, a new account, operator or administrator. */
@@ -19,6 +19,10 @@ export interface Walk {
   setup?: keyof typeof SETUPS
   app: WalkApp
   role: WalkRole
+  /** Save one phone screenshot instead of all of them (`--once`), for a busy machine. */
+  once?: boolean
+  /** An app spec to run on the walk's stack (`--with`), such as `e2e/notes.e2e.ts:42`. */
+  spec?: string
   /** The absolute folder the screenshots go to. */
   out: string
 }
@@ -44,14 +48,17 @@ export const SETUPS = {
 } as const
 
 export const WALK_USAGE =
-  `Usage: deno task screens <route> [--admin] [--as guest|user|operator|admin]
-       deno task screens --setup chat-failed [--as admin]
+  `Usage: deno task screens <route> [--admin] [--as guest|user|operator|admin] [--once] [--with <spec>]
+       deno task screens --setup chat-failed [--as admin] [--once] [--with <spec>]
   <route>   the path to open, such as /notes
   --admin   open it in the admin app; the default role is then operator
   --as      who is signed in: guest (nobody), user (the SPA's default), operator or admin
             (an administrator, who sees /chat's question form)
   --setup   instead of a route: seeds data first and opens the route it returns; one of
-            ${Object.keys(SETUPS).join(`, `)}. Its role is the default for --as`
+            ${Object.keys(SETUPS).join(`, `)}. Its role is the default for --as
+  --once    save one screenshot (English, light, 390 px) instead of twelve
+  --with    also run one app spec on the same stack, such as e2e/notes.e2e.ts or
+            e2e/notes.e2e.ts:42`
 
 const ROLES: WalkRole[] = [`guest`, `user`, `operator`, `admin`]
 
@@ -66,10 +73,19 @@ export function parseWalkArgs(args: string[], root: string, now: Date): Walk {
   let app: WalkApp = `spa`
   let role: WalkRole | undefined
   let setup: keyof typeof SETUPS | undefined
+  let once: true | undefined
+  let spec: string | undefined
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     if (arg === `--admin`) app = `admin`
-    else if (arg === `--as`) {
+    else if (arg === `--once`) once = true
+    else if (arg === `--with`) {
+      const value = args[++i] ?? ``
+      if (spec || !/^e2e\/[\w-]+\.e2e\.ts(:\d+)?$/.test(value)) {
+        fail(`--with takes one app spec, such as e2e/notes.e2e.ts`)
+      }
+      spec = value
+    } else if (arg === `--as`) {
       const value = args[++i]
       if (!ROLES.includes(value as WalkRole)) fail(`--as takes guest, user, operator or admin`)
       role = value as WalkRole
@@ -93,7 +109,14 @@ export function parseWalkArgs(args: string[], root: string, now: Date): Walk {
   }
   role ??= app === `admin` ? `operator` : `user`
   if (app === `admin` && role === `user`) fail(`the admin app lets only an operator in`)
-  return { route, setup, app, role, out: walkFolder(root, app, route || setup!, now) }
+  return { route, setup, app, role, once, spec, out: walkFolder(root, app, route || setup!, now) }
+}
+
+/** The languages, themes and widths a walk saves: all of them, or one phone screenshot. */
+export function walkShots(walk: Walk) {
+  return walk.once
+    ? { languages: LANGUAGES.slice(0, 1), themes: THEMES.slice(0, 1), widths: WIDTHS.slice(0, 1) }
+    : { languages: LANGUAGES, themes: THEMES, widths: WIDTHS }
 }
 
 /** `<root>/<app>-<route as a slug>-<UTC time>`: `spa-notes-20261201T101500Z`. */

@@ -32,7 +32,7 @@ function answerPrs(run: PushedRun): string[] {
  * One text field of a run's answer, read on its own as the old engine does, so a bad field never
  * drops a good one; null when it is missing or no string.
  */
-function answerText(run: PushedRun, key: `alert` | `injection` | `good_news`): string | null {
+function answerText(run: PushedRun, key: `alert` | `good_news`): string | null {
   const text = Text(run.result?.[key])
   return text instanceof type.errors ? null : text
 }
@@ -51,14 +51,13 @@ export function runLines(run: PushedRun): string[] {
 const said = (text: string | null | undefined): text is string => !!text?.trim()
 
 /**
- * The pushes an ended run's answer asks for: urgent for `alert` and for a reported injection
- * (naming only the run, never the injected text), good news for `good_news`. An answer without
- * those fields asks for none; a field not of its type, or blank, asks for none of its own.
+ * The pushes an ended run's answer asks for: urgent for `alert`, good news for `good_news`. An
+ * answer without those fields asks for none; a field not of its type, or blank, asks for none of
+ * its own.
  */
 export function answerPushes(run: PushedRun): Push[] {
   const fields = {
     alert: answerText(run, `alert`),
-    injection: answerText(run, `injection`),
     good_news: answerText(run, `good_news`),
   }
   const lines = runLines(run)
@@ -68,13 +67,6 @@ export function answerPushes(run: PushedRun): Push[] {
       kind: PushKind.Urgent,
       title: `${run.name}: alert`,
       body: [fields.alert, ...lines].join(`\n`),
-    })
-  }
-  if (said(fields.injection)) {
-    pushes.push({
-      kind: PushKind.Urgent,
-      title: `${run.name}: injection reported`,
-      body: [`Read it on the machine: deno task engine:run status ${run.id}`, ...lines].join(`\n`),
     })
   }
   if (said(fields.good_news)) {

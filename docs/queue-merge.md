@@ -166,13 +166,14 @@ merge unread. Every merge still has its own fresh read right before it.
 Each lane first settles every PR that its snapshot or a lead record decides, then handles the others
 one by one, while the next two PRs' reads are already in flight. The dispatcher normally stops
 reading new candidates after 30 seconds and starting individual actions after 40 seconds; past 40
-seconds it still logs the PRs a push hold covers, which cost no read. It
-finishes each action and its close-out. The limits count up to ten seconds of snapshot preparation
-so a slow GitHub response still leaves time to act. The log includes the full elapsed time, a line
-with the batch reads and each lane's time, PR count and single PR reads, and how many PRs are left
-for another pass, split into those not inspected and those waiting for a turn. The dispatcher puts
-those unchanged heads ahead of new arrivals next time. A restart rebuilds this order from the live
-queue.
+seconds it still logs the PRs a push hold covers, which cost no read. It finishes each action and
+its close-out. The limits count up to ten seconds of snapshot preparation so a slow GitHub response
+still leaves time to act. The log includes the full elapsed time, a line with the batch reads and
+each lane's time, PR count and single PR reads, and how many PRs are left for another pass, split
+into those not inspected and those waiting for a turn. The dispatcher puts those unchanged heads
+ahead of new arrivals next time, the ones not inspected first, and [continues at
+once](queue-dispatch.md#when-a-pass-runs) when some were not inspected. A restart rebuilds this
+order from the live queue.
 
 The first row that applies decides. Each repository's PRs run as one lane, in rank order, and up
 to 8 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
@@ -334,8 +335,8 @@ a PR stops, the engine starts a stuck lead run once per head. It reads the fix i
 its own `tick_red_mains` row
 ([below](queue-main.md#a-red-main-of-a-live-project)).
 A PR counts as the fix when its own item is the fix issue,
-when it closes the fix issue among several issues of its repository, or when the fix issue's stored
-merge entries name it, since one PR can fix both its own issue and the
+when it closes or says `Refs #n` for the fix issue among its repository's issues, or when the fix
+issue's stored merge entries name it, since one PR can fix both its own issue and the
 red main, or when the fix issue waits directly on the PR or its item (`waits_on`). A direct wait
 on a same-repository issue whose merge entries name the PR also counts, even if the PR closes
 nothing. The engine never follows a second wait. A run that found an existing PR fixing

@@ -241,9 +241,9 @@ export const MANUAL_ONLY = `manual merge only`
 /** A gate-passed PR the dispatcher may merge. */
 export interface MergeCandidate extends GatePassed {
   /**
-   * Whether its item or one of its {@link GatePassed.closes} is the fix issue of its
-   * repository's red main, or that issue's row names it in its stored merge entries or waits on it
-   * or on its item.
+   * Whether its item or one of its {@link GatePassed.closes} or {@link GatePassed.refs} is the fix
+   * issue of its repository's red main, or that issue's row names it in its stored merge entries
+   * or waits on it or on its item.
    */
   fixesRedMain: boolean
   /** The fix issue of its repository's red main, `owner/repo#n`, or `null` when none is known. */
@@ -313,10 +313,11 @@ export function mergeCandidates(
       const redFix = own.find((main) => main.repo === repo)?.issue ?? null
       return {
         ...pr,
-        // Two items can name one PR; the fix issue's own entry lets it through, as does its wait
-        // on the PR or on the item the PR is built for: a fix issue that waits on the PR that
-        // fixes main would deadlock otherwise. One level only.
-        fixesRedMain: redFix === pr.item || (redFix !== null && pr.closes?.includes(redFix)) ||
+        // Two items can name one PR; the fix issue's own entry, a `Refs` or closing reference to
+        // it, or its wait on the PR or on the item the PR is built for lets it through: a fix
+        // issue that waits on the PR that fixes main would deadlock otherwise. One level only.
+        fixesRedMain: redFix === pr.item ||
+          (redFix !== null && Boolean(pr.closes?.includes(redFix) || pr.refs?.includes(redFix))) ||
           rows.some((row) => row.issue === redFix && (names(pr, row) || waitsOn(pr, row))),
         redFix,
         builtFor: builtFor(pr),
@@ -2803,6 +2804,19 @@ const redFixFirst = (a: MergeCandidate, b: MergeCandidate) =>
 const gateOrder = (a: MergeCandidate, b: MergeCandidate) =>
   redFixFirst(a, b) || a.passedAt.localeCompare(b.passedAt)
 
+/** What a {@link mergeGreen} looked at, for the job that continues it. */
+export interface MergeLook {
+  /** The PRs it answered, those that then wait for a turn included. */
+  inspected: string[]
+  /** The PRs its time limit or a stop left without an answer. */
+  uninspected: string[]
+  /** Whether it counted a failed try, whose limit expects the time of a pass between two tries. */
+  counted: boolean
+}
+
+/** The failed tries that a second look at once would use up. */
+const COUNTED_TRIES: readonly RedAct[] = [RedAct.MergeFailed, RedAct.PipelineUnread]
+
 /**
  * Acts on `candidates` after the tick has committed: each repository's PRs one after another as
  * one lane, up to {@link MERGE_LANES} lanes at once. A pass without one reads
@@ -2826,12 +2840,13 @@ const gateOrder = (a: MergeCandidate, b: MergeCandidate) =>
  * `BEHIND` get their base merge after their lane's merges, as many as CI has room for
  * ({@link fullCiPace}), and those that are only `BEHIND` one at a time ({@link updateTurn}). With `deps.updates`, a base merge starts off the pass ({@link offPass}): the
  * pass does not wait for it and logs `pass took <s> s over <n> PR(s)` last, and a later pass leaves
- * that PR alone until its merge ended. Never throws.
+ * that PR alone until its merge ended. Answers what it looked at. Never throws.
  */
 export async function mergeGreen(
   candidates: readonly MergeCandidate[],
   ports: MergeDeps,
-): Promise<void> {
+): Promise<MergeLook> {
+  const look: MergeLook = { inspected: [], uninspected: [], counted: false }
   const began = ports.now()
   const seconds = (from: number) => ((ports.now().getTime() - from) / 1000).toFixed(1)
   const singleReads = new Map<string, number>()
@@ -2901,6 +2916,13 @@ export async function mergeGreen(
         return early ?? readView(ref)
       },
     },
+    redHeads: {
+      ...ports.redHeads,
+      tally(pr, head, act) {
+        look.counted ||= COUNTED_TRIES.includes(act)
+        return ports.redHeads.tally(pr, head, act)
+      },
+    },
     merged: new Set(),
     snapshots: new Map(),
     async pace(ref, required) {
@@ -2943,11 +2965,11 @@ export async function mergeGreen(
   for (const [ref, head] of deferred) {
     if (inScope(ref) && active.get(ref) !== head) deferred.delete(ref)
   }
-  if (open.length === 0) return
+  if (open.length === 0) return look
   const refused = await guard(deps)
   if (refused) {
     deps.log(oneLine(`${SOURCE}: refused ${open.length} PR(s): ${refused}`))
-    return
+    return look
   }
   // Prefetch only heads no live lead run holds. settlePull checks ownership again before using it.
   const refs: string[] = []
@@ -3057,8 +3079,15 @@ export async function mergeGreen(
     const remaining = new Set(open)
     const answered = new Set<MergeCandidate>()
     const yieldLane = () => {
-      for (const pr of remaining) deferred.set(pr.pr, pr.head)
-      inspected += [...remaining].filter((pr) => answered.has(pr)).length
+      const { uninspected = [], waiting = [] } = Object.groupBy(
+        remaining,
+        (pr) => answered.has(pr) ? `waiting` : `uninspected`,
+      )
+      // The next job looks first at the PRs this one never reached.
+      for (const pr of [...uninspected, ...waiting]) deferred.set(pr.pr, pr.head)
+      look.inspected.push(...open.filter((pr) => !uninspected.includes(pr)).map(({ pr }) => pr))
+      look.uninspected.push(...uninspected.map(({ pr }) => pr))
+      inspected += waiting.length
       left += remaining.size
     }
     const trial = open.some((pr) => pr.checks.mergeAll)
@@ -3271,6 +3300,7 @@ export async function mergeGreen(
         `inspected, ${inspected} inspected and waiting for a turn`,
     )
   }
+  return look
 }
 
 /** Why {@link settlePull} answered without acting, for {@link mergeGreen} to act on later. */

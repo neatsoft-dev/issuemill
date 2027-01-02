@@ -233,6 +233,10 @@ export default {
     "Le plafond d’exécutions principales a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.CEILING_INVALID":
     "Choisissez un nombre entier de 0 à 99 ; 0 signifie aucun plafond. Rien n’a été enregistré.",
+  "Reason.WEEKLY_IDEA_ANSWERED":
+    "Cette idée a déjà une autre réponse. Annulez-la d’abord. Rien n’a changé.",
+  "Reason.WEEKLY_IDEA_INVALID": "Approuvez ou ignorez une idée. Rien n’a changé.",
+  "Reason.WEEKLY_IDEA_NOT_FOUND": "Cette idée n’existe pas. Rien n’a changé.",
   "Reason.WORKSTATION_CPU_CHANGED": "Les budgets CPU ont changé. Rechargez avant d’enregistrer.",
   "Reason.WORKSTATION_CPU_INVALID":
     "Choisissez un mode CPU et des pourcentages supérieurs à 0 et inférieurs ou égaux à 100.",

@@ -53,7 +53,8 @@ Edit the topic that describes the change.
 - <a id="a-red-main-of-a-live-project"></a>**[A red main of a live project](queue-main.md)** Handle
   a failing main branch, Seed syncs and library upgrades.
   <a id="seed-syncs"></a>[Seed syncs](queue-main.md#seed-syncs) ·
-  <a id="library-upgrades"></a>[Library upgrades](queue-main.md#library-upgrades)
+  <a id="library-upgrades"></a>[Library upgrades](queue-main.md#library-upgrades) ·
+  [Linked libraries](queue-main.md#linked-libraries)
 - <a id="trouble-pushes"></a>**[Trouble pushes](queue-pushes.md)** Send alerts about trouble,
   progress and stalls.
   <a id="milestone-pushes"></a>[Milestone pushes](queue-pushes.md#milestone-pushes) ·

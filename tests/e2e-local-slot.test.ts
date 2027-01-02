@@ -1,8 +1,9 @@
 /**
  * What a killed `infra/scripts/e2e-local.sh` leaves behind: a free lock slot (the lock `heavy.sh`
  * holds), and containers the next run removes; and how a run starts its databases: their data in
- * bounded memory, removed when one never gets ready. The real script, copied into a temp folder, runs
- * with fake `deno`, `podman`, `curl` and `openssl` first on PATH, so no container, server or port
+ * bounded memory, removed when one never gets ready. Also which container tool a run picks, and that
+ * it stops before starting anything where `app.localhost` does not resolve. The real script, copied into a temp folder, runs
+ * with fake `deno`, `podman`, `curl`, `getent` and `openssl` first on PATH, so no container, server or port
  * is made. Every fake server, and the process a fake `podman run --detach` leaves (as `conmon`
  * does), inherits its descriptors, stays at most 60 s and is killed when its test ends.
  */
@@ -37,7 +38,7 @@ esac
 // \`running\` and \`stopped\` name the containers there before the run; \`ps\` shows the stopped ones
 // only with \`--all\`, as the real one does.
 const FAKE_PODMAN = `#!/bin/sh
-echo "$*" >> "$FAKE_DIR/podman.log"
+echo "$*" >> "$FAKE_DIR/\${0##*/}.log"
 case "$1" in
   build) if [ "$2" = --help ]; then echo "$FAKE_BUILD_HELP"; fi ;;
   ps)
@@ -58,6 +59,7 @@ const FAKES = {
   deno: FAKE_DENO,
   podman: FAKE_PODMAN,
   curl: `#!/bin/sh\n`,
+  getent: `#!/bin/sh\n[ -z "$FAKE_NO_APP_HOST" ] || exit 2\n`,
   openssl: `#!/bin/sh\necho 0\n`,
 }
 
@@ -134,7 +136,7 @@ async function checkout() {
         args: [
           `-c`,
           `exec {fd}>>"$FAKE_DIR/lock"; flock -n "$fd" || exit 97
-          PATH="$FAKE_DIR/bin:$PATH" exec timeout --foreground --kill-after=10 60 \
+          PATH="$FAKE_DIR/bin:\${TOOLS:-$PATH}" exec timeout --foreground --kill-after=10 60 \
             bash "$1" >"$FAKE_DIR/out.log" 2>&1`,
           `_`,
           script,
@@ -212,8 +214,12 @@ Deno.test(`a killed e2e:local run frees its slot while its containers and server
   )
 })
 
-Deno.test(`a killed e2e:local run of the website's specs frees its slot`, async () => {
-  await killedRunFreesTheLock({ FAKE_PLAN: `pass site all` }, [...CONTAINERS, `website`])
+// The website's specs use 127.0.0.1, so they run where `app.localhost` does not resolve.
+Deno.test(`a killed e2e:local run of the website's specs, started without app.localhost, frees its slot`, async () => {
+  await killedRunFreesTheLock({ FAKE_PLAN: `pass site all`, FAKE_NO_APP_HOST: `1` }, [
+    ...CONTAINERS,
+    `website`,
+  ])
 })
 
 Deno.test(`a killed e2e:local run of an E2E_COMMAND frees its slot`, async () => {
@@ -312,6 +318,58 @@ for (const { title, removed, ...options } of ROWS) {
     expect(result).toMatchObject({ code: 0, removed, logged: removed })
   })
 }
+
+/** Runs the script where only the container tools in `installed` exist. */
+async function runWithTools(installed: string[], env: Record<string, string> = {}) {
+  const repo = await checkout()
+  try {
+    // Every real tool but the two container tools, which this machine may have.
+    await sh(
+      `mkdir "$1/tools"; IFS=:; for d in $PATH; do ln -s "$d"/* "$1/tools/" 2>/dev/null; done
+      find "$1/tools" "$1/bin" \\( -name podman -o -name docker \\) -delete`,
+      repo.dir,
+    )
+    for (const tool of installed) {
+      await Deno.writeTextFile(`${repo.dir}/bin/${tool}`, FAKE_PODMAN, { mode: 0o755 })
+    }
+    const { code } = await repo.start({
+      E2E_COMMAND: `true`,
+      TOOLS: `${repo.dir}/tools`,
+      ...env,
+    }).status
+    const used = []
+    for (const tool of installed) {
+      if (await sh(`[ -s "$1" ]`, `${repo.dir}/${tool}.log`)) used.push(tool)
+    }
+    return { code, used, out: await repo.read(`out.log`) }
+  } finally {
+    await repo.remove()
+  }
+}
+
+Deno.test(`e2e:local uses the container tool that is installed, and Podman when both are`, async () => {
+  expect(await runWithTools([`docker`])).toMatchObject({ code: 0, used: [`docker`] })
+  expect(await runWithTools([`podman`])).toMatchObject({ code: 0, used: [`podman`] })
+  expect(await runWithTools([`docker`, `podman`])).toMatchObject({ code: 0, used: [`podman`] })
+})
+
+Deno.test(`e2e:local uses the container tool CONTAINER_PROVIDER names when both are installed`, async () => {
+  expect(await runWithTools([`docker`, `podman`], { CONTAINER_PROVIDER: `docker` }))
+    .toMatchObject({ code: 0, used: [`docker`] })
+})
+
+Deno.test(`e2e:local without a container tool names both it can use`, async () => {
+  expect(await runWithTools([])).toMatchObject({
+    code: 1,
+    out: [`e2e:local needs podman or docker`],
+  })
+})
+
+Deno.test(`e2e:local starts nothing and prints the hosts line when app.localhost does not resolve`, async () => {
+  const { code, used, out } = await runWithTools([`podman`], { FAKE_NO_APP_HOST: `1` })
+  expect({ code, used }).toEqual({ code: 1, used: [] })
+  expect(out.at(-1)).toBe(`127.0.0.1 app.localhost`)
+})
 
 Deno.test(`e2e:local runs on when listing the containers fails`, async () => {
   const result = await runBeside({ container: pg, env: { FAKE_PS_FAILS: `1` } })

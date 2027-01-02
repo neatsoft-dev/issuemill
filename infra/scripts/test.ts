@@ -91,6 +91,7 @@ export const GROUPS: TestGroup[] = [
       `libs/server/engine-lessons/retro-role.test.ts`,
       `libs/server/engine-review/direction.test.ts`,
       `libs/server/engine-queue/pin-bump.test.ts`,
+      `libs/server/engine-queue/library-unlink.test.ts`,
       `libs/server/engine-runs/message-hook.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
       `libs/server/engine-queue/merge-train.test.ts`,
@@ -203,6 +204,7 @@ export const GROUPS: TestGroup[] = [
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,timeout`],
     paths: [
       `libs/server/engine-queue/pin-bump.test.ts`,
+      `libs/server/engine-queue/library-unlink.test.ts`,
       `libs/server/engine-queue/merge-main.test.ts`,
       `libs/server/engine-queue/merge-train.test.ts`,
       `libs/server/engine-docs/publish.test.ts`,
@@ -414,6 +416,7 @@ export const GROUPS: TestGroup[] = [
       `infra/scripts/deploy-plan.test.ts`,
       `infra/scripts/engine-run-host.test.ts`,
       `infra/scripts/only-check.test.ts`,
+      `infra/scripts/db-schema.test.ts`,
       `infra/scripts/affected.test.ts`,
       `infra/scripts/clock-check.test.ts`,
       `infra/scripts/test.test.ts`,
@@ -469,6 +472,11 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno`],
     paths: [`infra/scripts/only-check.test.ts`],
+  },
+  // Publishes and reads the schema branch in temporary git repositories.
+  {
+    flags: [`--allow-read`, `--allow-write`, `--allow-run=git,deno,bash`],
+    paths: [`infra/scripts/db-schema.test.ts`],
   },
   // Maps changes in temporary git repositories, and runs the `affected` task itself.
   {
@@ -583,6 +591,7 @@ export const GROUPS: TestGroup[] = [
   {
     flags: [
       `--allow-read=.woodpecker,e2e,docs/browser-tests.md,docs/woodpecker-ci-setup.md,Dockerfile.base,apps/api/dockerfile,apps/admin/dockerfile.prod,apps/spa/dockerfile.prod,apps/mpa/dockerfile.prod,deno.jsonc,playwright.config.ts,infra/scripts/e2e-local.sh`,
+      `--allow-run=bash`,
     ],
     paths: [`tests/ci-browser-tests.test.ts`],
   },
@@ -940,6 +949,11 @@ export function failuresOf(output: string): string {
       !/^running \d+ tests? from /.test(plain)
   })
   return kept.flat().join(`\n`).replace(/\n{3,}/g, `\n\n`).trim()
+}
+
+/** What a test file says it skipped on this machine: the lines it prints that start `Skipped: `. */
+export function skipNotes(output: string): string[] {
+  return output.replace(ANSI, ``).split(`\n`).filter((line) => line.startsWith(`Skipped: `))
 }
 
 /**
@@ -1386,6 +1400,7 @@ async function runAll(
       return 1
     }
   }
+  if (!verbose) { for (const note of skipNotes(output)) console.log(note) }
   const totals = totalsOf(output)
   const seconds = Math.round((performance.now() - started) / 1000)
   const counts = `${totals.passed} passed (${totals.steps} steps) | ${totals.failed} failed` +

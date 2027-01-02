@@ -32,6 +32,7 @@ export enum ClosingStep {
   SignInNotice,
   OverAlert,
   AlertPush,
+  /** Retired: kept so `GoodPush`..`FailureHold` keep their stored numbers. */
   InjectionPush,
   GoodPush,
   /** Due only when the closing transaction could not store the asks. */

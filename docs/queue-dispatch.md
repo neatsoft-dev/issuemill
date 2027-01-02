@@ -37,18 +37,44 @@ the dispatcher makes the merge pass's GitHub reads over HTTP in its own process
 Writes and every other read stay on `gh`, as do all reads without the token. An unchanged REST
 answer is reused by its ETag, which costs no quota.
 
+### When GitHub's requests run out
+
+GitHub gives the account 5,000 REST requests and 5,000 GraphQL points an hour, shared by the engine,
+its runs and every other session. Each has its own pause, and one never stops the other.
+
 When a GraphQL call reports a primary rate limit, the GitHub adapter checks
 `gh api rate_limit` once for concurrent failures. If GraphQL has no calls left and the reset
 falls within the next day, the error names the command and the UTC retry time. That adapter
 skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then, over HTTP too.
-REST calls continue. Handoffs wait without caching an answer if checks hit that limit or their
+Handoffs wait without caching an answer if checks hit that limit or their
 deadline expires while the probe is running. Restarting the process or creating
 another adapter starts with no recorded reset.
 
-The dispatcher logs each upcoming reset once. On the first poll at or after reset it requests
-a fresh pass, subject to the usual slot and rest limits. If a pass is running, one follow-up
-waits for it to finish. The new pass reads overlap again, so an unreadable dependency still
-prevents a start. Stopping a handoff check leaves the shared quota probe available to other callers.
+For REST, the client reads `x-ratelimit-remaining` and `x-ratelimit-reset` from every answer it gets
+over HTTP (`libs/server/engine-queue/github-rest.ts`). Once an answer says none is left, every REST
+call of the dispatcher, `gh api`, `gh run` and `gh label`, fails until the reset without leaving the
+machine. Another process, or a restarted one, learns of it from its own first refusal. It fails
+as GitHub's own refusal does, so a pull request whose reads were skipped is held, never merged. `gh`
+prints no headers, so when a call through `gh` is refused, `gh api rate_limit` has to confirm that
+no REST request is left. A secondary rate limit starts no pause.
+
+With fewer than 1,000 REST requests left (`REST_LOW`), the rest is kept for merges until the reset:
+no full [gate sweep](queue-pass.md) starts, while the searches owed to a waiting merge go on, and
+the [transcript import](engine-import.md#pr-stats) asks GitHub nothing.
+
+Each poll keeps the shortage in the `tick_push_marks` row `github_rest`
+(`libs/server/engine-queue/github-outage.ts`) and clears it at the reset. The import reads it, and
+Now shows "GitHub requests are used up until 06:20" from it. The owner gets one push of kind notice
+per outage, tried again every 5 minutes if it did not go out. The push for
+[failed `gh` reads](queue-pushes.md#trouble-pushes) is not sent meanwhile.
+
+The dispatcher logs each upcoming reset, GraphQL's and REST's, once. On the first poll at or after
+reset it requests a fresh pass, subject to the usual slot and rest limits. If a pass is running,
+one follow-up waits for it to finish. The new pass reads overlap again, so an unreadable dependency
+still prevents a start. Stopping a handoff check leaves the shared quota probe available to other
+callers.
+
+### Outages and the merge chain
 
 When no tick has committed for an hour, the dispatcher sends one urgent push
 ([trouble pushes](queue-pushes.md#trouble-pushes)).
@@ -58,7 +84,8 @@ A pass ends once its starts are done. What it leaves,
 repository, so a slow repository delays only itself (spy4x/issuemill#3435). At most 8 repository
 jobs run at once across all repositories (`MERGE_LANES` in
 `libs/server/engine-queue/merge-green.ts`).
-Each repository has at most one running job and one waiting pass job. A newer pass's job for a
+Each repository has at most one running job, one waiting pass job, one waiting merge step and one
+waiting job that continues another. A newer pass's job for a
 repository replaces its waiting pass job, which never runs
 (`dispatcher: a waiting merge chain for <repo> is dropped for a newer pass's`), since the newer
 tick read fresher candidates. A replaced swept job releases its sweep time for that repository
@@ -67,6 +94,19 @@ the same chain, scoped to that repository, so a release merge and an ordinary me
 repository never overlap. A repository with pending releases or eligible batches gets a job even
 when no pull request is ready, and runs only its release steps unless it has merge candidates, is
 covered by a clean partial search, or has remembered pull requests on a full sweep.
+
+A job that ends on its [time limit](queue-merge.md#merge-on-green) with pull requests it never
+inspected queues one more job for its repository
+(`dispatcher: merge chain <repo> continues, <n> PR(s) still to inspect`). That job is a merge step,
+described below: it reads the repository's pull requests again, looks first at those left over, and
+starts no lead run. It runs after the repository's waiting step and pass job, and after the other
+repositories that are ready. Nothing is queued when every pull request left over was inspected and
+only waits for a turn, when the job inspected nothing that the jobs before it had not, or when it
+counted a failed try, such as a merge GitHub refused, since those limits expect the time of a pass
+between two tries. A job already waiting from before such a try still runs. A merge step in which a
+GitHub call failed queues nothing either. A pause, a deploy or a stop ends it as it ends any merge
+step.
+
 Recovery and the pushes run on a small single-flight chain of their own right after the starts,
 not gated by the 8 repository slots and not waiting for any merge. `busySince` reports the start
 of the oldest running job across all chains, so one job running past 2 hours still stops watchdog
@@ -151,26 +191,53 @@ disappears or changes login during the read, the dispatcher discards the reply.
   ignores replays at the same instant and readings that omit its known reset. Distinct ordinary
   readings in the same millisecond keep their write order. When history rejects a reading, the
   account keeps its previous usage and any hold stays in place.
-- **Scope.** A read returns only offered accounts of the caller's groups, under their own names,
-  never the subscription's. Accounts of no group, or of a deleted one, need an administrator's
-  scope. No screen or API reads it yet.
 - **Retention.** A sample is kept for seven days after `last_at`; reads leave older ones out and the
   nightly cleanup deletes them. A row holds no credential, prompt, run, project or group.
 
+#### Reading the history
+
+`GET /api/engine/quota` (`readQuotaPools`, `libs/server/engine-runs/quota-pools.ts`) answers
+`{ now, pools }`: one row per subscription and model pool, never one per alias. Anyone below
+operator gets 404. No screen reads it yet.
+
+- **Who sees what.** `?group=<id>` and the viewer's groups choose the accounts, as on
+  [Limits](limits-page.md). `accounts` names the offered accounts in that scope that share the
+  allowance. Accounts of no group, or of a deleted one, need an administrator. The
+  subscription's key can be the name of a hidden account, so the answer leaves it out. It does not
+  say that hidden accounts share the allowance either.
+- **Weekly comparison.** `compareWeek` (`libs/domain/engine/quota-week.ts`) is the calculation that
+  places runs. Every row uses the same server time, `now`. `elapsed` is the percent of the plain
+  seven days gone. `expected` is the percent an even pace would have used, counted from the
+  confirmed refill and with promotions. `pace` is the percent per hour the
+  [ranking](queue-limits.md#the-ranking) uses, 0 when on or ahead of pace.
+- **State.** `state` is 1 for a current reading, 2 for a stale one (more than 15 minutes old, dated
+  in the future or past its reset), 3 for a reset that is unknown or more than a week ahead and 4
+  for no reading in seven days. Only a current reading has `expected` and `pace`; the others have
+  `null`, never 0. Each pool the provider reports has a row, also when it has no reading.
+- **Later times.** `reading` holds the last reading's time, percent and expected reset, the
+  confirmed refill and the week's promotions. Pass it to `compareWeek` with a later time to update
+  the row without another read. A promotion appears once it has started, so that takes a new read.
+- **History.** `history` lists seven days of stretches, oldest first, each with `firstAt`, `lastAt`,
+  the exact percent, the expected reset and whether the provider confirmed a refill at `firstAt`. A
+  passed deadline is not a refill. Times between two stretches had no reading. A stretch does not
+  say when the equal readings inside it were made.
+
+The read only queries the database. It asks no provider, starts no run and changes no account.
+
 #### Weekly promotions
 
-The server can pass a fourth argument to `readQuotaHistory`, an array of `QuotaPromotion` records.
+The server can pass a fourth argument to `readQuotaPools`, an array of `QuotaPromotion` records.
 It defaults to empty. Supply only a provider confirmation (`evidence: "provider"`) or a promotion
 explicitly recorded by the operator (`"explicit"`). A possible reset or a change in usage is
 insufficient. Each record names the provider, verified primary login (`subscription`) and exact
 pool, with `start` and `end` dates, a finite allowance `multiplier` above one and a
 `providerAdjusted` flag. Set it to true if the percentage already includes the benefit.
 
-The timeline's `promotion` gives the extra allowance only while active, from the inclusive start
-to the exclusive end, clipped to the current week and its latest confirmed refill. Identical terms
-count once. Conflicting active terms, an already adjusted reading or an unknown, expired or
-implausible reset yield `null` (ordinary allowance). Percentages stay as reported. A multiplier
-applies only within the returned interval, never to cumulative usage for the whole week.
+`reading.promotions` lists those that started by the read, ended ones included, clipped to the
+current week and its latest confirmed refill. Identical terms count once, and a reading that already
+includes the benefit adds none. Conflicting terms give `null`: the pace is then unknown and
+dispatch gives the account no urgency. Percentages stay as reported. A multiplier applies only
+within its interval, never to cumulative usage for the whole week.
 
 ### The start lock
 

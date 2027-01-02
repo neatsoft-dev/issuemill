@@ -166,6 +166,9 @@ test.describe("the operator's Now", () => {
       const needs = page.locator("[data-e2e=now-needs-row]")
       await gotoApp(page, `/`, needs.first())
       await expect(needs).toHaveCount(10)
+      // Until the server answers, the page shows the device's copy under a "Not live" notice, which
+      // is taller than the room a live page has left (run 9306 in spy4x/issuemill#1820).
+      await expect(page.locator("[data-e2e=now-offline]")).toHaveCount(0)
       // Other tests on this stack leave runs going; the page must fit with this test's one run, so
       // the rows beyond the first, and any alarm from another test's failed run, do not count.
       const extra = await page.evaluate(() => {
@@ -208,7 +211,7 @@ test.describe("the operator's Now", () => {
       const github = page.context().waitForEvent(`page`)
       await page.keyboard.press(`o`)
       const tab = await github
-      expect(tab.url()).toMatch(/^https:\/\/github\.com\//)
+      await expect(tab).toHaveURL(/^https:\/\/github\.com\//)
       await tab.close()
       await page.keyboard.press(`Enter`)
       await expect(page).toHaveURL(/\/runs\/[0-9a-f-]{36}$/)

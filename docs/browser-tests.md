@@ -4,8 +4,18 @@ This page runs the Playwright specs in `e2e/` and says which of them CI runs, an
 
 You need:
 
-- A container tool: Podman, or Docker with `CONTAINER_PROVIDER=docker`.
-- The Chromium of the pinned Playwright.
+- A container tool, installed and running: Podman or Docker. `e2e:local` takes the one that is
+  installed, and Podman when both are; `CONTAINER_PROVIDER` names another choice.
+- `curl` and `openssl`.
+- The Chromium of the pinned Playwright: `deno task e2e:browser`. `E2E_CHROMIUM` names another
+  Chromium binary to use instead.
+- For every spec but the website's, a system that resolves `app.localhost`. Many do by themselves.
+  Where `getent hosts app.localhost` prints nothing, `e2e:local` stops and asks for this line in
+  `/etc/hosts`:
+
+  ```text
+  127.0.0.1 app.localhost
+  ```
 
 ## Run them
 
@@ -61,6 +71,13 @@ dark, at 390, 360 and 1440 px, on the same stack of its own, and prints the fold
 | Now, with a group that stands still  | `deno task screens --setup now-standstill` |
 | Projects, with a long project name | `deno task screens --setup projects-long-name` |
 
+On a busy machine, `--once` saves one screenshot (English, light, 390 px) instead of twelve, and
+`--with` runs one app spec on the same stack, so the two need one start:
+
+```sh
+deno task screens /notes --once --with e2e/notes.e2e.ts
+```
+
 A page that needs data first takes `--setup <name>` in place of the route: the setup seeds the data
 for each language's new account and returns the route to open. To add one, add its name and role to
 `SETUPS` in `e2e/fixtures/screen-walk.ts` and a function in `e2e/fixtures/screen-walk-setups.ts`
@@ -69,7 +86,9 @@ that calls the `/api/test/*` dev routes and returns the route.
 ## Tiers
 
 Every `e2e/*.e2e.ts` is in one tier, listed in `TIERS` in
-[`infra/scripts/e2e-local-plan.ts`](../infra/scripts/e2e-local-plan.ts). CI does not pick tiers yet.
+[`infra/scripts/e2e-local-plan.ts`](../infra/scripts/e2e-local-plan.ts). The
+hourly run leaves out `seed-hidden` when every changed file is known to spare the hidden pages
+([the engine update](homelab-engine-jobs.md#the-engine-update)); every other run takes every spec.
 
 | Tier          | Holds                                                                          |
 | ------------- | ------------------------------------------------------------------------------ |
@@ -78,8 +97,9 @@ Every `e2e/*.e2e.ts` is in one tier, listed in `TIERS` in
 | `seed-hidden` | Seed's pages the SPA links from nowhere, and admin pages without an engine part |
 
 To add a spec, add its file name to one tier. When in doubt, pick `core`: a spec wrongly in
-`seed-hidden` could miss a break. `deno task check` fails and names a spec with no tier or two, and
-a tier's name with no file.
+`seed-hidden` could miss a break. A `seed-hidden` spec must not open a page whose files `SHOWN_ONLY`
+in [`infra/scripts/affected.ts`](../infra/scripts/affected.ts) lists. `deno task check` fails and
+names a spec with no tier or two, and a tier's name with no file.
 
 `--tier` takes one tier or several, separated by commas. It refuses a named spec, `--smoke` and a
 website spec beside it. `--shard=<i>/<n>` (or `--shard <i>/<n>`) then takes every n-th spec of the

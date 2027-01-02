@@ -185,7 +185,7 @@ async function run(
   if (!fake.closingPulls.has(REPO)) fake.closingPulls.set(REPO, [])
   setup(fake, fakes)
   const log: string[] = []
-  await mergeGreen(candidates, {
+  const look = await mergeGreen(candidates, {
     manualOnly: fakes.manualOnly ?? (() => Promise.resolve(false)),
     github: fakes.github ?? ghCli(fake.exec),
     oldEngineState: oldEngine,
@@ -211,7 +211,7 @@ async function run(
   const writes = fake.calls.filter((argv) =>
     argv[1] === `pr` && ![`view`, `list`].includes(argv[2])
   )
-  return { fake, log, writes, ...fakes, merges }
+  return { fake, log, writes, ...fakes, merges, look }
 }
 
 const mergeOf = (pr = `5`, repo = REPO, head = HEAD) => [
@@ -543,6 +543,64 @@ Deno.test(`#2007 a PR closing two issues, one the red main's fix issue, merges w
     fake.mergeViews.set(PR, view({ closingIssuesReferences }))
   })
   expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#3527 a PR referencing the red main's fix issue fixes the red main`, () => {
+  const [a, b] = [`acme/rostok#2`, `acme/rostok#3`]
+  const match = (refs: string[] | undefined, redFix: string | null) => {
+    const pr = { ...found, item: `acme/rostok#7`, ...(refs !== undefined ? { refs } : {}) }
+    const own = redFix ? [{ repo: REPO, pipeline: 9, issue: redFix }] : []
+    return mergeCandidates([pr], inputs(), LIVE, [], [], own)[0].fixesRedMain
+  }
+  expect(match([a], a)).toBe(true)
+  expect(match([b, a], a)).toBe(true)
+  expect(match([b], a)).toBe(false)
+  expect(match([a], null)).toBe(false)
+  expect(match([], a)).toBe(false)
+  expect(match(undefined, a)).toBe(false)
+  expect(match(undefined, null)).toBe(false)
+})
+
+Deno.test(`#3527 a PR whose body says Refs #<redFix> merges while main is red, and an unrelated Refs stays held`, async () => {
+  const gh = fakeGh()
+  gh.search = [
+    { number: 5, repository: { nameWithOwner: REPO }, url: `x` },
+    { number: 6, repository: { nameWithOwner: REPO }, url: `y` },
+  ]
+  gh.gateViews.set(PR, { ...view({ body: `Upgrade lib.\n\nRefs #9` }), url: `x` })
+  gh.gateViews.set(`${REPO}#6`, { ...view({ body: `Unrelated.\n\nRefs #3` }), url: `y` })
+  const swept = await findGatePassed(ghCli(gh.exec))
+  const own = [{ repo: REPO, pipeline: 9, issue: FIX }]
+  const rules = new Map([[`rostok`, MERGING]])
+  const candidates = mergeCandidates(swept.found, inputs(), LIVE, [], [], own, rules)
+  expect(candidates.map(({ pr, fixesRedMain }) => [pr, fixesRedMain])).toEqual([
+    [PR, true],
+    [`${REPO}#6`, false],
+  ])
+  const { log, writes } = await run(candidates, (fake) => {
+    fake.mainCommits.set(REPO, redMain())
+    fake.mergeViews.set(PR, view({ body: `Upgrade lib.\n\nRefs #9` }))
+    fake.mergeViews.set(`${REPO}#6`, view({ body: `Unrelated.\n\nRefs #3` }))
+  })
+  expect(writes).toEqual([mergeOf()])
+  expect(log).toEqual([
+    `merge-green: ${REPO}#6 held: main is red at ccccccc; fix issue ${FIX}`,
+    `merge-green: ${PR} merged at aaaaaaa`,
+  ])
+})
+
+Deno.test(`#3527 a renamed repository PR whose body says Refs #<n> fixes the red main`, async () => {
+  const sweep = fakeGh()
+  sweep.search = [{ number: 485, repository: { nameWithOwner: `acme/abacus` }, url: `x` }]
+  sweep.gateViews.set(`acme/abacus#485`, {
+    ...view({ body: `Fix build.\n\nRefs #481` }),
+    url: `x`,
+  })
+  sweep.renames.set(`acme/tally`, `acme/abacus`)
+  const { found } = await findGatePassed(ghCli(sweep.exec), [`tally`])
+  const own = [{ repo: `acme/tally`, pipeline: 1182, issue: `acme/tally#481` }]
+  const prs = mergeCandidates(found, inputs(), new Set([`tally`]), [], [], own)
+  expect(prs.map(({ fixesRedMain }) => fixesRedMain)).toEqual([true])
 })
 
 Deno.test(`a PR the fix issue waits on fixes the red main, even with no merge entry`, () => {
@@ -8915,6 +8973,17 @@ Deno.test(`#1806 B: the snapshot step stops at 40 s`, async () => {
   ])
 })
 
+Deno.test(`#3355 a PR the pass never reached goes before one that waits for a turn`, async () => {
+  const deferred = new Map<string, string>()
+  const { look } = await run(numbered(5, 6), (gh, fakes) => {
+    fakes.deferred = deferred
+    batch(gh, [snapshot({}, `SUCCESS`), snapshot({ number: 6 })])
+    slowMainRead(gh, fakes, 41_000)
+  })
+  expect(look).toEqual({ inspected: [PR], uninspected: [`${REPO}#6`], counted: false })
+  expect([...deferred.keys()]).toEqual([`${REPO}#6`, PR])
+})
+
 Deno.test(`#1806 actions still start at 39 s`, async () => {
   const { writes } = await run([candidate()], (gh, fakes) => {
     batch(gh, [snapshot({}, `SUCCESS`)])
@@ -9254,6 +9323,19 @@ Deno.test(`#1806 D: a head red only on a wip check is never held on a remembered
   expect(first.log).toEqual([AWAITS])
   const second = await pass(canceled)
   expect(mergesOf(second.writes)).toHaveLength(1)
+})
+
+Deno.test(`#3355 a pass says that it counted a try to read a red pipeline`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  await fakes.heads.claim(PR, HEAD, RedAct.Restarted, candidate().item)
+  const { look, log } = await run(
+    [candidate()],
+    (gh) => gh.mergeViews.set(PR, redView()),
+    undefined,
+    fakes,
+  )
+  expect(log.join(`\n`)).toContain(`1 of ${MAX_UNREAD_PIPELINES} tries`)
+  expect(look.counted).toBe(true)
 })
 
 Deno.test(`#1806 G: the left line splits not inspected from waiting for a turn`, async () => {

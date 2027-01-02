@@ -34,7 +34,7 @@ the device keeps. [aggregates.md](aggregates.md#choosing-the-offline-level) has 
 | Level               | What works with no network                         | Which lists                                                                                                                                              |
 | ------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1. Online only      | Nothing: the screen says the server is unreachable | Note attachment lists, deleted notes and groups, sign-in, two-factor set-up, every write but a note's or a tag's                                                                |
-| 2. Offline-readable | The last list the server sent                      | Groups, members, invitations, notifications and their unread count, activity, the overview's widgets, push devices, billing, API tokens, app credentials, signed-in devices, and the engine's Now, Projects, Limits, Priorities, Runs, a run's page, Spend, the newest digest list page and individual digests |
+| 2. Offline-readable | The last list the server sent                      | Groups, members, invitations, notifications and their unread count, activity, the overview's widgets, push devices, billing, API tokens, app credentials, signed-in devices, and the engine's Now, Projects, Limits, Priorities, Runs, a run's page, Spend, the newest digest and weekly message list pages, and individual digests and weekly messages |
 | 3. Offline-writable | The last list, and create, edit and delete         | Notes, tags                                                                                                                                              |
 
 Reading a note's attachments needs a network connection. If the list fails to load, the open
@@ -45,9 +45,9 @@ evicts it before upload, you must choose the files again.
 The selected group can be switched offline only among groups already on the device.
 
 Runs with search text require a connection. Without search text, “Show more” can extend a saved
-list to 500 runs. These lists, individual runs, chat lists, chats, individual
-digests and Spend share a limit of 100 copies per user. Saving a new copy drops the oldest ones
-over that limit. Other lists, including groups, keep their copies separately.
+list to 500 runs. These lists, individual runs, chat lists, chats, individual digests, individual
+weekly messages and Spend share a limit of 100 copies per user. Saving a new copy drops the oldest
+ones over that limit. Other lists, including groups, keep their copies separately.
 
 ## The modules and their switches
 

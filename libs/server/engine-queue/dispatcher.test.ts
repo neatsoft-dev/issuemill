@@ -268,33 +268,35 @@ for (
     [`a stop during the read`, [1]],
   ] as const
 ) {
-  Deno.test(`GraphQL reset with ${scenario}`, async () => {
-    const controller = new AbortController()
-    let poll = 1
-    const starts: number[] = []
-    await dispatch({
-      graphqlReset: () =>
-        scenario === `a reset already past and a later reset`
-          ? (poll >= 3 ? 4 * POLL_MS : 2 * POLL_MS - 1)
-          : 2 * POLL_MS,
-      refreshUsage: async () => {},
-      read: async () => {
-        if (poll === 2 && scenario === `a failed signal read`) throw secret()
-        if (poll === 2 && scenario === `a stop during the read`) controller.abort()
-        const leads = scenario === `a lead ending` && poll === 1 ? [`a`] : []
-        return signals(leads, poll !== 2 || scenario !== `a full queue`)
-      },
-      pass: async () => {
-        starts.push(poll)
-      },
-      now: () => poll * POLL_MS,
-      sleep: async () => {
-        if (++poll > 5) controller.abort()
-      },
-      log: () => {},
-    }, controller.signal)
-    expect(starts).toEqual(expected)
-  })
+  for (const limit of [`graphqlReset`, `restReset`]) {
+    Deno.test(`${limit} with ${scenario}`, async () => {
+      const controller = new AbortController()
+      let poll = 1
+      const starts: number[] = []
+      await dispatch({
+        [limit]: () =>
+          scenario === `a reset already past and a later reset`
+            ? (poll >= 3 ? 4 * POLL_MS : 2 * POLL_MS - 1)
+            : 2 * POLL_MS,
+        refreshUsage: async () => {},
+        read: async () => {
+          if (poll === 2 && scenario === `a failed signal read`) throw secret()
+          if (poll === 2 && scenario === `a stop during the read`) controller.abort()
+          const leads = scenario === `a lead ending` && poll === 1 ? [`a`] : []
+          return signals(leads, poll !== 2 || scenario !== `a full queue`)
+        },
+        pass: async () => {
+          starts.push(poll)
+        },
+        now: () => poll * POLL_MS,
+        sleep: async () => {
+          if (++poll > 5) controller.abort()
+        },
+        log: () => {},
+      }, controller.signal)
+      expect(starts).toEqual(expected)
+    })
+  }
 }
 
 for (
@@ -1688,6 +1690,48 @@ Deno.test(`a queued merge step runs before a waiting pass job for the same repos
   expect(dropped).toBe(false)
   expect(seen.indexOf(`acme/a step runs`)).toBeGreaterThan(-1)
   expect(seen.indexOf(`acme/a pass runs`)).toBeGreaterThan(seen.indexOf(`acme/a step runs`))
+})
+
+Deno.test(`#3355 a job that answers its continuation runs it after the waiting step and a newer pass's job`, async () => {
+  const { seen, chain } = steppedChain()
+  const first = blocked(`first`, seen)
+  const next = async () => {
+    seen.push(`continuation runs`)
+    return await Promise.resolve(ran(`last`, seen))
+  }
+  chain.due(repoAfter([{ repo: `acme/a`, run: () => first.after().then(() => next) }]))
+  await settle()
+  chain.due(repoAfter([{ repo: `acme/a`, run: ran(`newer pass`, seen) }]))
+  chain.step(`acme/a`, ran(`step`, seen))
+  first.release()
+  await chain.settled()
+  expect(withoutTiming(seen)).toEqual([
+    `first starts`,
+    `first ends`,
+    `step runs`,
+    `newer pass runs`,
+    `continuation runs`,
+    `last runs`,
+  ])
+})
+
+Deno.test(`#3355 a continuation waits behind the other ready repositories and never starts after an abort`, async () => {
+  const seen: string[] = []
+  const controller = new AbortController()
+  const chain = afterChain((text) => seen.push(text), controller.signal, () => 0, 1)
+  const stopping = () => {
+    controller.abort()
+    return Promise.resolve(ran(`never`, seen))
+  }
+  chain.due(repoAfter([
+    { repo: `acme/a`, run: () => Promise.resolve(stopping) },
+    { repo: `acme/b`, run: ran(`other repository`, seen) },
+  ]))
+  await chain.settled()
+  expect(withoutTiming(seen)).toEqual([
+    `other repository runs`,
+    `dispatcher: stopping, the waiting merge chain never runs`,
+  ])
 })
 
 Deno.test(`an abort clears waiting repository and shared jobs and settled waits for all running ones`, async () => {

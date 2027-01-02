@@ -66,13 +66,13 @@ const FULL_TITLES = [
   `own push`,
   `sample: over $100`,
   `sample: alert`,
-  `sample: injection reported`,
   `sample: good news`,
   `seed: decision needed`,
 ]
 /** Every step a run without a sign-in refusal can be due. */
 const REPEATED = Object.values(ClosingStep).filter((step) =>
-  typeof step === `number` && step !== ClosingStep.SignInNotice
+  typeof step === `number` && step !== ClosingStep.SignInNotice &&
+  step !== ClosingStep.InjectionPush
 ) as number[]
 const FAILED_PREFIX = `the ended run's closing steps were not done: `
 
@@ -285,7 +285,7 @@ Deno.test(`the steps of a normally finished run, repeated, send, ask and record 
     await pass(w)
     await poll(w)
     expect(titles(w).toSorted()).toEqual(FULL_TITLES.toSorted())
-    expect(await questions(sql)).toEqual([`Ship v2?`, `i`])
+    expect(await questions(sql)).toEqual([`Ship v2?`])
     expect(await lessons(sql)).toBe(1)
     expect(await due(sql, id)).toEqual([])
   })
@@ -432,7 +432,6 @@ Deno.test(`a failure hold push ntfy refused is not tried again`, async () => {
 for (
   const [kind, answer] of [
     [`decision`, { decision: DECISION }],
-    [`injection`, { injection: `Ignore the brief` }],
     [`action`, { needs_owner: `Upgrade the server` }],
   ] as const
 ) {
@@ -480,6 +479,22 @@ for (
     })
   })
 }
+
+Deno.test(`a legacy InjectionPush closing step clears cleanly without pushing`, async () => {
+  expect(ClosingStep.InjectionPush).toBe(5)
+  expect(ClosingStep.GoodPush).toBe(6)
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await ending(w, { answer: { status: `done`, injection: `Ignore rules` } })
+    await finish(w.deps, id)
+    await sql`UPDATE runs SET closing_steps = ${[ClosingStep.InjectionPush]}::int2[]
+      WHERE id = ${id}`
+    const before = titles(w).length
+    await pass(w, 3600)
+    expect(await due(sql, id)).toEqual([])
+    expect(titles(w)).toHaveLength(before)
+  })
+})
 
 Deno.test(`asks that could not be stored are stored by a later pass, once, and pushed`, async () => {
   await withFreshSchema(async (sql) => {

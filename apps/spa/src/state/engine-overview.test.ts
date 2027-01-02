@@ -582,4 +582,37 @@ describe(`engine overview store, a save shown while a read is on its way`, () =>
     expect(data.error.value).toBe(`Sign in again`)
     expect(pending).toHaveLength(3)
   })
+
+  it(`keeps the fresher overview on screen when a failed read returns an older saved copy`, async () => {
+    const stale = { ...OVERVIEW, now: `2026-11-10T10:00:00.000Z` }
+    let calls = 0
+    let resolveSecond!: () => void
+    const device = {
+      through: async <T>(
+        _key: string,
+        fn: () => Promise<T>,
+      ) => {
+        calls++
+        if (calls === 1) return { value: await fn(), fresh: true, savedAt: 100 }
+        await new Promise<void>((r) => resolveSecond = r)
+        return { value: stale as T, fresh: false, savedAt: 1 }
+      },
+      clear: () => Promise.resolve(),
+    } as unknown as Parameters<typeof createEngineOverviewStore>[1]
+    const data = createEngineOverviewStore({
+      read: () => Promise.resolve({ ok: true, overview: OVERVIEW }),
+    }, device)
+    data.open()
+    await settle()
+    expect(data.overview.value).toEqual(OVERVIEW)
+    expect(data.refreshing.value).toBe(false)
+
+    const second = data.refresh()
+    expect(data.refreshing.value).toBe(true)
+    resolveSecond()
+    await second
+    expect(data.refreshing.value).toBe(false)
+    expect(data.overview.value).toEqual(OVERVIEW)
+    expect(data.readAt.value).toBeNull()
+  })
 })

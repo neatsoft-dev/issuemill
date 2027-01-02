@@ -3,13 +3,8 @@ import type { EngineSpend } from "@domain/engine"
 import type { DateRange } from "@spy4x/time/date"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
-import {
-  copyTime,
-  type EngineReadFailure,
-  failedRead,
-  readFailure,
-  refusedRead,
-} from "./engine-read.ts"
+import { createDataAge } from "./data-age.ts"
+import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
 import { READ_KEYS } from "./read-keys.ts"
 
 /** The API path of the Spend page's read. */
@@ -60,7 +55,9 @@ export function createEngineSpendStore(
   device: LocalReads = noLocalReads,
 ) {
   const spend = signal<EngineSpend | null>(null)
-  const readAt = signal<string | null>(null)
+  const age = createDataAge()
+  const readAt = age.readAt
+  const refreshing = signal(false)
   const error = signal<string | null>(null)
   let range: DateRange | null = null
   let group: string | null = null
@@ -75,10 +72,12 @@ export function createEngineSpendStore(
   async function refresh(): Promise<void> {
     if (!isOpen() || key === null) return
     const read = ++reads
+    const startedAt = Date.now()
     const current = () => read === reads && opened > 0
     const asked = range
     const askedGroup = group
     const askedKey = key
+    refreshing.value = true
     try {
       const answer = await device.through(
         askedKey,
@@ -90,24 +89,33 @@ export function createEngineSpendStore(
         (copy) => {
           if (!current() || (copy && shown === askedKey)) return false
           spend.value = copy?.value ?? null
-          readAt.value = copy ? copyTime(copy) : null
+          if (copy) age.copied(copy.savedAt)
+          else age.reset()
           shown = copy ? askedKey : null
         },
       )
       if (!current()) return
-      spend.value = answer.value
-      readAt.value = copyTime(answer)
-      shown = askedKey
+      if (answer.fresh) {
+        spend.value = answer.value
+        age.fresh()
+        shown = askedKey
+      } else if (shown !== askedKey) {
+        spend.value = answer.value
+        age.copied(answer.savedAt)
+        shown = askedKey
+      } else age.failed(startedAt)
       error.value = null
     } catch (cause) {
       if (!current()) return
       const failed = failedRead(cause)
       if (failed.refused) {
         spend.value = null
-        readAt.value = null
+        age.reset()
         shown = null
-      }
+      } else if (shown === askedKey) age.failed(startedAt)
       error.value = failed.error
+    } finally {
+      if (current()) refreshing.value = false
     }
   }
 
@@ -135,16 +143,17 @@ export function createEngineSpendStore(
 
   function reset(): void {
     reads++
+    refreshing.value = false
     range = null
     group = null
     key = null
     shown = null
     spend.value = null
-    readAt.value = null
+    age.reset()
     error.value = null
   }
 
-  return { spend, readAt, error, isOpen, refresh, open, reset }
+  return { spend, readAt, refreshing, error, isOpen, refresh, open, reset }
 }
 
 export type EngineSpendStore = ReturnType<typeof createEngineSpendStore>

@@ -31,7 +31,7 @@ export interface AskCliOutcome {
 
 /** How the command is called. */
 export const USAGE = [
-  `engine:ask --kind <decision|action|injection|outside|info> [--issue <owner/repo#n>]`,
+  `engine:ask --kind <decision|action|outside|info> [--issue <owner/repo#n>]`,
   `           [--option <label>]... [--context <text>] <question...>`,
   `           (a decision needs an --option, the first recommended; no other kind takes one)`,
 ].join(`\n`)
