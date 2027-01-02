@@ -12,9 +12,10 @@ import { isolate } from "@spy4x/preact-ui/bdi"
 import { Button } from "@spy4x/preact-ui/button"
 import { DecisionCard, type DecisionCardOption } from "@spy4x/preact-ui/decision-card"
 import { ariaKeyShortcutList, useApplePlatform } from "@spy4x/preact-ui/hotkeys"
-import { Kbd, keyFaces } from "@spy4x/preact-ui/kbd"
+import { keyFaces } from "@spy4x/preact-ui/kbd"
 import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
+import { Tooltip } from "@spy4x/preact-ui/tooltip"
 import { TOUCH_HEIGHT, TOUCH_TARGET } from "@spy4x/preact-ui/touch-target"
 import { githubHref, issueUrl, waitingKey, type WaitingRow } from "@domain/engine"
 import { issueNumber, waitingBadge } from "./engine-overview-text.ts"
@@ -96,8 +97,8 @@ export const MOVE_KEYS = {
 } as const
 
 /**
- * Previous or Next: its arrow, then its first key as a `Kbd` hint where the pointer is fine (a
- * phone has no keyboard), every key in its tooltip and in `aria-keyshortcuts`.
+ * Previous or Next: its arrow, with every key in `aria-keyshortcuts` and in a tooltip, which shows
+ * on hover and keyboard focus where the pointer is fine (a phone has no keyboard).
  */
 export function MoveButton(
   { buttonRef, label, keys, singleKeys, disabled, onClick, e2e, children }: {
@@ -122,22 +123,26 @@ export function MoveButton(
     ? t.t(`AnswerPanel.withKey`, { label, key: first })
     : t.t(`AnswerPanel.withKeys`, { label, first, second })
   return (
-    <Button
-      ref={buttonRef}
-      variant="ghost"
-      aria-label={label}
-      title={title}
-      aria-keyshortcuts={ariaKeyShortcutList(shown, apple)}
-      class={`gap-2 px-2 ${TOUCH_TARGET}`}
-      disabled={disabled}
-      onClick={onClick}
-      data-e2e={e2e}
+    <Tooltip
+      ariaLabel={label}
+      content={title}
+      focusable={false}
+      // It covers the dock's toggle, so a click goes through it.
+      contentClass="pointer-events-none hidden pointer-fine:block"
     >
-      {children}
-      <span aria-hidden="true" class="hidden pointer-fine:inline-flex" data-e2e={`${e2e}-key`}>
-        <Kbd keys={shown[0]} apple={apple} />
-      </span>
-    </Button>
+      <Button
+        ref={buttonRef}
+        variant="ghost"
+        aria-label={label}
+        aria-keyshortcuts={ariaKeyShortcutList(shown, apple)}
+        class={`px-2 ${TOUCH_TARGET}`}
+        disabled={disabled}
+        onClick={onClick}
+        data-e2e={e2e}
+      >
+        {children}
+      </Button>
+    </Tooltip>
   )
 }
 

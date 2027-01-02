@@ -9,42 +9,36 @@
  * @module
  */
 import { Fragment, type JSX } from "preact"
-import { useEffect, useRef } from "preact/hooks"
-import { Button } from "@spy4x/preact-ui/button"
+import { useRef } from "preact/hooks"
 import { Card } from "@spy4x/preact-ui/card"
 import { CopyButton } from "@spy4x/preact-ui/copy-button"
 import { EmptyState } from "@spy4x/preact-ui/empty-state"
-import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { useFormat } from "@spy4x/preact-ui/format"
 import { useHotkeys } from "@spy4x/preact-ui/hotkeys"
 import { Stack } from "@spy4x/preact-ui/layout"
-import { Link } from "@spy4x/preact-ui/link"
-import { LoadingSkeleton } from "@spy4x/preact-ui/loading-skeleton"
 import { PageHeader, TOUCH_TARGET } from "@spy4x/preact-ui/page-header"
-import { useRowCursor } from "@spy4x/preact-ui/row-cursor"
-import { TOUCH_HEIGHT } from "@spy4x/preact-ui/touch-target"
 import { type DigestPage, type DigestRow, issueUrl, prLink } from "@domain/engine"
+import { AgentText, LINK, OfflineCopy, OfflinePage } from "./engine-parts.tsx"
 import {
-  AgentText,
-  LINK,
-  OfflineCopy,
-  OfflinePage,
-  ReadFailure,
-  ROW_LINK,
-} from "./engine-parts.tsx"
-import { useWaited } from "./notes/notes-screen.tsx"
+  HISTORY_TEXT,
+  HistoryError,
+  HistoryLoading,
+  type HistoryMoreState,
+  HistoryRows,
+  HistorySteps,
+  useTitleFocus,
+} from "./history-parts.tsx"
 import type { Navigate } from "./shell/progressive.tsx"
 
 /** Every fixed string of the two pages, in the spec's words. */
 export const DIGESTS_TEXT = {
+  ...HISTORY_TEXT,
   title: `Daily digests`,
   subtitle: `What the lead reported each night.`,
   loading: `Loading digests`,
   error: `Couldn't load digests. Check your connection, then try again.`,
-  retry: `Try again`,
   emptyTitle: `No digests yet`,
   emptyBody: `The lead writes a digest each night after its report and keeps it here.`,
-  more: `Show more`,
   loadingMore: `Loading more digests…`,
   moreError: `Couldn't load more digests. Check your connection, then try again.`,
   merged: (n: number, count: string) => n === 0 ? `Nothing merged` : `${count} merged`,
@@ -56,59 +50,9 @@ export const DIGESTS_TEXT = {
   missingTitle: `Digest not found`,
   missing: (id: string) => `No digest has the id "${id}". It may be mistyped.`,
   copy: `Copy text`,
-  older: `← Older`,
-  newer: `Newer →`,
   olderName: (date: string) => `Older digest, ${date}`,
   newerName: (date: string) => `Newer digest, ${date}`,
 } as const
-
-/** Where "Show more" stands: nothing asked, reading, or the last one failed. */
-export type DigestsMoreState = `idle` | `loading` | `failed`
-
-/** The widths of a digest's skeleton text lines, so they read as a ragged paragraph. */
-const LINE_WIDTHS = [`w-3/4`, `w-full`, `w-5/6`, `w-2/3`]
-
-/**
- * Nothing for a fast read, then `rows` skeleton cards, or `lines` text lines for a
- * digest's body.
- */
-function Loading(
-  { label, rows, lines }: { label: string; rows?: number; lines?: number },
-): JSX.Element {
-  const shown = useWaited(true)
-  return (
-    <div role="status" aria-label={label} data-e2e="digests-loading">
-      {!shown
-        ? null
-        : lines === undefined
-        ? <LoadingSkeleton rows={rows} />
-        : (
-          <div class="space-y-3" aria-hidden="true">
-            {Array.from({ length: lines }, (_, i) => (
-              <div
-                key={i}
-                class={`h-4 animate-pulse rounded bg-track motion-reduce:animate-none ${
-                  LINE_WIDTHS[i % LINE_WIDTHS.length]
-                }`}
-              />
-            ))}
-          </div>
-        )}
-    </div>
-  )
-}
-
-/** A read failed: `message` and Try again. */
-function ReadError({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <ReadFailure
-      message={message}
-      onRetry={onRetry}
-      retryLabel={DIGESTS_TEXT.retry}
-      dataE2E="digests-error"
-    />
-  )
-}
 
 /**
  * The window "11 Nov 21:00 – 12 Nov 03:00" and " · 3 merged", each end a `<time>`. The count is
@@ -140,7 +84,7 @@ export interface DigestsScreenProps {
   /** Reads the list again. */
   onRetry: () => void
   /** Where "Show more" stands. */
-  more: DigestsMoreState
+  more: HistoryMoreState
   /** Reads the next page. */
   onMore: () => void
   /** A digest's page. */
@@ -156,12 +100,14 @@ export function DigestsScreen(props: DigestsScreenProps): JSX.Element {
   let body: JSX.Element
   if (digests === null) {
     body = error === null
-      ? <Loading label={DIGESTS_TEXT.loading} rows={8} />
-      : <ReadError message={DIGESTS_TEXT.error} onRetry={onRetry} />
+      ? <HistoryLoading dataE2E="digests-loading" label={DIGESTS_TEXT.loading} rows={8} />
+      : <HistoryError dataE2E="digests-error" message={DIGESTS_TEXT.error} onRetry={onRetry} />
   } else if (digests.length === 0) {
     body = (
       <>
-        {error !== null ? <ReadError message={DIGESTS_TEXT.error} onRetry={onRetry} /> : null}
+        {error !== null
+          ? <HistoryError dataE2E="digests-error" message={DIGESTS_TEXT.error} onRetry={onRetry} />
+          : null}
         <div data-e2e="digests-empty">
           <Card>
             <EmptyState
@@ -193,86 +139,33 @@ export function DigestsScreen(props: DigestsScreenProps): JSX.Element {
 
 /** The rows of digests that exist, and "Show more" while there are more. */
 function DigestList(props: DigestsScreenProps & { digests: DigestRow[] }): JSX.Element {
-  const { digests, digestHref, navigate, singleKeys = true } = props
   const format = useFormat()
-  const list = useRef<HTMLDivElement>(null)
-  const cursor = useRowCursor({
-    count: digests.length,
-    rowKeys: digests.map((digest) => digest.id),
-    onOpen: (index) => navigate?.(digestHref(digests[index].id)),
-    enabled: singleKeys,
-  })
-  // The row count when "Show more" was pressed: the first new row takes the focus once it arrives.
-  const focusFrom = useRef<number | null>(null)
-  useEffect(() => {
-    const from = focusFrom.current
-    if (from === null || digests.length <= from) return
-    focusFrom.current = null
-    list.current?.querySelectorAll<HTMLElement>(`[data-e2e="digests-row-link"]`)[from]?.focus()
-  }, [digests.length])
-  useEffect(() => {
-    if (props.more === `failed`) focusFrom.current = null
-  }, [props.more])
-
   return (
     <>
       {props.error !== null
-        ? <ReadError message={DIGESTS_TEXT.error} onRetry={props.onRetry} />
-        : null}
-      <Card class="overflow-hidden">
-        <div ref={list} class="divide-y divide-subtle">
-          {digests.map((digest, index) => {
-            const row = cursor.rowProps(index)
-            return (
-              <div
-                key={digest.id}
-                {...row}
-                class={`relative flex min-h-14 flex-col justify-center gap-1 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-6 ${
-                  row.class ?? ``
-                }`}
-                data-e2e="digests-row"
-              >
-                <Link
-                  href={digestHref(digest.id)}
-                  navigate={navigate}
-                  class={ROW_LINK}
-                  data-e2e="digests-row-link"
-                >
-                  {format.date(digest.at)}
-                </Link>
-                <span
-                  class="text-sm text-muted wrap-anywhere sm:text-end"
-                  data-e2e="digests-row-meta"
-                >
-                  <Window digest={digest} />
-                </span>
-              </div>
-            )
-          })}
-        </div>
-      </Card>
-      {props.next !== null
         ? (
-          <div class="flex flex-col items-center gap-3" data-e2e="digests-more-area">
-            {props.more === `failed`
-              ? <ErrorState message={DIGESTS_TEXT.moreError} dataE2E="digests-more-error" />
-              : null}
-            <Button
-              variant="secondary"
-              class={`${TOUCH_HEIGHT} min-w-48`}
-              busy={props.more === `loading`}
-              busyLabel={DIGESTS_TEXT.loadingMore}
-              onClick={() => {
-                focusFrom.current = digests.length
-                props.onMore()
-              }}
-              data-e2e="digests-more"
-            >
-              {props.more === `failed` ? DIGESTS_TEXT.retry : DIGESTS_TEXT.more}
-            </Button>
-          </div>
+          <HistoryError
+            dataE2E="digests-error"
+            message={DIGESTS_TEXT.error}
+            onRetry={props.onRetry}
+          />
         )
         : null}
+      <HistoryRows
+        rows={props.digests.map((digest) => ({
+          id: digest.id,
+          href: props.digestHref(digest.id),
+          title: format.date(digest.at),
+          meta: <Window digest={digest} />,
+        }))}
+        hasMore={props.next !== null}
+        more={props.more}
+        onMore={props.onMore}
+        text={DIGESTS_TEXT}
+        e2e="digests"
+        navigate={props.navigate}
+        singleKeys={props.singleKeys}
+      />
     </>
   )
 }
@@ -343,14 +236,7 @@ export function DigestScreen(props: DigestScreenProps): JSX.Element {
   const format = useFormat()
   const root = useRef<HTMLDivElement>(null)
   // When a digest or the not-found state arrives, focus goes to the title, as on a run's page.
-  const shown = digest?.id ?? (missing === null ? null : `missing:${missing}`)
-  useEffect(() => {
-    if (shown === null) return
-    const title = root.current?.querySelector<HTMLElement>(`h1`)
-    if (!title) return
-    title.tabIndex = -1
-    title.focus()
-  }, [shown])
+  useTitleFocus(root, digest?.id ?? (missing === null ? null : `missing:${missing}`))
   useHotkeys([
     { keys: `[`, handler: () => digest?.previousId && navigate?.(digestHref(digest.previousId)) },
     { keys: `]`, handler: () => digest?.nextId && navigate?.(digestHref(digest.nextId)) },
@@ -402,8 +288,14 @@ export function DigestScreen(props: DigestScreenProps): JSX.Element {
             </p>
           )
           : error !== null
-          ? <ReadError message={DIGESTS_TEXT.errorOne} onRetry={onRetry} />
-          : <Loading label={DIGESTS_TEXT.loadingOne} lines={12} />}
+          ? (
+            <HistoryError
+              dataE2E="digests-error"
+              message={DIGESTS_TEXT.errorOne}
+              onRetry={onRetry}
+            />
+          )
+          : <HistoryLoading dataE2E="digests-loading" label={DIGESTS_TEXT.loadingOne} lines={12} />}
       </Stack>
     </div>
   )
@@ -418,7 +310,6 @@ function DigestBody(
   },
 ): JSX.Element {
   const format = useFormat()
-  const step = `${LINK} ${TOUCH_HEIGHT} inline-flex items-center`
   return (
     <>
       {digest.summary
@@ -434,41 +325,22 @@ function DigestBody(
         )
         : null}
       <DigestText text={digest.text} />
-      {digest.previousId || digest.nextId
-        ? (
-          <div
-            class="flex justify-between gap-4 border-t border-subtle pt-4"
-            data-e2e="digest-steps"
-          >
-            {digest.previousId && digest.previousAt
-              ? (
-                <Link
-                  href={digestHref(digest.previousId)}
-                  navigate={navigate}
-                  class={step}
-                  aria-label={DIGESTS_TEXT.olderName(format.date(digest.previousAt))}
-                  data-e2e="digest-older"
-                >
-                  {DIGESTS_TEXT.older}
-                </Link>
-              )
-              : <span />}
-            {digest.nextId && digest.nextAt
-              ? (
-                <Link
-                  href={digestHref(digest.nextId)}
-                  navigate={navigate}
-                  class={step}
-                  aria-label={DIGESTS_TEXT.newerName(format.date(digest.nextAt))}
-                  data-e2e="digest-newer"
-                >
-                  {DIGESTS_TEXT.newer}
-                </Link>
-              )
-              : null}
-          </div>
-        )
-        : null}
+      <HistorySteps
+        older={digest.previousId && digest.previousAt
+          ? {
+            href: digestHref(digest.previousId),
+            name: DIGESTS_TEXT.olderName(format.date(digest.previousAt)),
+          }
+          : null}
+        newer={digest.nextId && digest.nextAt
+          ? {
+            href: digestHref(digest.nextId),
+            name: DIGESTS_TEXT.newerName(format.date(digest.nextAt)),
+          }
+          : null}
+        e2e="digest"
+        navigate={navigate}
+      />
     </>
   )
 }

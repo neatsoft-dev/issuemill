@@ -525,8 +525,8 @@ function FirstLine({ overview }: { overview: EngineOverview }): JSX.Element {
 
 /**
  * The muted "Today" strip: spent today of the group limits' sum, red while a group is held,
- * merged issues per $100 over 7 days, and last a quiet link to the daily digests, what the lead
- * reported each night.
+ * merged issues per $100 over 7 days, and last two quiet links: the daily digests, what the lead
+ * reported each night, and the weekly messages, what shipped and the ideas to approve.
  */
 function Today(
   { overview, navigate }: { overview: EngineOverview; navigate?: Navigate },
@@ -564,12 +564,12 @@ function Today(
         )
         : null}
       {
-        /* The digests link is the strip's own last column, at its top right, so it reads as the
-          strip's link rather than part of the ratio, and adds no row: 36 things that need the
+        /* The links are the strip's own last column, at its top right, so they read as the
+          strip's links rather than part of the ratio, and add no row: 36 things that need the
           owner still fit one 1440 × 900 screen (e2e/dashboard.e2e.ts). */
       }
-      {/* Pulled up by half its target's extra height, so its words line up with "Spent today". */}
-      <p class="text-sm sm:col-start-3 sm:row-start-1 sm:-mt-2">
+      {/* Pulled up by half its target's extra height, so the words line up with "Spent today". */}
+      <p class="flex flex-wrap gap-x-4 text-sm sm:col-start-3 sm:row-start-1 sm:-mt-2">
         <Link
           href={RINGMASTER_PATHS.digests}
           navigate={navigate}
@@ -577,6 +577,14 @@ function Today(
           data-e2e="now-digests"
         >
           {t.t(`Now.digests`)}
+        </Link>
+        <Link
+          href={RINGMASTER_PATHS.weekly}
+          navigate={navigate}
+          class={`${LINK} ${TOUCH_HEIGHT} inline-flex items-center`}
+          data-e2e="now-weekly"
+        >
+          {t.t(`Now.weekly`)}
         </Link>
       </p>
     </div>

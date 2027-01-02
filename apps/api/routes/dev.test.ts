@@ -1011,3 +1011,35 @@ Deno.test("the engine digest route refuses an at that is no ISO date", async () 
     expect((await postDigest({ text: "x", at })).status, String(at)).toBe(400)
   }
 })
+
+/** Posts to the weekly routes and answers the statuses, with how many queries ran. */
+async function postWeekly(path: string, body: unknown, isDev: boolean) {
+  let queries = 0
+  const refuse = () => {
+    queries++
+    return Promise.resolve([])
+  }
+  const response = await createDevRoute({
+    isDev,
+    db: {} as DevRouteDeps["db"],
+    sql: Object.assign(refuse, { begin: refuse }) as unknown as DevRouteDeps["sql"],
+    closeSockets: () => 0,
+    forgetCodeBudget: () => Promise.resolve(),
+    billingOn: false,
+    freePlanAllowsNothing: false,
+  }).request(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  return [response.status, queries]
+}
+
+Deno.test("the weekly message routes touch nothing outside development or with a bad body", async () => {
+  const body = { weekStart: "2026-12-21" }
+  expect(await postWeekly("/engine-weekly", body, false)).toEqual([403, 0])
+  expect(await postWeekly("/engine-weekly/clear", {}, false)).toEqual([403, 0])
+  for (const bad of [{}, { weekStart: "21 Dec" }, { ...body, ideas: 11 }]) {
+    expect(await postWeekly("/engine-weekly", bad, true), JSON.stringify(bad)).toEqual([400, 0])
+  }
+})

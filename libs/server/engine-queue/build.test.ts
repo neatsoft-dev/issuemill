@@ -713,6 +713,7 @@ Deno.test(`a waiting item is queued again when its issue changed or its last blo
   const closed = (n: number) => ({ ...fake.view(issue(n), `acme/oko`), state: `CLOSED` })
   fake.views.set(`acme/oko#8`, closed(8))
   fake.views.set(`acme/oko#10`, closed(10))
+  fake.views.set(`acme/OKO#10`, closed(10))
   fake.views.set(`acme/oko#9`, fake.view(issue(9), `acme/oko`))
   const rows = rowsOf(
     waiting(1, [`acme/oko#9`]),
@@ -752,10 +753,12 @@ Deno.test(`a waiting item is queued again when its issue changed or its last blo
     expect(rows.items.get(`acme/seed#${n}`)?.status).toBe(QueueStatus.Waiting)
   }
   expect([...rows.changed].sort()).toEqual([`acme/seed#1`, `acme/seed#6`])
-  // The blockers, then who changed the one updated issue.
+  // The blockers, then who changed the one updated issue, then replacement checks on closed blockers.
   expect(fake.calls.map((argv) => argv.slice(0, 3))).toEqual([
     [`gh`, `api`, `graphql`],
     [`gh`, `api`, `graphql`],
+    [`gh`, `issue`, `view`],
+    [`gh`, `issue`, `view`],
   ])
 })
 
@@ -786,13 +789,15 @@ function manyBlockers() {
 }
 
 Deno.test(`every waiting item's blockers are read each tick, at most the cap per GitHub call`, async () => {
-  const { rows, github, sizes, count } = manyBlockers()
+  const { fake, rows, github, sizes, count } = manyBlockers()
   const { states, lines } = await refreshBlockers(rows, github)
   expect(lines).toEqual([])
   expect(sizes).toEqual([BLOCKER_STATES_MAX, count - BLOCKER_STATES_MAX])
   expect(states?.size).toBe(count)
   expect(states?.get(`acme/oko#${count}`)?.open).toBe(false)
-  expect((await requeueWaiting(rows, states, [], new Map(), NOW, GH)).length).toBe(count)
+  expect((await requeueWaiting(rows, states, [], new Map(), NOW, ghCli(fake.exec))).length).toBe(
+    count,
+  )
 })
 
 Deno.test(`a failed blocker chunk logs one line and leaves only its blockers unread`, async () => {
@@ -803,7 +808,7 @@ Deno.test(`a failed blocker chunk logs one line and leaves only its blockers unr
   expect(states?.size).toBe(BLOCKER_STATES_MAX)
   expect(states?.has(`acme/oko#${count}`)).toBe(false)
   // An unread blocker counts as open, so only the read items are queued again.
-  expect((await requeueWaiting(rows, states, [], new Map(), NOW, GH)).length).toBe(
+  expect((await requeueWaiting(rows, states, [], new Map(), NOW, ghCli(fake.exec))).length).toBe(
     BLOCKER_STATES_MAX,
   )
 })
@@ -1322,3 +1327,58 @@ for (const status of [QueueStatus.Claimed, QueueStatus.Blocked, QueueStatus.Done
     expect(rows.items.get(`acme/shop#3`)).toMatchObject({ status, source: `p2` })
   })
 }
+
+Deno.test(`requeueWaiting rewrites a non-focus item's replaced closed blocker and stays waiting`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/oko#2`, {
+    ...fake.view(issue(2), `acme/oko`),
+    state: `CLOSED`,
+    comments: [{ author: { login: `acme` }, body: `Superseded by acme/oko#3` }],
+  })
+  fake.views.set(`acme/oko#3`, fake.view(issue(3), `acme/oko`))
+  const row = item(`acme/seed#1`, {
+    status: QueueStatus.Waiting,
+    waitsOn: [`acme/oko#2`],
+  })
+  const rows = rowsOf(row)
+  const states = new Map([[`acme/oko#2`, { open: false, title: `old` }]])
+  const lines = await requeueWaiting(rows, states, [], new Map(), NOW, ghCli(fake.exec))
+  expect(lines).toEqual([])
+  expect(row.status).toBe(QueueStatus.Waiting)
+  expect(row.waitsOn).toEqual([`acme/oko#3`])
+  expect(rows.changed.has(`acme/seed#1`)).toBe(true)
+})
+
+Deno.test(`requeueWaiting keeps a non-focus item waiting when viewIssue fails on a closed blocker`, async () => {
+  const fake = fakeGh()
+  fake.failing.add(`acme/oko#2`)
+  const row = item(`acme/seed#1`, {
+    status: QueueStatus.Waiting,
+    waitsOn: [`acme/oko#2`],
+  })
+  const rows = rowsOf(row)
+  const states = new Map([[`acme/oko#2`, { open: false, title: `old` }]])
+  const lines = await requeueWaiting(rows, states, [], new Map(), NOW, ghCli(fake.exec))
+  expect(lines).toEqual([])
+  expect(row.status).toBe(QueueStatus.Waiting)
+  expect(row.waitsOn).toEqual([`acme/oko#2`])
+})
+
+Deno.test(`requeueWaiting requeues a non-focus item when its closed blocker is not replaced`, async () => {
+  const fake = fakeGh()
+  fake.views.set(`acme/oko#2`, {
+    ...fake.view(issue(2), `acme/oko`),
+    state: `CLOSED`,
+    comments: [],
+  })
+  const row = item(`acme/seed#1`, {
+    status: QueueStatus.Waiting,
+    waitsOn: [`acme/oko#2`],
+  })
+  const rows = rowsOf(row)
+  const states = new Map([[`acme/oko#2`, { open: false, title: `old` }]])
+  const lines = await requeueWaiting(rows, states, [], new Map(), NOW, ghCli(fake.exec))
+  expect(lines).toEqual([`queued acme/seed#1 again: every issue it waits on is closed`])
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(row.waitsOn).toEqual([])
+})
