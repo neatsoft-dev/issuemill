@@ -22,10 +22,10 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
 }
 
 async function createGroup(page: Page, name: string): Promise<string> {
-  const response = await callOperation(page, appBase, "group.create", { name })
+  const id = uuidV7()
+  const response = await callOperation(page, appBase, "group.create", { id, name })
   expect(response.ok(), await response.text()).toBe(true)
-  const body = await response.json() as { result: { id: string } }
-  return body.result.id
+  return id
 }
 
 test.describe("a project's group", () => {
