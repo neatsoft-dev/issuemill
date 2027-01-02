@@ -159,6 +159,10 @@ export interface EngineHandlerDependencies {
     actor: AnswerActor,
     scope: GroupScope,
   ): Promise<RetryChatOutcome>
+  retryWorkstationCpu(
+    expected: WorkstationCpu,
+    actor: AnswerActor,
+  ): Promise<RetryWorkstationCpuOutcome>
   roleOf(userId: number): Promise<UserRole | null>
   /**
    * What person `userId` may see and change (docs/engine-projects.md, "Groups"): the live groups
@@ -303,10 +307,6 @@ export interface EngineHandlerDependencies {
     expected: WorkstationCpu,
     actor: AnswerActor,
   ): Promise<SetWorkstationCpuOutcome>
-  retryWorkstationCpu(
-    expected: WorkstationCpu,
-    actor: AnswerActor,
-  ): Promise<RetryWorkstationCpuOutcome>
   /**
    * Asks run `id` to stop at `at`, gracefully or now, with its audit row; a run of a group outside
    * `scope` is `not_found`.

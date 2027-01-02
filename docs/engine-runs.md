@@ -1141,8 +1141,8 @@ An administrator can ask the controller to retry applying the saved policy over 
 `POST /api/call/engine.workstation_cpu.retry` with `{ expected }`. Any extra key is rejected with
 400 `WORKSTATION_CPU_INVALID`; a stale `expected` returns 409 `WORKSTATION_CPU_CHANGED` with
 `details.current`. A retry increments `generation` without changing `selection`, `focus`,
-`normal`, `away`, `configured`, `last_percent`, `updated_by` or `updated_at`, records
-`engine.workstation_cpu_retry`, and announces a live change.
+`normal`, `away`, `last_percent`, `updated_by` or `updated_at` (leaving `configured` unchanged),
+records `engine.workstation_cpu_retry`, and announces a live change.
 
 The dispatcher captures `generation` at the start of each controller step and stores it as
 `observed_generation` on `engine_workstation_cpu_status`, so a check started before a newer save or

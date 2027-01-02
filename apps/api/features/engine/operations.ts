@@ -64,6 +64,7 @@ export interface EngineOperationDependencies {
   messageRun(command: EngineRunMessageCommand): Promise<EngineRunMessageResult>
   requestTestPush(command: EnginePushTestCommand): Promise<TestPushRequest>
   retryChat(command: EngineChatRetryCommand): Promise<EngineChatSendResult>
+  retryWorkstationCpu(command: EngineWorkstationCpuRetryCommand): Promise<WorkstationCpuRetryResult>
   sendChat(command: EngineChatSendCommand): Promise<EngineChatSendResult>
   setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
   setAccountPause(command: EngineAccountPauseSetCommand): Promise<PauseChange>
@@ -80,7 +81,6 @@ export interface EngineOperationDependencies {
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
   setProjectReview(command: EngineProjectReviewCommand): Promise<ProjectReviewChange>
   setProjectStop(command: EngineProjectStopCommand): Promise<ProjectStopChange>
-  retryWorkstationCpu(command: EngineWorkstationCpuRetryCommand): Promise<WorkstationCpuRetryResult>
   setWorkstationCpu(command: EngineWorkstationCpuSetCommand): Promise<WorkstationCpuChange>
   stopRun(command: EngineRunStopCommand): Promise<EngineRunStopResult>
   undoAnswer(command: EngineAnswerUndoCommand): Promise<{ id: string }>
@@ -102,6 +102,7 @@ export function engineOperationsOnBuses(
     messageRun: (command) => commandBus.execute(command),
     requestTestPush: (command) => commandBus.execute(command),
     retryChat: (command) => commandBus.execute(command),
+    retryWorkstationCpu: (command) => commandBus.execute(command),
     sendChat: (command) => commandBus.execute(command),
     setAccountGroup: (command) => commandBus.execute(command),
     setAccountPause: (command) => commandBus.execute(command),
@@ -118,7 +119,6 @@ export function engineOperationsOnBuses(
     setProjectLive: (command) => commandBus.execute(command),
     setProjectReview: (command) => commandBus.execute(command),
     setProjectStop: (command) => commandBus.execute(command),
-    retryWorkstationCpu: (command) => commandBus.execute(command),
     setWorkstationCpu: (command) => commandBus.execute(command),
     stopRun: (command) => commandBus.execute(command),
     undoAnswer: (command) => commandBus.execute(command),
