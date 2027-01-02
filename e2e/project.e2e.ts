@@ -97,8 +97,8 @@ test.describe("a project's page", () => {
       await signIn(page, email, password)
       await addProject(page, name, account)
       await expect(page.locator("[data-e2e=project-title]")).toHaveText(name)
-      // The project joined the account's group, and is offered only that group's accounts.
-      await expect(page.getByText(/In group .+\. Only its accounts are offered\./)).toBeVisible()
+      // The project joined its account's group, the admin's only one, so no other is offered.
+      await expect(page.locator("[data-e2e=project-group-current]")).toHaveText("Personal")
 
       // A new project starts at lead limit 0, which reads Unlimited.
       const stepper = page.getByRole("spinbutton", { name: "Lead limit" })
