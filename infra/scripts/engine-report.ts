@@ -1,15 +1,13 @@
 /**
- * `deno task engine:report [--since <duration>] [--store]`: the new engine's daily report from the
- * mirror tables (docs/engine-report.md). Without `--store` it only reads; with it, it stores the
- * digest as a `digests` row. It pushes nothing. Wires the command to this host: Postgres
- * from the `DB_*` variables, `gh` for the obstacles and merge waits and `git` for the memory
- * checkout. With `--store` it starts the summary's read run through the run lifecycle, which
- * launches the run's unit with `systemd-run`. Prints the report and exits with the command's code. It
- * runs no program but `gh`, `gitleaks`, `git`, `systemctl` and `systemd-run`.
+ * `deno task engine:report [--since <duration>] [--date <YYYY-MM-DD>] [--store]`: the engine's
+ * daily report from the mirror tables (docs/engine-report.md). Without `--store` it only reads;
+ * with it, it stores the legacy digest (without an AI summary) and builds/upserts group-scoped
+ * `daily_digests` calendar-day records. It invokes no AI model and pushes nothing. Wires the command
+ * to this host: Postgres from the `DB_*` variables, `gh` for the obstacles and merge waits and `git`
+ * for the memory checkout. Prints the report and exits with the command's code.
  *
  * @module
  */
-import { delay } from "@std/async/delay"
 import type postgres from "postgres"
 import {
   type EnvReader,
@@ -28,8 +26,9 @@ import {
   sweptRepos,
 } from "../../libs/server/engine-queue/+lib.ts"
 import {
-  digestSummary,
+  buildAndStoreDayRecords,
   lastDigestAt,
+  lastStoredEngineDate,
   memoryDir,
   readDigest,
   readDocsTroubles,
@@ -44,10 +43,8 @@ import {
   type ReportCliDeps,
   storeDigest,
 } from "../../libs/server/engine-report/+lib.ts"
-import { getRun, INSTALL_DIR, start } from "../../libs/server/engine-runs/+lib.ts"
 import { createHostSql } from "../../libs/server/db/host-sql.ts"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
-import { hostEngineDeps } from "./engine-run.ts"
 import { readUpdateState, stoppedDeploys, updatePaths } from "./engine-update.ts"
 
 /**
@@ -107,17 +104,8 @@ export function hostReportDeps(
     names: () => readCurrentNames(sql, exec),
     lastStored: (now) => lastDigestAt(sql, now),
     store: (digest) => storeDigest(sql, digest),
-    summarise: (facts) => {
-      const engine = hostEngineDeps(sql, env)
-      return digestSummary({
-        start: (input) => start(engine, input),
-        run: (id) => getRun(sql, id),
-        now: () => new Date(),
-        sleep: (ms) => delay(ms),
-        cwd: INSTALL_DIR,
-        log: (line) => console.error(line),
-      }, facts)
-    },
+    lastDayDate: () => lastStoredEngineDate(sql),
+    storeDay: (date, now) => buildAndStoreDayRecords(sql, date, now),
   }
 }
 

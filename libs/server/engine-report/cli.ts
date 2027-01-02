@@ -1,13 +1,16 @@
 /**
- * `engine:report [--since <duration>] [--store]`: the daily report of the window that ends now
- * (docs/engine-report.md). Prints the report's text. `--store` stores it as a `digests` row, and
- * without `--since` its window starts where the last stored one ended, so a night whose report
- * failed is in the next one. It pushes nothing: the owner reads the digest in the panel.
+ * `engine:report [--since <duration>] [--date <YYYY-MM-DD>] [--store]`: the daily report of the
+ * window that ends now (docs/engine-report.md). Prints the report's text. `--store` stores it as a
+ * `digests` row (with no AI summary) and builds group-scoped `daily_digests` calendar-day records,
+ * catching up missed dates through yesterday. `--date` regenerates one explicit engine date.
+ * It pushes nothing: the owner reads the digest in the panel.
  *
  * @module
  */
 import { type } from "arktype"
+import { isIsoCalendarDate } from "@domain/engine"
 import { parseDuration } from "@server/engine-runs/duration.ts"
+import { missedEngineDates } from "./day-window.ts"
 import {
   type Digest,
   digestText,
@@ -65,19 +68,18 @@ export interface ReportCliDeps {
    */
   groups?(since: Date, now: Date, done: readonly DoneItem[]): Promise<GroupSection[]>
   /**
-   * The current names of renamed repositories (`readCurrentNames`), for the text and the summary;
-   * left out, or when it fails, both keep the registered names. Stored facts always keep them.
+   * The current names of renamed repositories (`readCurrentNames`), for the text;
+   * left out, or when it fails, it keeps the registered names. Stored facts always keep them.
    */
   names?(): Promise<Rename>
   /** When the newest digest stored before `now` was made, `null` for none: see `lastDigestAt`. */
   lastStored(now: Date): Promise<Date | null>
   /** Stores the digest a `--store` run made and answers its id: see `storeDigest`. */
   store(digest: StoredDigest): Promise<string>
-  /**
-   * A `--store` run's summary of the facts, or `null` for none: see `digestSummary`. Left out, the
-   * digest has none.
-   */
-  summarise?(facts: Digest): Promise<string | null>
+  /** The newest `engine_date` stored in `daily_digests`, or `null` when none exists. */
+  lastDayDate?(): Promise<string | null>
+  /** Computes and upserts `daily_digests` records for one engine date. */
+  storeDay?(engineDate: string, now: Date): Promise<unknown>
 }
 
 const statusSchema = type({
@@ -121,18 +123,21 @@ export interface ReportCliOutcome {
 
 /** How the command is called. */
 export const USAGE =
-  `usage: engine:report [--since <duration>] [--store]   (duration: 90, 30m, 2h, 1d)`
+  `usage: engine:report [--since <duration>] [--date <YYYY-MM-DD>] [--store]   (duration: 90, 30m, 2h, 1d)`
 
 /** The checked arguments. */
 export interface ReportArgs {
   /** The window's length `--since` gives, in seconds; `null` without it. */
   seconds: number | null
+  /** Explicit engine calendar date (`YYYY-MM-DD`) to regenerate; `null` without `--date`. */
+  date: string | null
   store: boolean
 }
 
-/** Splits and checks the arguments; throws on an unknown or repeated flag or a bad duration. */
+/** Splits and checks the arguments; throws on an unknown or repeated flag or a bad duration/date. */
 export function reportArgs(args: readonly string[]): ReportArgs {
   let since: string | undefined
+  let date: string | undefined
   let store = false
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
@@ -140,19 +145,29 @@ export function reportArgs(args: readonly string[]): ReportArgs {
     else if (arg === `--since` && since === undefined) {
       since = args[++i]
       if (since === undefined) throw new Error(`--since needs a duration`)
-    } else if (arg === `--store` || arg === `--since`) throw new Error(`${arg} is given twice`)
-    else throw new Error(`unknown argument ${arg.slice(0, 40)}`)
+    } else if (arg === `--date` && date === undefined) {
+      date = args[++i]
+      if (date === undefined) throw new Error(`--date needs a YYYY-MM-DD date`)
+      if (!isIsoCalendarDate(date)) throw new Error(`--date must be a valid YYYY-MM-DD date`)
+    } else if (arg === `--store` || arg === `--since` || arg === `--date`) {
+      throw new Error(`${arg} is given twice`)
+    } else throw new Error(`unknown argument ${arg.slice(0, 40)}`)
   }
-  return { seconds: since === undefined ? null : parseDuration(since), store }
+  return {
+    seconds: since === undefined ? null : parseDuration(since),
+    date: date ?? null,
+    store,
+  }
 }
 
 /** The window's length without `--since`, when no stored digest says where it starts. */
 const DAY_SEC = 86_400
 
 /**
- * Makes the report and, with `--store`, asks for its summary and stores both. A summary that fails
- * is left out. A bad argument answers exit code 2 and reads nothing; a failed read answers 1. A
- * failed store answers 1 and says so on the output's last line. It never pushes.
+ * Makes the report and, with `--store`, stores the legacy digest without any AI summary and
+ * computes/upserts structured `daily_digests` calendar-day records. With `--date YYYY-MM-DD` and
+ * `--store`, regenerates only that engine date's structured records. A bad argument answers exit
+ * code 2 and reads nothing; a failed read or store answers 1. It never calls a model or pushes.
  */
 export async function main(
   args: readonly string[],
@@ -165,6 +180,15 @@ export async function main(
     return { code: 2, text: `${(error as Error).message}\n${USAGE}` }
   }
   const now = deps.now()
+  if (parsed.date !== null) {
+    if (!parsed.store) return { code: 0, text: `Daily digest date ${parsed.date} (dry run).` }
+    try {
+      await deps.storeDay?.(parsed.date, now)
+      return { code: 0, text: `Daily digest stored for ${parsed.date}.` }
+    } catch (error) {
+      return { code: 1, text: notStored(error) }
+    }
+  }
   let since = new Date(now.getTime() - (parsed.seconds ?? DAY_SEC) * 1000)
   let facts: Digest
   let shown: Digest
@@ -215,11 +239,14 @@ export async function main(
     return { code: 1, text: `the report could not be read: ${(error as Error).message}` }
   }
   if (!parsed.store) return { code: 0, text }
-  const summary = await Promise.resolve()
-    .then(() => deps.summarise?.(shown) ?? null)
-    .catch(() => null)
   try {
-    await deps.store({ at: now, since, text, facts, summary })
+    await deps.store({ at: now, since, text, facts, summary: null })
+    if (deps.storeDay) {
+      const lastDate = deps.lastDayDate ? await deps.lastDayDate() : null
+      for (const date of missedEngineDates(now, lastDate)) {
+        await deps.storeDay(date, now)
+      }
+    }
   } catch (error) {
     return { code: 1, text: `${text}\n\n${notStored(error)}` }
   }
