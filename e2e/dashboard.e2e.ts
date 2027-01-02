@@ -448,7 +448,10 @@ test.describe("the operator's Now", () => {
               .getBoundingClientRect()
           }
           const longName = [...find(`Long ${t}`).querySelectorAll(`span`)]
-            .find((s) => s.textContent === `very-long-repository-name-that-overflows`)!
+            .find((s) =>
+              s.children.length === 0 &&
+              s.textContent === `very-long-repository-name-that-overflows`
+            )!
           return {
             titles: [
               titleOf(find(`Short ${t}`)).left,
@@ -483,7 +486,9 @@ test.describe("the operator's Now", () => {
             .getBoundingClientRect().right
         }
         const longName = [...find(`Long ${t}`).querySelectorAll(`span`)]
-          .find((s) => s.textContent === `very-long-repository-name-that-overflows`)!
+          .find((s) =>
+            s.children.length === 0 && s.textContent === `very-long-repository-name-that-overflows`
+          )!
         return {
           costs: [
             costOf(find(`Short ${t}`)),
