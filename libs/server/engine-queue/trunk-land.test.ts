@@ -337,6 +337,65 @@ Deno.test(`engine:land refuses on secret finding without printing secret and ref
   }
 })
 
+Deno.test(`engine:land scans added files containing a NUL byte and refuses on secret finding`, async () => {
+  let scannedText = ``
+  const rig = await setupRig({
+    trunkCheck: `check:fast`,
+    scan: (text) => {
+      scannedText = text
+      return Promise.resolve(!text.includes(SECRET_VALUE))
+    },
+  })
+  try {
+    const tip = await rig.commitFiles(BRANCH, {
+      "blob.bin": `header\0token=${SECRET_VALUE}\n`,
+    })
+    rig.fake.branchRefs.set(`acme/shop:${BRANCH}`, tip)
+    rig.gateOn(ISSUE, tip)
+
+    const out = await trunkLandCli([ISSUE, BRANCH, TITLE], rig.deps)
+    expect(scannedText).toContain(SECRET_VALUE)
+    expect(out.code).toBe(1)
+    expect(out.body.success).toBe(false)
+    if (!out.body.success) {
+      expect(out.body.error).not.toContain(SECRET_VALUE)
+      expect(out.body.error).toContain(`gitleaks git --redact --verbose`)
+    }
+  } finally {
+    await rig.cleanup()
+  }
+})
+
+Deno.test(`engine:land scans added files suppressed by .gitattributes -diff and refuses on secret finding`, async () => {
+  let scannedText = ``
+  const rig = await setupRig({
+    trunkCheck: `check:fast`,
+    scan: (text) => {
+      scannedText = text
+      return Promise.resolve(!text.includes(SECRET_VALUE))
+    },
+  })
+  try {
+    const tip = await rig.commitFiles(BRANCH, {
+      ".gitattributes": `*.dat -diff\n`,
+      "payload.dat": `token=${SECRET_VALUE}\n`,
+    })
+    rig.fake.branchRefs.set(`acme/shop:${BRANCH}`, tip)
+    rig.gateOn(ISSUE, tip)
+
+    const out = await trunkLandCli([ISSUE, BRANCH, TITLE], rig.deps)
+    expect(scannedText).toContain(SECRET_VALUE)
+    expect(out.code).toBe(1)
+    expect(out.body.success).toBe(false)
+    if (!out.body.success) {
+      expect(out.body.error).not.toContain(SECRET_VALUE)
+      expect(out.body.error).toContain(`gitleaks git --redact --verbose`)
+    }
+  } finally {
+    await rig.cleanup()
+  }
+})
+
 Deno.test(`engine:land refuses on squash conflict and on red quick check`, async () => {
   // Conflict on squash
   const rigConflict = await setupRig({ trunkCheck: `check:fast` })

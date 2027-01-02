@@ -88,11 +88,15 @@ Both `landings` and `withoutTrailers` are returned in chronological (oldest-firs
 
 - **Missing or invalid arguments / title / flags** — refuses before touching GitHub or git.
 - **No `trunk_check` configured** — refuses for projects not opted into trunk-based landings.
+- **Invalid `trunk_check` or unreadable check rules** — refuses when `trunk_check` fails
+  `TrunkCheckName` validation or reading project check rules fails.
 - **Missing branch or unmatched gate** — refuses when the branch does not exist, has no passed
   gate, has a newer commit than the gated SHA, or had its gate revoked by a newer `<!-- agent -->`
   comment.
+- **Default branch** — refuses to land the repository's default branch onto `trunk`.
 - **Branch moved after gate check (TOCTOU)** — refuses if the fetched branch head differs from the
   verified SHA.
+- **Nothing to commit** — refuses when the branch introduces no changes onto the base branch.
 - **Squash conflict or red quick check** — refuses and instructs the lead to merge `origin/trunk`
   into the branch and have it reviewed again.
 - **Secret finding or scanner error** — refuses without printing any secret value, tells the caller

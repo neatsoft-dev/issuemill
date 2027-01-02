@@ -366,7 +366,16 @@ export async function landOnTrunk(
           // Step 4: fail-closed secret scan of commit message and added lines.
           const diffOut = await steps.step(
             `reading squashed diff`,
-            tree.git(`show`, `--no-color`, `--format=`, `-U0`, `HEAD`),
+            tree.git(
+              `show`,
+              `--text`,
+              `--no-ext-diff`,
+              `--no-textconv`,
+              `--no-color`,
+              `--format=`,
+              `-U0`,
+              `HEAD`,
+            ),
           )
           const scanText = extractAddedText(message, diffOut)
           let clean = false
