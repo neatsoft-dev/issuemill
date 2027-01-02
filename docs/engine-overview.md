@@ -123,6 +123,10 @@ and otherwise stays here; an injection report's answer always stays here
 ([engine-queue.md, answers](queue-answers.md#answers-posted-on-github) and
 [notes](queue-answers.md#notes-filed-as-issues)).
 
+With a typed note, the same line starts with "Includes the note you typed.", also while the note is
+folded away. A note or answer holds up to 2,000 characters after trimming, as its label says; for
+a longer one, the line under the actions says so and every answer is disabled until it is shorter.
+
 An answer saves through the command `engine.answer`
 ([engine-asks.md](engine-asks.md#answers-to-needs-you)),
 that row's card disabled meanwhile; other rows can be answered at the same time. Saved, the row says

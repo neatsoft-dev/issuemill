@@ -3241,6 +3241,12 @@ export default {
   "AnswerPanel.effectComment": "Publié en commentaire sur {issue}.",
   "AnswerPanel.effectFile": "Votre note devient une nouvelle issue dans {project}.",
   "AnswerPanel.effectLocal": "Reste ici. Rien ne part vers GitHub.",
+  "AnswerPanel.noteLabel": "Note ({max} caractères maximum)",
+  "AnswerPanel.noteOrAnswerLabel": "Note ou votre propre réponse ({max} caractères maximum)",
+  "AnswerPanel.answerLabel": "Votre réponse ({max} caractères maximum)",
+  "AnswerPanel.noteIncluded": "Votre note est incluse.",
+  "AnswerPanel.noteTooLong":
+    "Trop long pour être envoyé. Raccourcissez le texte à {max} caractères maximum.",
   "AnswerPanel.answerSaved": "Réponse enregistrée.",
   "AnswerPanel.markedDone": "Marqué comme fait.",
   "AnswerPanel.undoHint": "Appuyez sur {key} pour annuler.",
