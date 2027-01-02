@@ -375,9 +375,13 @@ Deno.test(`a Codex read run gets no HOME, where infra/bin/gh would find the GitH
   expect(Object.keys(env).sort()).toEqual([`CODEX_HOME`, `LANG`, `LC_ALL`, `PATH`])
 })
 
-const tokenCount = (primary: unknown, secondary: unknown) =>
+const tokenCount = (
+  primary: unknown,
+  secondary: unknown,
+  timestamp: unknown = `2026-12-01T10:00:00.000Z`,
+) =>
   JSON.stringify({
-    timestamp: `2026-12-01T10:00:00.000Z`,
+    ...(timestamp === undefined ? {} : { timestamp }),
     type: `event_msg`,
     payload: { type: `token_count`, info: null, rate_limits: { primary, secondary } },
   })
@@ -392,10 +396,45 @@ Deno.test(`a token count's windows are placed by their length, capped at 100 per
     `{"type":"event_msg","payload":{"type":"agent_message","message":"x"}}`,
   ])
   expect(reading).toEqual({
-    session: { percent: 100, resetsAt: new Date(1796100000 * 1000) },
-    weekly: { percent: 4, resetsAt: new Date(1796500000 * 1000) },
+    reading: {
+      session: { percent: 100, resetsAt: new Date(1796100000 * 1000) },
+      weekly: { percent: 4, resetsAt: new Date(1796500000 * 1000) },
+    },
+    observedAt: new Date(`2026-12-01T10:00:00.000Z`),
   })
   expect(readTokenCount([tokenCount(null, null)])).toBeNull()
+})
+
+Deno.test(`token counts pick the newest dated event, keeping a dated event over an undated one`, () => {
+  const older = tokenCount(
+    { used_percent: 10, window_minutes: 10080, resets_at: 1796500000 },
+    null,
+    `2026-12-01T09:00:00.000Z`,
+  )
+  const newer = tokenCount(
+    { used_percent: 45, window_minutes: 10080, resets_at: 1796500000 },
+    null,
+    `2026-12-01T11:00:00.000Z`,
+  )
+  const undated = tokenCount(
+    { used_percent: 90, window_minutes: 10080, resets_at: 1796500000 },
+    null,
+    null,
+  )
+  const invalid = tokenCount(
+    { used_percent: 95, window_minutes: 10080, resets_at: 1796500000 },
+    null,
+    `not-a-timestamp`,
+  )
+  expect(readTokenCount([newer, older, undated, invalid])).toEqual({
+    reading: {
+      session: null,
+      weekly: { percent: 45, resetsAt: new Date(1796500000 * 1000) },
+    },
+    observedAt: new Date(`2026-12-01T11:00:00.000Z`),
+  })
+  expect(readTokenCount([undated, invalid])?.observedAt).toBeNull()
+  expect(readTokenCount([undated, invalid])?.reading.weekly?.percent).toBe(95)
 })
 
 Deno.test(`the limits come from the newest token count of the run's own session file`, async () => {
@@ -416,8 +455,11 @@ Deno.test(`the limits come from the newest token count of the run's own session 
     `/runs/a/events.jsonl`,
   )
   expect(reading).toEqual({
-    session: { percent: 40, resetsAt: new Date(1796100000 * 1000) },
-    weekly: null,
+    reading: {
+      session: { percent: 40, resetsAt: new Date(1796100000 * 1000) },
+      weekly: null,
+    },
+    observedAt: new Date(`2026-12-01T10:00:00.000Z`),
   })
   // No thread started yet: nothing is searched.
   const empty = fakeFiles()
