@@ -1687,3 +1687,134 @@ Deno.test(`an unchanged base-branch symlink at a workspace node_modules stops a 
     await stops(r, head, `"packages/a/node_modules" is no regular file`)
     expect(r.buns()).toEqual([])
   }))
+
+for (
+  const [what, workspaces, linkPath, linkTarget] of [
+    [`explicit workspace`, [`docs/link`], `docs/link`, `../outside`],
+    [`glob workspace`, [`packages/*`], `packages/a`, `../outside`],
+    [`workspace ancestor`, [`packages/*`], `packages`, `../outside`],
+  ] as const
+) {
+  Deno.test(`a base-branch symlink at ${what} stops a settled bun merge before bun runs`, () =>
+    diverged({
+      ...bunLockConflict,
+      base: {
+        ...bunLockConflict.base,
+        "package.json": JSON.stringify({ name: `shop`, workspaces }),
+        [linkPath]: { link: linkTarget },
+      },
+    }, async (r, head) => {
+      await stops(r, head, `"${linkPath}" is no regular file`)
+      expect(r.buns()).toEqual([])
+    }))
+}
+
+Deno.test(`an unrelated base-branch symlink does not stop a settled bun merge with workspaces`, () =>
+  diverged({
+    ...bunLockConflict,
+    base: {
+      ...bunLockConflict.base,
+      "package.json": JSON.stringify({ name: `shop`, workspaces: [`packages/*`] }),
+      "unrelated/link": { link: `../outside` },
+    },
+  }, async (r, head) => {
+    expect(await r.merge(head)).toMatchObject({
+      kind: MainMerged.Pushed,
+      lock: true,
+      locks: [`bun.lock`],
+    })
+  }))
+
+for (
+  const [what, pkg, reason] of [
+    [
+      `dependencies file:../outside`,
+      JSON.stringify({ name: `shop`, dependencies: { ext: `file:../outside` } }),
+      `"package.json" has a local dependency outside the repository`,
+    ],
+    [
+      `dependencies link:../outside`,
+      JSON.stringify({ name: `shop`, dependencies: { ext: `link:../outside` } }),
+      `"package.json" has a local dependency outside the repository`,
+    ],
+    [
+      `overrides file:///abs`,
+      JSON.stringify({ name: `shop`, overrides: { ext: `file:///abs` } }),
+      `"package.json" has a local dependency outside the repository`,
+    ],
+    [
+      `dependencies file:./docs/link crossing a symlink`,
+      JSON.stringify({ name: `shop`, dependencies: { ext: `file:./docs/link` } }),
+      `"docs/link" is no regular file`,
+    ],
+  ] as const
+) {
+  Deno.test(`root package.json with ${what} stops a settled bun merge before bun runs`, () =>
+    diverged({
+      ...bunLockConflict,
+      base: { ...bunLockConflict.base, "docs/link": { link: `../outside` } },
+      pr: { ...bunLockConflict.pr, "package.json": pkg },
+    }, async (r, head) => {
+      await stops(r, head, reason)
+      expect(r.buns()).toEqual([])
+    }))
+}
+
+Deno.test(`workspace package.json with file:../../../outside stops a settled bun merge before bun runs`, () =>
+  diverged({
+    ...bunLockConflict,
+    base: {
+      ...bunLockConflict.base,
+      "package.json": JSON.stringify({ name: `shop`, workspaces: [`packages/*`] }),
+      "packages/a/package.json": JSON.stringify({ name: `a` }),
+    },
+    pr: {
+      ...bunLockConflict.pr,
+      "packages/a/package.json": JSON.stringify({
+        name: `a`,
+        dependencies: { ext: `file:../../../outside` },
+      }),
+    },
+  }, async (r, head) => {
+    await stops(r, head, `"packages/a/package.json" has a local dependency outside the repository`)
+    expect(r.buns()).toEqual([])
+  }))
+
+Deno.test(`workspace package.json with safe in-repo file:../b settles bun.lock`, () =>
+  diverged({
+    ...bunLockConflict,
+    base: {
+      ...bunLockConflict.base,
+      "package.json": JSON.stringify({ name: `shop`, workspaces: [`packages/*`] }),
+      "packages/a/package.json": JSON.stringify({
+        name: `a`,
+        dependencies: { b: `file:../b` },
+      }),
+      "packages/b/package.json": JSON.stringify({ name: `b` }),
+    },
+  }, async (r, head) => {
+    expect(await r.merge(head)).toMatchObject({
+      kind: MainMerged.Pushed,
+      lock: true,
+      locks: [`bun.lock`],
+    })
+  }))
+
+Deno.test(`both deno.lock and bun.lock conflicting with an extra changed file names both installs`, () =>
+  diverged({
+    base: { "bun.lock": `bun 0\n`, "package.json": `{"name":"shop"}` },
+    pr: { "deno.lock": `deno branch\n`, "bun.lock": `bun branch\n` },
+    main: { "deno.lock": `deno main\n`, "bun.lock": `bun main\n` },
+  }, async (r, head) => {
+    r.state.bunInstall = async (dir, argv) => {
+      if (!argv.includes(`--frozen-lockfile`)) {
+        await Deno.writeTextFile(join(dir, `extra.txt`), `surprise\n`)
+      }
+      return ok()
+    }
+    await stops(
+      r,
+      head,
+      `deno install and bun install changed more than deno.lock and bun.lock: "extra.txt"`,
+    )
+  }))

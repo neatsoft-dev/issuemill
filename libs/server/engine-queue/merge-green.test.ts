@@ -6067,6 +6067,37 @@ Deno.test(`a merge that settled generated files and pins says which, moves the g
   expect(leads.started).toEqual([])
 })
 
+Deno.test(`a merge that settled generated files with bun.lock names bun.lock`, async () => {
+  const fakes = mergingTo({
+    kind: MainMerged.Pushed,
+    head: OTHER,
+    lock: false,
+    locks: [`bun.lock`],
+    settled: [`bun.lock`, `llms.txt`],
+  })
+  const { writes } = await run([candidate()], conflicting(), undefined, fakes)
+  const comments = posted(writes)
+  expect(comments[0].body).toContain(
+    `a generated file or \`bun.lock\` was taken from the base branch and written again`,
+  )
+})
+
+Deno.test(`a merge that settled generated files with both lockfiles names both`, async () => {
+  const fakes = mergingTo({
+    kind: MainMerged.Pushed,
+    head: OTHER,
+    lock: false,
+    locks: [`deno.lock`, `bun.lock`],
+    settled: [`deno.lock`, `bun.lock`, `llms.txt`],
+  })
+  const { writes } = await run([candidate()], conflicting(), undefined, fakes)
+  const comments = posted(writes)
+  expect(comments[0].body).toContain(
+    `a generated file or \`deno.lock\` or \`bun.lock\` was taken from the base branch and ` +
+      `written again`,
+  )
+})
+
 Deno.test(`a conflict in other files starts one conflict lead run naming them, claimed once per head`, async () => {
   const fakes = mergingTo(stopped(`these files conflict: "a.ts", "b.ts"`))
   const first = await run([candidate()], conflicting(), undefined, fakes)

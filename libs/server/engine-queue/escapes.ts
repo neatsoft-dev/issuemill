@@ -7,7 +7,7 @@
  * @module
  */
 import { parse as parseJsonc } from "@std/jsonc"
-import { join } from "@std/path"
+import { globToRegExp, join } from "@std/path"
 import { type } from "arktype"
 import { quote } from "./ci-flake.ts"
 import {
@@ -71,8 +71,49 @@ export function refuseLink(mode: string, path: string): void {
 /** A root manifest whose `lock` setting names no path, so `deno` writes {@link LOCK} beside it. */
 const LockInPlace = type({ "lock?": type(`boolean`).or({ "path?": `never` }) })
 
+/** Dependency fields in `package.json` that may contain `file:`, `link:`, or `portal:` targets. */
+const DEP_FIELDS = [
+  `dependencies`,
+  `devDependencies`,
+  `optionalDependencies`,
+  `peerDependencies`,
+  `overrides`,
+  `resolutions`,
+  `catalog`,
+  `catalogs`,
+]
+
+/** Matches local dependency specifiers that reference the filesystem. */
+const LOCAL_DEP = /^(?:file|link|portal):/i
+
+/** A non-regular git index entry (symlink or submodule). */
+interface IndexLink {
+  mode: string
+  path: string
+}
+
+/** Parses `text` as a plain JSON object with no unsafe characters or rewritten strings. */
+function safeJsonObject(path: string, text: string): Record<string, unknown> {
+  if (UNSAFE_CHAR.test(text)) {
+    throw new StepStop(`${namesOf([path])} cannot be read safely`)
+  }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    throw new StepStop(`${namesOf([path])} cannot be read safely`)
+  }
+  if (typeof raw !== `object` || raw === null || Array.isArray(raw)) {
+    throw new StepStop(`${namesOf([path])} cannot be read safely`)
+  }
+  if (stringsIn(text) !== stringsIn(JSON.stringify(raw))) {
+    throw new StepStop(`${namesOf([path])} cannot be read safely`)
+  }
+  return raw as Record<string, unknown>
+}
+
 /** Whether a workspace glob pattern stays inside the repository. */
-function safeWorkspace(pattern: unknown): boolean {
+function safeWorkspace(pattern: unknown): pattern is string {
   if (typeof pattern !== `string` || !pattern.length || UNSAFE_CHAR.test(pattern)) return false
   if (pattern.includes(`\\`)) return false
   const clean = pattern.replace(/^!+/, ``)
@@ -80,31 +121,16 @@ function safeWorkspace(pattern: unknown): boolean {
   return !clean.split(`/`).includes(`..`)
 }
 
-/** Stops when `package.json` cannot be read safely or names a workspace outside the repository. */
-function refuseWorkspaces(text: string): void {
-  if (UNSAFE_CHAR.test(text)) {
-    throw new StepStop(`"package.json" cannot be read safely`)
-  }
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch {
-    throw new StepStop(`"package.json" cannot be read safely`)
-  }
-  if (typeof raw !== `object` || raw === null || Array.isArray(raw)) {
-    throw new StepStop(`"package.json" cannot be read safely`)
-  }
-  if (stringsIn(text) !== stringsIn(JSON.stringify(raw))) {
-    throw new StepStop(`"package.json" cannot be read safely`)
-  }
-  const { workspaces } = raw as Record<string, unknown>
-  if (workspaces === undefined) return
+/** Stops when `package.json` names a workspace outside the repo; returns positive patterns. */
+function refuseWorkspaces(raw: Record<string, unknown>): string[] {
+  const { workspaces } = raw
+  if (workspaces === undefined) return []
   let patterns: unknown[]
   if (Array.isArray(workspaces)) {
     patterns = workspaces
   } else if (typeof workspaces === `object` && workspaces !== null) {
     const { packages } = workspaces as Record<string, unknown>
-    if (packages === undefined) return
+    if (packages === undefined) return []
     if (!Array.isArray(packages)) {
       throw new StepStop(`"package.json" has a workspace outside the repository`)
     }
@@ -112,8 +138,113 @@ function refuseWorkspaces(text: string): void {
   } else {
     throw new StepStop(`"package.json" has a workspace outside the repository`)
   }
-  if (!patterns.every(safeWorkspace)) {
-    throw new StepStop(`"package.json" has a workspace outside the repository`)
+  const positive: string[] = []
+  for (const pattern of patterns) {
+    if (!safeWorkspace(pattern)) {
+      throw new StepStop(`"package.json" has a workspace outside the repository`)
+    }
+    if (!pattern.startsWith(`!`)) {
+      positive.push(pattern.replace(/^(?:\.\/)+/, ``).replace(/\/+$/, ``))
+    }
+  }
+  return positive
+}
+
+/** Tests `pattern` against `path` with globstar matching; unbalanced braces return true. */
+function matchesGlob(pattern: string, path: string): boolean {
+  let depth = 0
+  for (const ch of pattern) {
+    if (ch === `{`) depth++
+    else if (ch === `}`) depth--
+    if (depth < 0) return true
+  }
+  if (depth !== 0) return true
+  try {
+    return globToRegExp(pattern, { extended: true, globstar: true }).test(path)
+  } catch {
+    return true
+  }
+}
+
+/** Whether a non-regular index entry at `linkPath` can be reached through workspace `norm`. */
+function workspaceHitsLink(norm: string, linkPath: string): boolean {
+  if (!norm.length || norm === `.`) return true
+  if (matchesGlob(norm, linkPath)) return true
+  const pSegs = norm.split(`/`)
+  const lSegs = linkPath.split(`/`)
+  if (lSegs.length < pSegs.length) {
+    if (matchesGlob(pSegs.slice(0, lSegs.length).join(`/`), linkPath)) return true
+  }
+  const globstar = pSegs.indexOf(`**`)
+  if (globstar !== -1 && globstar < lSegs.length) {
+    if (matchesGlob(pSegs.slice(0, globstar + 1).join(`/`), linkPath)) return true
+  }
+  if (lSegs.length > pSegs.length) {
+    if (matchesGlob(norm, lSegs.slice(0, pSegs.length).join(`/`))) return true
+  }
+  return false
+}
+
+/** Walks every string value inside `value`. */
+function walkStrings(value: unknown, visit: (spec: string) => void): void {
+  if (typeof value === `string`) {
+    visit(value)
+  } else if (Array.isArray(value)) {
+    for (const item of value) walkStrings(item, visit)
+  } else if (typeof value === `object` && value !== null) {
+    for (const item of Object.values(value)) walkStrings(item, visit)
+  }
+}
+
+/** Stops when a `file:`, `link:`, or `portal:` dependency leaves the repo or crosses a link. */
+function refuseLocalDeps(
+  pkgPath: string,
+  raw: Record<string, unknown>,
+  links: readonly IndexLink[],
+): void {
+  const baseDir = pkgPath.includes(`/`) ? pkgPath.slice(0, pkgPath.lastIndexOf(`/`)) : ``
+  const baseSegs = baseDir ? baseDir.split(`/`) : []
+  for (const field of DEP_FIELDS) {
+    walkStrings(raw[field], (spec) => {
+      if (!LOCAL_DEP.test(spec)) return
+      const target = spec.slice(spec.indexOf(`:`) + 1)
+      if (
+        !target.length ||
+        UNSAFE_CHAR.test(target) ||
+        target.includes(`\\`) ||
+        target.startsWith(`/`) ||
+        target.startsWith(`~`) ||
+        target.startsWith(`//`)
+      ) {
+        throw new StepStop(`${namesOf([pkgPath])} has a local dependency outside the repository`)
+      }
+      const resolvedSegs = [...baseSegs]
+      for (const seg of target.split(`/`)) {
+        if (seg === `` || seg === `.`) continue
+        if (seg === `..`) {
+          if (resolvedSegs.length === 0) {
+            throw new StepStop(
+              `${namesOf([pkgPath])} has a local dependency outside the repository`,
+            )
+          }
+          resolvedSegs.pop()
+        } else {
+          resolvedSegs.push(seg)
+        }
+      }
+      const resolved = resolvedSegs.join(`/`)
+      if (resolved.length > 0) {
+        for (const { mode, path: linkPath } of links) {
+          if (
+            resolved === linkPath ||
+            resolved.startsWith(`${linkPath}/`) ||
+            linkPath.startsWith(`${resolved}/`)
+          ) {
+            refuseLink(mode, linkPath)
+          }
+        }
+      }
+    })
   }
 }
 
@@ -151,15 +282,26 @@ export async function refuseEscapes(
   }
   const roots = written.map((path) => path.endsWith(`/`) ? path : `${path}/`)
   const checkNodeModules = written.includes(`node_modules`)
+  const checkBun = written.includes(BUN_LOCK)
+  const links: IndexLink[] = []
+  const pkgPaths: string[] = []
   const index = await steps.step(`reading the index`, git(`ls-files`, `-s`, `-z`))
   for (const entry of entriesOf(index)) {
+    const mode = entry.slice(0, entry.indexOf(` `))
     const path = entry.slice(entry.indexOf(`\t`) + 1)
-    const isNodeModules = checkNodeModules && path.split(`/`).includes(`node_modules`)
+    const segs = path.split(`/`)
+    const inNodeModules = segs.includes(`node_modules`)
     if (
-      isNodeModules ||
+      (checkNodeModules && inNodeModules) ||
       roots.some((root) => root.startsWith(`${path}/`) || `${path}/`.startsWith(root))
     ) {
-      refuseLink(entry.slice(0, entry.indexOf(` `)), path)
+      refuseLink(mode, path)
+    }
+    if (checkBun) {
+      if (!REGULAR_MODES.includes(mode)) links.push({ mode, path })
+      if (!inNodeModules && (path === `package.json` || path.endsWith(`/package.json`))) {
+        pkgPaths.push(path)
+      }
     }
   }
   for (const name of MANIFESTS) {
@@ -168,8 +310,20 @@ export async function refuseEscapes(
       throw new StepStop(`${namesOf([name])} may keep its lock outside ${LOCK}`)
     }
   }
-  if (written.includes(BUN_LOCK)) {
-    const text = await ports.files.readText(join(dir, `package.json`))
-    if (text !== null) refuseWorkspaces(text)
+  if (checkBun) {
+    if (!pkgPaths.includes(`package.json`)) pkgPaths.unshift(`package.json`)
+    for (const pkgPath of pkgPaths) {
+      const text = await ports.files.readText(join(dir, pkgPath))
+      if (text === null) continue
+      const raw = safeJsonObject(pkgPath, text)
+      if (pkgPath === `package.json`) {
+        for (const norm of refuseWorkspaces(raw)) {
+          for (const { mode, path: linkPath } of links) {
+            if (workspaceHitsLink(norm, linkPath)) refuseLink(mode, linkPath)
+          }
+        }
+      }
+      refuseLocalDeps(pkgPath, raw, links)
+    }
   }
 }

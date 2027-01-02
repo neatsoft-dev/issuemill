@@ -76,6 +76,7 @@ async function rig(linked: string | null) {
     comments: [] as ClaimActivity[`comments`],
     closing: [] as ClaimActivity[`closing`],
     refuseCreate: false,
+    leaveLinked: false,
     unlink: (): RunCommandResult => result(true),
   }
   /** Puts `text` in `linked.txt` on main. */
@@ -93,6 +94,7 @@ async function rig(linked: string | null) {
       if (inner[2] !== `unlink`) return result(true)
       const out = state.unlink()
       if (!out.success) return out
+      if (state.leaveLinked) return out
       await Deno.remove(join(options.cwd!, `linked.txt`))
       await Deno.writeTextFile(join(options.cwd!, `pins.txt`), inner.slice(3).join(`\n`) + `\n`)
       return out
@@ -485,4 +487,39 @@ Deno.test(`a Bun app with an unchanged workspace node_modules symlink stops befo
   expect(await r.tip()).toBeNull()
   expect(r.state.runs).toEqual([])
   expect(r.state.logs.at(-1)).toContain(`"packages/a/node_modules" is no regular file`)
+})
+
+Deno.test(`a Bun app with a base-branch symlink at a workspace directory stops before running bun`, async () => {
+  await using r = await rig(`ts-libs ${A}\n`)
+  await Deno.remove(join(r.main, `deno.jsonc`))
+  await Deno.writeTextFile(join(r.main, `bun.lock`), `{}`)
+  await Deno.writeTextFile(join(r.main, `package.json`), `{"workspaces":["packages/*"]}`)
+  const blob = join(r.main, `..`, `ws-link`)
+  await Deno.writeTextFile(blob, `../outside`)
+  const oid = await git(r.main, `hash-object`, `-w`, blob)
+  await git(r.main, `update-index`, `--add`, `--cacheinfo`, `120000,${oid},packages/a`)
+  await git(r.main, `checkout`, `--`, `packages/a`)
+  await git(r.main, `add`, `-A`)
+  await git(r.main, `commit`, `-q`, `-m`, `workspace symlink`)
+  await git(r.main, `push`, `-q`, `origin`, `main`)
+  r.state.contained.add(A)
+  await r.pass()
+  expect(await r.tip()).toBeNull()
+  expect(r.state.runs).toEqual([])
+  expect(r.state.logs.at(-1)).toContain(`"packages/a" is no regular file`)
+})
+
+Deno.test(`bun run unlink that leaves linked.txt stops and pushes nothing`, async () => {
+  await using r = await rig(`ts-libs ${A}\n`)
+  await Deno.remove(join(r.main, `deno.jsonc`))
+  await Deno.writeTextFile(join(r.main, `bun.lock`), `{}`)
+  await Deno.writeTextFile(join(r.main, `package.json`), `{"name":"shop"}`)
+  await git(r.main, `add`, `-A`)
+  await git(r.main, `commit`, `-q`, `-m`, `bun app`)
+  await git(r.main, `push`, `-q`, `origin`, `main`)
+  r.state.contained.add(A)
+  r.state.leaveLinked = true
+  await r.pass()
+  expect(await r.tip()).toBeNull()
+  expect(r.state.logs.at(-1)).toContain(`bun run unlink left linked.txt; nothing pushed`)
 })

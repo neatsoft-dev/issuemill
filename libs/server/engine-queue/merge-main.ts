@@ -380,7 +380,7 @@ async function settle(
   const listed = commands.length ? list!.files : []
   const needsBunPackages = commands.some((argv) => argv[0] === `bun`)
   const guarded = [
-    ...(relockDeno || !relockBun ? [LOCK] : []),
+    ...(relockDeno || !relockBun || commands.some((argv) => argv[0] === `deno`) ? [LOCK] : []),
     ...(relockBun || needsBunPackages ? [BUN_LOCK] : []),
     ...(needsBunPackages ? [`node_modules`] : []),
     ...listed,

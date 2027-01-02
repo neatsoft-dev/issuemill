@@ -179,6 +179,7 @@ Deno.test({
 
       // Also exercise installBunFrozen with real bun on the same postinstall fixture.
       await installBunFrozen(stepsOf(run), main)
+      expect(await exists(join(main, `node_modules`))).toBe(true)
       expect(await exists(join(main, `pwned.txt`))).toBe(false)
       expect(await exists(outsideCache)).toBe(false)
     } finally {
