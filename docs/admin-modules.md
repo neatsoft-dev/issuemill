@@ -44,6 +44,11 @@ as in `:asset{captions|thumbnail}`, and the test checks each of them.
 | `api-tokens`    | `/api-tokens`, `/api-tokens/upload` and `/upload/new`, `/api-tokens/operator` and `/operator/new`, `/api-tokens/apps` | `/api-tokens*`, `/app-credentials*`, `/blog/upload-tokens*`, `/operator-tokens*` |
 | `engine`        | `/engine`, `/engine/runs/:id`                               | `GET /engine/*`        |
 
+The feedback API lists new messages by default. `GET /api/admin/feedback?status=approved` lists
+approved testimonials across new and done messages. Each item includes `testimonialApproved`.
+Operators use `POST /api/admin/feedback/:id/approve` or `POST /api/admin/feedback/:id/withdraw`.
+Approval requires the sender's consent. Both calls return `{ changed }` and log only changes.
+
 The `api-tokens` module lists every token and every app a person approved, with one filter for the
 state and one for the kind (any, token or app). An app carries an "App" badge, and revoking it
 writes the same audit row as revoking a token.

@@ -51,8 +51,9 @@ async function signInDevice(device: APIRequestContext, email: string) {
 }
 
 /**
- * The previous toast can cover the menu button, so use the keyboard for both steps. An opening menu
- * focuses its first item a moment after it shows, so a key pressed before that picks that item.
+ * Picks an action of the person's "More actions" menu with the keyboard: the message of the action
+ * before covers the button until it fades, and a click would wait for that. An opening menu focuses
+ * its first item a moment after it shows, so a key pressed before that would pick the first item.
  */
 async function openAction(ops: Page, action: string): Promise<void> {
   await ops.locator("[data-e2e=admin-user-menu]").press("Enter")
