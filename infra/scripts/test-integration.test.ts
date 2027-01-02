@@ -17,7 +17,90 @@ const RELATED = [`--related=libs/server/notes/note-changes.ts`]
 
 const suite = Array.from({ length: 237 }, (_, i) => `tests/integration/${i}.test.ts`)
 const inventory = async () => [`tests/unit/example.test.ts`, ...suite]
-const result = (code: number) => ({ success: !code, code, output: ``, timeoutOutput: undefined })
+const result = (code: number, output = ``) => ({
+  success: !code,
+  code,
+  output,
+  timeoutOutput: undefined,
+})
+const RAN_TWO =
+  `running 1 test from ./tests/integration/0.test.ts\nrunning 2 tests from ./tests/integration/1.test.ts`
+
+Deno.test("a sharded related run keeps one invocation and reports the shard instead of skipped files", async () => {
+  for (
+    const [flags, expected] of [
+      [[`--shard=1/3`], `1/3`],
+      [[`--shard`, `2/3`], `2/3`],
+      [[`--shard=1/3`, `--shard=3/3`], `3/3`],
+    ] as const
+  ) {
+    const lines: string[] = []
+    const calls: string[][] = []
+    using _log = stub(console, `log`, (line) => void lines.push(line))
+    const code = await runIntegration(
+      [...flags],
+      RELATED,
+      inventory,
+      async (command, mode) => {
+        expect(mode).toBe(`related`)
+        calls.push(command)
+        return result(0, RAN_TWO)
+      },
+    )
+    expect(code).toBe(0)
+    expect(calls).toEqual([integrationArgs([...flags], RELATED)])
+    expect(lines).toEqual([`test:integration: 2 of 237 test files ran (shard ${expected})`])
+  }
+})
+
+Deno.test("a sharded full run keeps one invocation without the 50-file batch loop or filesLine", async () => {
+  const lines: string[] = []
+  const calls: string[][] = []
+  using _log = stub(console, `log`, (line) => void lines.push(line))
+  const code = await runIntegration(
+    [`--parallel`, `--no-check`, `--shard=1/3`],
+    [],
+    inventory,
+    async (command, mode) => {
+      expect(mode).toBe(`integration`)
+      calls.push(command)
+      return result(0, RAN_TWO)
+    },
+  )
+  expect(code).toBe(0)
+  expect(calls).toEqual([integrationArgs([`--parallel`, `--no-check`, `--shard=1/3`])])
+  expect(lines).toEqual([])
+})
+
+Deno.test("a sharded dry run prints no summary line", async () => {
+  const lines: string[] = []
+  using _log = stub(console, `log`, (line) => void lines.push(line))
+  const code = await runIntegration(
+    [`--shard=1/3`, `--no-run`],
+    RELATED,
+    inventory,
+    async () => result(0, RAN_TWO),
+  )
+  expect(code).toBe(0)
+  expect(lines).toEqual([])
+})
+
+Deno.test("an unsharded related run and malformed or empty --shard values keep the filesLine summary", async () => {
+  for (const flags of [[], [`--shard=`], [`--shard`]]) {
+    const lines: string[] = []
+    using _log = stub(console, `log`, (line) => void lines.push(line))
+    const code = await runIntegration(
+      flags,
+      RELATED,
+      inventory,
+      async () => result(0, RAN_TWO),
+    )
+    expect(code).toBe(0)
+    expect(lines).toEqual([
+      `test:integration: 2 of 237 test files ran; 235 skipped, their imports reach no change`,
+    ])
+  }
+})
 
 Deno.test("a full integration run gives each 50 files a fresh deadline in sequence", async () => {
   for (const flags of [[], [`--parallel`, `--no-check`]]) {
