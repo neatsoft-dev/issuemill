@@ -19,7 +19,7 @@ import type { CommandSpawner } from "@spy4x/platform/server/run-command"
 import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import { scrubbedRun } from "../../libs/server/engine-queue/+lib.ts"
 import { gitleaksScan, type SecretScan } from "../../libs/server/engine-pushes/+lib.ts"
-import { type IssueCliDeps, main as issueCli } from "../../libs/server/engine-lessons/issue.ts"
+import { issueCli, type IssueCliDeps } from "../../libs/server/engine-lessons/+lib.ts"
 import { readBounded } from "../../libs/server/engine-runs/+lib.ts"
 
 /**

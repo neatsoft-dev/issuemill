@@ -111,7 +111,7 @@ import {
   watchedRepos,
   withLocalGit,
 } from "../../libs/server/engine-queue/+lib.ts"
-import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
+import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/+lib.ts"
 import { claudeCommand } from "../../libs/domain/engine/account.ts"
 import { agyAccounts } from "../../libs/server/engine-runs/agy.ts"
 import {

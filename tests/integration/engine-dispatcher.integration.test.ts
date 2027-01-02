@@ -76,7 +76,7 @@ import { type CheckoutPorts, runningRuns } from "@server/engine-queue/close-out.
 import { afterChain, LAUNCH_DEADLINE_MS, mergePass } from "@server/engine-queue/dispatcher.ts"
 import { NO_ROOM, NO_RULE } from "@server/engine-queue/merge-green.ts"
 import { storePullSteps } from "@server/engine-queue/pull-steps.ts"
-import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
+import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/+lib.ts"
 import { answerRow } from "@server/engine-asks/answers.ts"
 import { askWaitingRow, readWaiting, triageRequest } from "@server/engine-overview/waiting.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
