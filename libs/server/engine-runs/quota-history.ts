@@ -75,6 +75,32 @@ export async function refillBlocks(
 }
 
 /**
+ * Locks the shared timeline for `provider`, `subscription` and `pool` in the caller's transaction
+ * and returns its latest observation, or `undefined` when empty. Callers must take any
+ * `engine_usage` row lock before calling this helper.
+ */
+export async function latestQuotaLocked(
+  tx: postgres.TransactionSql,
+  provider: number,
+  subscription: string,
+  pool: string,
+): Promise<{ percent: number; resetsAt: Date | null; lastAt: Date; refill: boolean } | undefined> {
+  const timeline = `${provider}:${subscription}:${pool}`
+  await tx`SELECT pg_advisory_xact_lock(${QUOTA_LOCK}, hashtext(${timeline}))`
+  const [latest] = await tx<{
+    percent: number
+    resetsAt: Date | null
+    lastAt: Date
+    refill: boolean
+  }[]>`
+    SELECT percent, resets_at AS "resetsAt", last_at AS "lastAt", refill
+      FROM engine_quota_history
+     WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
+     ORDER BY first_at DESC, tie_order DESC LIMIT 1`
+  return latest
+}
+
+/**
  * Adds `reading` to the timeline of its account's subscription, in the caller's transaction. An
  * account that is not on offer has no verified identity, so nothing is written. An equal ordinary
  * reading within {@link QUOTA_GAP_MS} extends the latest row. A refill starts its own row so

@@ -6,11 +6,18 @@
  * @module
  */
 import type postgres from "postgres"
-import { holdRefilled, LIMIT_HOLD_MS, Provider } from "@domain/engine"
+import {
+  codexRefillAllowed,
+  holdRefilled,
+  LIMIT_HOLD_MS,
+  type PlanLimits,
+  Provider,
+  WEEKLY_FULL,
+} from "@domain/engine"
 import { readAccountPauses } from "@server/engine-settings/account-pause.ts"
 import { readGroupPauses } from "@server/engine-settings/group-pause.ts"
 import type { RateLimitsRead } from "@server/engine-runs/+lib.ts"
-import { saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
+import { saveProviderUsage, saveUsage, type UsageReading } from "@server/engine-runs/usage.ts"
 import { QUOTA_POOL_ALL, QuotaSource } from "@server/engine-runs/quota-history.ts"
 import { USAGE_READ_EVERY_MS, USAGE_RETRIES, USAGE_RETRY_MS } from "./usage-reader.ts"
 import { DiagnosticError, failureCategory } from "./failure.ts"
@@ -37,7 +44,13 @@ export interface HeldAccount extends PlanAccount {
 /** What the recheck needs from the database. */
 export interface HoldStore {
   due(now: Date): Promise<DueAccount[]>
-  save(target: DueAccount, source: string, reading: UsageReading, at: Date): Promise<boolean>
+  save(
+    target: DueAccount,
+    source: string,
+    reading: UsageReading,
+    at: Date,
+    limits?: PlanLimits,
+  ): Promise<boolean>
   /**
    * The Codex accounts a limit refusal holds past `now` and past an hour from its start (a shorter
    * hold names no window and soon ends), without an owner's pause, the oldest hold first.
@@ -78,22 +91,14 @@ export function holdStore(sql: postgres.Sql): HoldStore {
           OR CASE WHEN h.last_at IS NULL THEN u.weekly_resets_at ELSE h.resets_at END <= ${now})
       ORDER BY COALESCE(a.quota_primary, a.account), a.account`
     },
-    save: (target, source, reading, at) =>
-      sql.begin(async (tx) => {
-        const names = [...new Set([target.account, source])]
-        const same = await tx`SELECT account FROM engine_accounts WHERE account IN ${tx(names)}
-          AND provider = ${Provider.Codex} AND COALESCE(quota_primary, account) = ${target.subscription}
-          FOR SHARE`
-        if (same.length !== names.length) return false
-        return await saveUsage(
-          tx,
-          target.account,
-          reading,
-          at,
-          QuotaSource.PlanRead,
-          undefined,
-          target.previous,
-        )
+    save: (target, source, reading, at, limits) =>
+      saveProviderUsage(sql, target.account, reading, at, QuotaSource.PlanRead, {
+        previous: target.previous,
+        provider: Provider.Codex,
+        subscription: target.subscription,
+        sources: [target.account, source],
+        allowRefill: limits !== undefined && codexRefillAllowed(limits) &&
+          (reading.weekly?.percent ?? WEEKLY_FULL) < WEEKLY_FULL,
       }),
     candidates: async (now) => {
       const rows = await sql<(HeldAccount & { groupId: string | null })[]>`
@@ -204,7 +209,13 @@ export function holdRecheck(deps: HoldRecheckDeps): () => Promise<boolean> {
             ? reading.session
             : null
           if (
-            !await deps.store.save(target, account, { session, weekly: reading.weekly }, startedAt)
+            !await deps.store.save(
+              target,
+              account,
+              { session, weekly: reading.weekly },
+              startedAt,
+              limits,
+            )
           ) continue
         } else continue
         retries.delete(subscription)

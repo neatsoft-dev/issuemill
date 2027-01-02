@@ -192,7 +192,12 @@ disappears or changes login during the read, the dispatcher discards the reply.
   Later equal readings extend that row without moving the confirmation time. Older rows that
   combined a refill with earlier readings cannot recover the exact confirmation time.
 - **Ordering.** History ignores observations older than `last_at`, earlier resets and unconfirmed
-  drops within a known window. A refill must be newer than the latest observation. A marked row
+  drops within a known window. Unverified lower weekly readings from run streams or host files are
+  ignored. Fresh provider reads (`Ping`, Codex `PlanRead`) confirm a lower weekly reading at the
+  same future reset as one refill when no active hold blocks the subscription and no newer reading
+  arrived; unexpired sessions stay intact and missing sessions stay unknown. Codex also requires
+  `ordinaryUsageAllowed === true` with no limit or spend control reached. A refill must be newer
+  than the latest observation. A marked row
   ignores replays at the same instant and readings that omit its known reset. Distinct ordinary
   readings in the same millisecond keep their write order. When history rejects a reading, the
   account keeps its previous usage and any hold stays in place.
