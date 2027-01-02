@@ -118,6 +118,26 @@ export interface EngineReader {
   spend(since: string, until: string): Promise<RunSpend>
 }
 
+/** The longest an MCP database read may run, in milliseconds. */
+export const MCP_READ_TIMEOUT_MS = 10_000
+
+/**
+ * Runs `run` in a read-only transaction with a transaction-local `statement_timeout`, so a slow
+ * MCP read cannot hold a pool connection or change the timeout for other queries. Non-positive
+ * finite values are clamped to 1 ms because `0` disables `statement_timeout` in Postgres.
+ */
+async function withReadTimeout<T>(
+  sql: postgres.Sql,
+  timeoutMs: number,
+  run: (db: postgres.Sql) => Promise<T>,
+): Promise<T> {
+  const ms = Number.isFinite(timeoutMs) ? Math.max(1, Math.trunc(timeoutMs)) : MCP_READ_TIMEOUT_MS
+  return await sql.begin(`read only`, async (tx) => {
+    await tx`SELECT set_config('statement_timeout', ${String(ms)}, true)`
+    return await run(tx as unknown as postgres.Sql)
+  })
+}
+
 /**
  * The reader over the API's `sql` (camelCase columns) of what `scope` sees, with `now` for today.
  * The runs are those of the groups `scope` sees, as the Runs page reads them (`readRunScope`: a
@@ -134,23 +154,24 @@ function engineReader(
   scope: GroupScope,
   viewerId: number | undefined,
   now: () => Date,
+  readTimeoutMs: number = MCP_READ_TIMEOUT_MS,
 ): EngineReader {
-  const sees = async () => projectScope(scope, await readProjectGroups(sql)).sees
+  const sees = async (db: postgres.Sql) => projectScope(scope, await readProjectGroups(db)).sees
   /** The projects `scope` sees, and what it sees of the issues from a row of project `own`. */
-  const viewer = async () => {
-    const groups = await readProjectGroups(sql)
-    const names = await readProjectNames(sql)
+  const viewer = async (db: postgres.Sql) => {
+    const groups = await readProjectGroups(db)
+    const names = await readProjectNames(db)
     return {
       sees: projectScope(scope, groups).sees,
       from: (own: string) => issueScope(scope, groups, names, own),
     }
   }
   /** The sign-ins and held groups `scope` sees; with `project`, only its account's and group's. */
-  const stops = async (project: string | null) => {
+  const stops = async (db: postgres.Sql, project: string | null) => {
     const at = now()
-    const groups = await readProjectGroups(sql)
-    const signIns = await readSignIns(sql, at, scope, groups)
-    const heldGroups = (await readHeldGroups(sql, at)).filter((group) => inScope(scope, group.id))
+    const groups = await readProjectGroups(db)
+    const signIns = await readSignIns(db, at, scope, groups)
+    const heldGroups = (await readHeldGroups(db, at)).filter((group) => inScope(scope, group.id))
     if (project === null) return { signIns, heldGroups }
     // A project's account is in its group, so the filters above already hide an unseen one.
     const own = groups.get(project)
@@ -160,33 +181,42 @@ function engineReader(
     }
   }
   return {
-    listRuns: async (filter) => {
-      const runs = await listRuns(sql, filter, await readRunScope(sql, scope))
-      const { from } = await viewer()
-      return runs.map((run) => cutRunRow(run, from(run.project)))
-    },
-    getRun: async (id) => {
-      const run = await getRun(sql, id, await readRunTextScope(sql, scope, viewerId))
-      return run && cutRunDetail(run, (await viewer()).from(run.project))
-    },
-    queue: async (project, limit) => {
-      const { sees, from } = await viewer()
-      const queue = await readQueue(sql, project, limit, sees)
-      return {
-        ...queue,
-        open: queue.open.map((item) => cutQueueItem(item, from(projectOf(item.issue, ``, ``)))),
-      }
-    },
-    waiting: async (project) => {
-      const { sees, from } = await viewer()
-      const waiting = await readWaiting(sql, project, sees)
-      return needsMe(
-        { ...waiting, rows: waiting.rows.map((row) => cutRow(row, from(row.project))) },
-        await stops(project),
-      )
-    },
-    today: () => localDayOf(sql, now()),
-    spend: async (since, until) => readRunSpend(sql, since, until, await sees()),
+    listRuns: (filter) =>
+      withReadTimeout(sql, readTimeoutMs, async (db) => {
+        const runs = await listRuns(db, filter, await readRunScope(db, scope))
+        const { from } = await viewer(db)
+        return runs.map((run) => cutRunRow(run, from(run.project)))
+      }),
+    getRun: (id) =>
+      withReadTimeout(sql, readTimeoutMs, async (db) => {
+        const run = await getRun(db, id, await readRunTextScope(db, scope, viewerId))
+        return run && cutRunDetail(run, (await viewer(db)).from(run.project))
+      }),
+    queue: (project, limit) =>
+      withReadTimeout(sql, readTimeoutMs, async (db) => {
+        const { sees, from } = await viewer(db)
+        const queue = await readQueue(db, project, limit, sees)
+        return {
+          ...queue,
+          open: queue.open.map((item) => cutQueueItem(item, from(projectOf(item.issue, ``, ``)))),
+        }
+      }),
+    waiting: (project) =>
+      withReadTimeout(sql, readTimeoutMs, async (db) => {
+        const { sees, from } = await viewer(db)
+        const waiting = await readWaiting(db, project, sees)
+        return needsMe(
+          { ...waiting, rows: waiting.rows.map((row) => cutRow(row, from(row.project))) },
+          await stops(db, project),
+        )
+      }),
+    today: () => withReadTimeout(sql, readTimeoutMs, (db) => localDayOf(db, now())),
+    spend: (since, until) =>
+      withReadTimeout(
+        sql,
+        readTimeoutMs,
+        async (db) => readRunSpend(db, since, until, await sees(db)),
+      ),
   }
 }
 
@@ -200,9 +230,11 @@ export async function tokenReader(
   token: { userId: number; groupId: string | null },
   role: UserRole | null,
   now: () => Date = () => new Date(),
+  readTimeoutMs: number = MCP_READ_TIMEOUT_MS,
 ): Promise<EngineReader> {
   const viewerId = token.groupId === null ? token.userId : undefined
-  return engineReader(sql, await readTokenScope(sql, token, role), viewerId, now)
+  const scope = await withReadTimeout(sql, readTimeoutMs, (db) => readTokenScope(db, token, role))
+  return engineReader(sql, scope, viewerId, now, readTimeoutMs)
 }
 
 /** Arguments a tool refused, or a tool that does not exist: the caller's mistake, never a crash. */
