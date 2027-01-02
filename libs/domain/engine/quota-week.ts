@@ -105,6 +105,11 @@ export interface QuotaStretch {
   resetsAt: string | null
   /** The provider confirmed a refill at `firstAt`. */
   refill: boolean
+  /**
+   * Exact last accepted observation times of completed earlier 15-minute UTC buckets in the
+   * stretch. Omitted when empty or from a pre-migration stretch (`quarter_ends IS NULL`).
+   */
+  quarterEnds?: string[]
 }
 
 /** One subscription's allowance in one model pool, under the names the viewer may see. */

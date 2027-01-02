@@ -85,7 +85,8 @@ export async function readQuotaPools(
        WHERE g.id = ANY(${[...scope.groups]}::uuid[]) OR (g.id IS NULL AND ${scope.unassigned})
        GROUP BY 1, 2)
     SELECT v.accounts, v.provider, v.subscription, h.pool, h.first_at AS "firstAt",
-           h.last_at AS "lastAt", h.percent, h.resets_at AS "resetsAt", h.source, h.refill
+           h.last_at AS "lastAt", h.percent, h.resets_at AS "resetsAt", h.source, h.refill,
+           h.quarter_ends AS "quarterEnds"
       FROM visible v
       LEFT JOIN engine_quota_history h
         ON h.provider = v.provider AND h.subscription = v.subscription AND h.last_at >= ${since}
@@ -109,12 +110,15 @@ export async function readQuotaPools(
         pool,
         ...compareWeek(reading, now),
         reading,
-        history: history.map(({ firstAt, lastAt, percent, resetsAt, refill }) => ({
+        history: history.map(({ firstAt, lastAt, percent, resetsAt, refill, quarterEnds }) => ({
           firstAt: firstAt.toISOString(),
           lastAt: lastAt.toISOString(),
           percent,
           resetsAt: resetsAt?.toISOString() ?? null,
           refill,
+          ...(quarterEnds && quarterEnds.length > 0
+            ? { quarterEnds: quarterEnds.map((t) => t.toISOString()) }
+            : {}),
         })),
       })
     }
