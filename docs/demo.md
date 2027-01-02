@@ -55,6 +55,10 @@ start. Sign-in and sign-up links stay on the production app.
 guest's banner there with a link, "Create your real account". Unset means no link. Anything but an
 http(s) address stops the API at start.
 
+The demo's banner also gives a guest one thing to try, "Try it: Open a sample note" (from
+`apps/spa/src/guest-task.ts`), once the group's notes are loaded. Opening a note hides that line in
+that browser for good.
+
 ## What it does
 
 | Part | Where | What |
@@ -175,6 +179,9 @@ updates the demo in the same PR:
   `oauth_client_id`) are wiped every night. The seed writes neither, because only a visitor can
   authorize an assistant. App credentials (`app_credentials`) are wiped too, and the seed writes
   none: a secret is shown once, so seeded ones could connect nothing.
+- **The sign-in review** (`users.sign_in_review_since`, set by a password reset until the person
+  reviews their other ways in) goes with the users. The seed writes none, because no seeded person
+  reset a password.
 - **Replaced subscriptions** (`billing_replaced_subscriptions`) are wiped with their holders.
   The seed gives nobody a previous subscription.
 - **Founding places** (`billing_founding_places`) are wiped like the rest, and the seed writes
