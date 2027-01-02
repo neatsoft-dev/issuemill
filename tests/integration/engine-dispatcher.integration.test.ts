@@ -741,12 +741,19 @@ Deno.test(`an older reading saved after a newer one leaves the newer one stored`
       { session: w(30, S), weekly: w(10, R2) },
       [80, 50, S, R, NOW],
     ],
-    [`fallback, no reset time`, weeklyOnly(w(72, R)), weeklyOnly(w(10, null)), [
+    [`fallback, no reset time`, weeklyOnly(w(72, R)), weeklyOnly(w(80, null)), [
       0,
-      10,
+      80,
       null,
       R,
       later,
+    ]],
+    [`lower percent, no reset time`, weeklyOnly(w(72, R)), weeklyOnly(w(10, null)), [
+      0,
+      72,
+      null,
+      R,
+      NOW,
     ]],
     [`no stored row`, null, weeklyOnly(w(10, R)), [0, 10, null, R, later]],
     [
