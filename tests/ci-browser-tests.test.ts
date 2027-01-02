@@ -27,7 +27,8 @@ const NIGHTLY = ".woodpecker/e2e-nightly.yml"
 const SUITE = "deno task e2e:local --max-failures=10"
 // The nightly run's form: Woodpecker writes each matrix value into `${SHARD}`.
 const SHARDED_SUITE = `${SUITE} --shard=\${SHARD}`
-const MANUAL_SHARDED_SUITE = `${SUITE} --retries=1 --shard=\${SHARD}`
+const MANUAL_SHARDED_SUITE =
+  `${SUITE} --retries=1 --shard=\${SHARD} $\${AFFECTED_TIERS:+--tier=$\${AFFECTED_TIERS}}`
 const HOURLY_SHARDED_SUITE =
   `if [ "$\${CI_PIPELINE_EVENT}" = manual ]; then ${MANUAL_SHARDED_SUITE}; else ${SHARDED_SUITE}; fi`
 const manualOnly = (command: string, retried: string) =>
@@ -494,6 +495,28 @@ Deno.test("the nightly shards together run every test of the suite exactly once"
   )
   // The step that names no shard would run the whole suite in every workflow of the matrix.
   expect(runs((await nightlyWorkflow()).steps![`e2e-full`], HOURLY_SHARDED_SUITE)).toBe(true)
+})
+
+Deno.test(`#3409 only a manual run that names tiers runs fewer specs than all`, async () => {
+  const command = list((await nightlyWorkflow()).steps![`e2e-full`].commands).at(-1)!
+  // As Woodpecker hands it to the shell: the matrix value written in, `$$` unescaped.
+  const shell = command.replace(/(?<!\$)\$\{SHARD\}/g, `1/2`).replaceAll(`$$`, `$`)
+  const asked = async (env: Record<string, string>) => {
+    const { stdout } = await new Deno.Command(`bash`, {
+      args: [`-c`, `deno() { printf '%s\n' "$@"; }\n${shell}`],
+      env: { AFFECTED_TIERS: ``, ...env },
+    }).output()
+    return new TextDecoder().decode(stdout).trim().split(`\n`).slice(2)
+  }
+  const AFFECTED_TIERS = `issuemill,core`
+  const hourly = [`--max-failures=10`, `--retries=1`, `--shard=1/2`]
+  expect(await asked({ CI_PIPELINE_EVENT: `manual`, AFFECTED_TIERS }))
+    .toEqual([...hourly, `--tier=issuemill,core`])
+  expect(await asked({ CI_PIPELINE_EVENT: `manual` })).toEqual(hourly)
+  for (const event of [`cron`, `tag`]) {
+    expect(await asked({ CI_PIPELINE_EVENT: event, AFFECTED_TIERS }))
+      .toEqual([`--max-failures=10`, `--shard=1/2`])
+  }
 })
 
 Deno.test("the nightly shards run every spec on the built SPA", async () => {

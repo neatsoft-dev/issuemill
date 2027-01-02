@@ -584,7 +584,7 @@
       "description": "Preview unit tests that import changed source files locally, without type-checking"
     },
     "affected": {
-      "command": "deno run --no-prompt --allow-run=git --allow-env=AFFECTED_BASE,AFFECTED_SCOPES ./infra/scripts/affected.ts",
+      "command": "deno run --no-prompt --allow-run=git --allow-env=AFFECTED_BASE,AFFECTED_SCOPES,AFFECTED_TIERS ./infra/scripts/affected.ts",
       "description": "Prints which deployed parts a change since --base <commit> touches"
     },
     "test:runtime": {

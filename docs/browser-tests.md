@@ -86,7 +86,9 @@ that calls the `/api/test/*` dev routes and returns the route.
 ## Tiers
 
 Every `e2e/*.e2e.ts` is in one tier, listed in `TIERS` in
-[`infra/scripts/e2e-local-plan.ts`](../infra/scripts/e2e-local-plan.ts). CI does not pick tiers yet.
+[`infra/scripts/e2e-local-plan.ts`](../infra/scripts/e2e-local-plan.ts). The
+hourly run leaves out `seed-hidden` when every changed file is known to spare the hidden pages
+([the engine update](homelab-engine-jobs.md#the-engine-update)); every other run takes every spec.
 
 | Tier          | Holds                                                                          |
 | ------------- | ------------------------------------------------------------------------------ |
@@ -95,8 +97,9 @@ Every `e2e/*.e2e.ts` is in one tier, listed in `TIERS` in
 | `seed-hidden` | Seed's pages the SPA links from nowhere, and admin pages without an engine part |
 
 To add a spec, add its file name to one tier. When in doubt, pick `core`: a spec wrongly in
-`seed-hidden` could miss a break. `deno task check` fails and names a spec with no tier or two, and
-a tier's name with no file.
+`seed-hidden` could miss a break. A `seed-hidden` spec must not open a page whose files `SHOWN_ONLY`
+in [`infra/scripts/affected.ts`](../infra/scripts/affected.ts) lists. `deno task check` fails and
+names a spec with no tier or two, and a tier's name with no file.
 
 `--tier` takes one tier or several, separated by commas. It refuses a named spec, `--smoke` and a
 website spec beside it. `--shard=<i>/<n>` (or `--shard <i>/<n>`) then takes every n-th spec of the
