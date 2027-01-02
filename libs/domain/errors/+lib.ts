@@ -61,6 +61,7 @@ import type {
   RunMessageErrorCode,
   RunStopErrorCode,
   SpendErrorCode,
+  WeeklyIdeaErrorCode,
 } from "@domain/engine"
 
 /** The closed list of error codes, the same on every transport. */
@@ -160,6 +161,7 @@ export type ErrorReason =
   | ChatDictationErrorCode
   | AskAnswerErrorCode
   | SpendErrorCode
+  | WeeklyIdeaErrorCode
 
 /** The arktype type of every error body the API sends. Nothing else may ride in it. */
 export const apiErrorBodySchema = type({

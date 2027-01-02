@@ -111,6 +111,8 @@ const OPERATIONS: ReadonlyArray<[string, unknown, `command` | `query`, string]> 
   [`engine.load_limits.set`, {}, `command`, `EngineLoadLimitsSetCommand`],
   [`engine.priorities.set`, {}, `command`, `EnginePrioritiesSetCommand`],
   [`engine.push.test`, {}, `command`, `EnginePushTestCommand`],
+  [`engine.weekly_idea.answer`, {}, `command`, `EngineWeeklyIdeaAnswerCommand`],
+  [`engine.weekly_idea.undo`, {}, `command`, `EngineWeeklyIdeaUndoCommand`],
   [`push.register`, { deviceId: `device-1`, subscription }, `command`, `PushRegisterCommand`],
   [`push.remove`, { deviceId: `device-1` }, `command`, `PushRemoveCommand`],
   [`push.list`, undefined, `query`, `PushListQuery`],
@@ -213,7 +215,7 @@ describe(`the features' operations over the buses`, () => {
 
   it(`hands each engine command the call's payload and idempotency key`, async () => {
     const engine = OPERATIONS.filter(([name]) => name.startsWith(`engine.`))
-    expect(engine.length).toBe(24)
+    expect(engine.length).toBe(26)
     for (const [name] of engine) {
       const { operations, buses } = build()
       await operations[name].handle(call({ name }))

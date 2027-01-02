@@ -641,6 +641,15 @@ describe(`Now's rows`, () => {
     expect(calls.navigated).toEqual([`/digests`])
   })
 
+  it(`links the weekly messages beside the daily digests, opened through the router`, async () => {
+    const calls = await mount()
+    const link = one(`now-weekly`)!
+    expect([link.textContent, link.getAttribute(`href`)]).toEqual([`Weekly messages`, `/weekly`])
+    expect(link.previousElementSibling?.getAttribute(`data-e2e`)).toBe(`now-digests`)
+    await act(() => (link as HTMLElement).click())
+    expect(calls.navigated).toEqual([`/weekly`])
+  })
+
   it(`names the figure under the bar: "Group limits $200"`, async () => {
     await mount()
     expect(one(`now-group-limits`)?.textContent).toBe(`Group limits $200`)

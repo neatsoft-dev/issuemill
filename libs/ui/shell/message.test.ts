@@ -240,6 +240,9 @@ const REASONS: Record<ErrorReason, true> = {
   VIDEO_NOT_DRAFT: true,
   VIDEO_NOT_FOUND: true,
   VIEW_ONLY: true,
+  WEEKLY_IDEA_ANSWERED: true,
+  WEEKLY_IDEA_INVALID: true,
+  WEEKLY_IDEA_NOT_FOUND: true,
 }
 
 describe(`errors`, () => {

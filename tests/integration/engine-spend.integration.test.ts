@@ -83,6 +83,8 @@ function api(app: postgres.Sql, role: UserRole | null, userId = 1) {
     checkProject: notHere,
     digests: notHere,
     digest: notHere,
+    weeklyList: notHere,
+    weekly: notHere,
     pushes: notHere,
     dictate: null,
     chatImagesFull: notHere,

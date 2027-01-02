@@ -213,7 +213,7 @@ describe("announcedPage", () => {
 })
 
 describe("Issuemill's routes", () => {
-  it("lists Projects, Add project, Runs, Spend, the daily digests, a project's, a run's and a digest's page in the route table", () => {
+  it("lists Projects, Add project, Runs, Spend, the daily digests, the weekly messages, a project's, a run's, a digest's and a week's page in the route table", () => {
     expect(routeFor("/projects")).toBe("/projects")
     expect(routeFor("/projects/new")).toBe("/projects/new")
     expect(routeFor("/projects/shop")).toBe("/projects/:name")
@@ -222,6 +222,8 @@ describe("Issuemill's routes", () => {
     expect(routeFor("/spend")).toBe("/spend")
     expect(routeFor("/digests")).toBe("/digests")
     expect(routeFor("/digests/abc")).toBe("/digests/:id")
+    expect(routeFor("/weekly")).toBe("/weekly")
+    expect(routeFor("/weekly/abc")).toBe("/weekly/:id")
   })
 
   it("keeps every Issuemill page for signed-in people", () => {
@@ -235,6 +237,8 @@ describe("Issuemill's routes", () => {
         "/spend",
         "/digests",
         "/digests/abc",
+        "/weekly",
+        "/weekly/abc",
       ]
     ) {
       expect(isMembersOnlyPath(path), path).toBe(true)
@@ -283,6 +287,7 @@ describe("spaPageTitle", () => {
     expect(title("/")).toBe(`Now · ${PRODUCT_NAME}`)
     expect(title("/projects/acme")).toBe(`Project · ${PRODUCT_NAME}`)
     expect(title("/digests")).toBe(`Daily digests · ${PRODUCT_NAME}`)
+    expect(title("/weekly/abc")).toBe(`Weekly messages · ${PRODUCT_NAME}`)
     expect(title("/notes")).toBe(`Notes · ${PRODUCT_NAME}`)
     expect(title("/notes/new")).toBe(`New note · ${PRODUCT_NAME}`)
     expect(title("/notes/abc")).toBe(`Note · ${PRODUCT_NAME}`)
