@@ -30,6 +30,7 @@ import { type FakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { HELD_DAYS } from "@server/engine-queue/testing/held-passes.ts"
 import { NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
+import { compareMigrationFiles } from "@spy4x/server/db"
 import { applyMigrations, migrationNames } from "./migrations.ts"
 import { QuotaSource, saveUsage } from "@server/engine-runs/+lib.ts"
 import { accountInGroup, onAccount, otherGroup } from "./engine-groups.ts"
@@ -271,31 +272,37 @@ Deno.test(`a ceiling stop still records the streak and explains the unreached sh
 })
 
 Deno.test(`the migration protects Live projects and remembered failures but leaves shadow streaks alone`, async () => {
-  const origin = `t_2026_12_30_214721`
+  const origin = `t_2026_12_30_214721_`
   await withFreshSchema(async (sql) => {
     await sql`INSERT INTO queue_projects (project, shadow, updated_at) VALUES ('seed', FALSE, ${NOW})`
     await sql`INSERT INTO tick_red_mains (repo, pipeline, failed) VALUES
       (${SEED}, 1, '[]'), (${SHOP}, 2, '[{"context":"build"}]'), ('acme/other', 3, '[]')`
-    await applyMigrations(sql, migrationNames().filter((name) => name >= origin))
+    await applyMigrations(
+      sql,
+      migrationNames().filter((name) => compareMigrationFiles(name, origin) >= 0),
+    )
     const rows = await sql.begin(readRedStreaks)
     expect(rows).toEqual([
       { repo: `acme/other`, pipeline: 3, issue: null, live: false },
       { repo: SEED, pipeline: 1, issue: null, live: true },
       { repo: SHOP, pipeline: 2, issue: null, live: true },
     ])
-  }, migrationNames().filter((name) => name < origin))
+  }, migrationNames().filter((name) => compareMigrationFiles(name, origin) < 0))
 })
 
 Deno.test(`a streak seeded by the migration records no fix or alert decision`, async () => {
   await withFreshSchema(async (sql) => {
     await redMain(sql, SHOP, 7, `${SHOP}#90`)
-    await applyMigrations(sql, migrationNames().filter((name) => name >= RED_MAINS_MIGRATION))
+    await applyMigrations(
+      sql,
+      migrationNames().filter((name) => compareMigrationFiles(name, RED_MAINS_MIGRATION) >= 0),
+    )
     await ready(sql)
     await pendingMerge(sql, `${SHOP}#1`, `${SHOP}#11`)
     await tick(deps(sql, github(P1(1))))
     expect(await redKinds(sql)).toEqual([])
     expect(await held(sql)).toContainEqual([DecisionKind.Skipped, `${SHOP}#1`, MERGING])
-  }, migrationNames().filter((name) => name < RED_MAINS_MIGRATION))
+  }, migrationNames().filter((name) => compareMigrationFiles(name, RED_MAINS_MIGRATION) < 0))
 })
 
 Deno.test(`a pass that fails records no streak, so the next pass still decides it`, async () => {
@@ -1016,7 +1023,10 @@ Deno.test(`a failed pass and its retry leave shadow release history untouched`, 
 Deno.test(`a lagged mirror leaves the migration's recorded stage intact without filling gaps`, async () => {
   await withFreshSchema(async (sql) => {
     await release(sql, { id: 1, stage: `checks`, version: `1.2.3` })
-    await applyMigrations(sql, migrationNames().filter((name) => name >= RELEASES_MIGRATION))
+    await applyMigrations(
+      sql,
+      migrationNames().filter((name) => compareMigrationFiles(name, RELEASES_MIGRATION) >= 0),
+    )
     await ready(sql)
     await tick(deps(sql, github()))
     await sql`UPDATE engine_releases SET stage = 'publish' WHERE id = 1`
@@ -1024,7 +1034,7 @@ Deno.test(`a lagged mirror leaves the migration's recorded stage intact without 
     expect(await recordedSteps(sql)).toEqual([{ release_id: 1, stage: `checks` }])
     expect((await held(sql)).filter(([kind]) => RELEASE_KINDS.includes(kind as DecisionKind)))
       .toEqual([])
-  }, migrationNames().filter((name) => name < RELEASES_MIGRATION))
+  }, migrationNames().filter((name) => compareMigrationFiles(name, RELEASES_MIGRATION) < 0))
 })
 
 Deno.test(`a release with an unexpected stage or an unreadable recipe fails no pass`, async () => {
