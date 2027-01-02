@@ -404,6 +404,14 @@ entries name the PR; a PR no item names closes nothing. That issue is closed as 
   open.
 
 No other issue the body names is ever closed, so `Unblocks #5` or `Follow-up to #5` closes nothing.
-The pass posts the comment before closing. If a read or write fails, it logs the failure and stops
-this close-out. A retry reads the issue again. It skips a closed issue and, on an open issue, skips
-the post only if `ENGINE_OWNER` already posted the exact narrowed comment for this PR.
+The pass posts the comment before closing. If a read or write fails during ordinary or narrowed
+issue cleanup (including GraphQL quota exhaustion), checkout cleanup still runs independently and
+the unfinished issues are persisted in `tick_push_marks` under `merge_cleanups` (`merge-cleanup.ts`)
+with the failing operation and next retry time (the GraphQL reset when active, otherwise 60 seconds
+later). The dispatcher loads pending cleanups on startup and wakes at the earliest `nextRetryAt`,
+making no GitHub requests before that time or the reset. Before retrying any writes, resume rechecks
+the merged PR (`mergeView`): if the PR cannot be read, it holds the entry for retry without writing;
+if the PR is not `MERGED` at the expected head or its author is outside or unreadable, it drops the
+entry without touching any issue. On retry, already-completed label removals, comments (including
+on comment threads spanning multiple GraphQL pages), and closed issues are skipped; outside-author
+issues are left untouched and never retried.
