@@ -4,7 +4,7 @@
  * - no arguments reads every engine setting the Limits and Priorities pages show;
  * - `set <name> <value> [--project <name or repo>] [--group <name>] [--account <name>]
  *   [--until <time>]` changes one setting through its setter in this folder, as the owner, with the
- *   value it has just read as `expected` (`live`, `review`, `checks`, `merge-without-ci`,
+ *   value it has just read as `expected` (`live`, `cloud`, `review`, `checks`, `merge-without-ci`,
  *   `merge-on-green`, `merge-all`, `manual-only`, `restart-main`, `approval-checks`, `trunk-check`
  *   and `command` take none). `--until` ends a `pause` or an
  *   `account-pause`;
