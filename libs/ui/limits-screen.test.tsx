@@ -49,7 +49,6 @@ const row = (over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   needsYou: 0,
   spend7Micros: 0,
   live: false,
-  account: `personal`,
   group: null,
   ...over,
 })

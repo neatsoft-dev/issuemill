@@ -5,7 +5,8 @@
  * - `set <name> <value> [--project <name or repo>] [--group <name>] [--account <name>]
  *   [--until <time>]` changes one setting through its setter in this folder, as the owner, with the
  *   value it has just read as `expected` (`live`, `review`, `checks`, `merge-without-ci`,
- *   `merge-on-green`, `merge-all`, `manual-only`, `restart-main`, `approval-checks` and `command` take none). `--until` ends a `pause` or an
+ *   `merge-on-green`, `merge-all`, `manual-only`, `restart-main`, `approval-checks`, `trunk-check`
+ *   and `command` take none). `--until` ends a `pause` or an
  *   `account-pause`;
  * - `group create <name>` makes a group the owner owns, and `group move-account <account> <group>`
  *   moves an account with every project on it into a group.
@@ -48,6 +49,7 @@ import {
   ProjectReviewBody,
   ProjectStopBody,
   Provider,
+  TrunkCheckName,
   type WorkstationCpuReadback,
 } from "@domain/engine"
 import { parseGroupName } from "@domain/groups"
@@ -377,6 +379,8 @@ const onOff = (text: string) => text.toLowerCase() === `on` ? true : isOff(text)
 const checkNames = (text: string) => isOff(text) ? [] : text.split(`,`).map((name) => name.trim())
 /** A reason, or `null` for `off`, which clears it. */
 const reasonOrOff = (text: string) => isOff(text) ? null : text
+/** A deno task name for trunk-based landings, or `null` for `off`, which clears it. */
+const trunkCheckOrOff = (text: string) => isOff(text) ? null : text
 
 /** `body(payload)`, or the setting's `INVALID` error when the payload is not one. */
 function checked<T>(
@@ -414,6 +418,7 @@ const CLI_CHECKS = ProjectChecksBody.merge({
   "manualOnly?": `boolean`,
   "restartMain?": `boolean`,
   "approvals?": ProjectChecksBody.get(`required`),
+  "trunkCheck?": TrunkCheckName.or(`null`),
 })
 
 /**
@@ -536,6 +541,7 @@ export const SETTINGS: Record<string, Setting> = {
   "manual-only": projectChecks(`manualOnly`, onOff),
   "restart-main": projectChecks(`restartMain`, onOff),
   "approval-checks": projectChecks(`approvals`, checkNames),
+  "trunk-check": projectChecks(`trunkCheck`, trunkCheckOrOff),
   stop: {
     perProject: true,
     async set({ store, state, value, project, actor }) {

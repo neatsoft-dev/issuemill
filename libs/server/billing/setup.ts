@@ -422,6 +422,20 @@ export function createFakeBilling(
         value: { id: `cs_fake_${uuidV7()}`, url: request.successUrl },
       })
     },
+    // Development checkouts redirect immediately and leave no session to look up.
+    readCheckout() {
+      return Promise.resolve({
+        ok: false,
+        error: { code: "provider_error", message: "checkout not found", status: 404 },
+      })
+    },
+    // Development records no charges, so there is none to look up.
+    readCharge() {
+      return Promise.resolve({
+        ok: false,
+        error: { code: "provider_error", message: "charge not found", status: 404 },
+      })
+    },
     // Nothing is billed in development, so the change is only answered: the subscription as it
     // would stand, on the Pro plan.
     updateQuantity(request) {

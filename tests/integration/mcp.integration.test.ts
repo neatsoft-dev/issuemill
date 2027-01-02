@@ -15,6 +15,7 @@ import { RunMode } from "@domain/engine"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { createApiTokens } from "../../apps/api/services/api-tokens.ts"
 import { createMcpRoute } from "../../apps/api/routes/mcp.ts"
+import { UNEXPECTED_ERROR_MESSAGE } from "../../apps/api/services/error-response.ts"
 import type { APIContext } from "../../apps/api/_types.ts"
 import "@server/engine-settings/testing.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
@@ -64,7 +65,7 @@ async function personWithToken(
 const passThrough: MiddlewareHandler = async (_c, next) => await next()
 
 /** The route as `index.ts` mounts it, with open rate limits and the clock at {@link NOW}. */
-function buildApp(sql: postgres.Sql) {
+function buildApp(sql: postgres.Sql, readTimeoutMs?: number) {
   const tokens = createApiTokens({
     db: new AppDbBase({ sql }),
     key: TOKEN_KEY,
@@ -89,7 +90,7 @@ function buildApp(sql: postgres.Sql) {
       auditRefusal: (c, tokenId, reason) => tokens.auditRefusal(c, tokenId, reason),
       limitByIp: passThrough,
       limitByToken: passThrough,
-      reader: (token, role) => tokenReader(sql, token, role, () => NOW),
+      reader: (token, role) => tokenReader(sql, token, role, () => NOW, readTimeoutMs),
     }),
   )
   let id = 1
@@ -768,5 +769,35 @@ Deno.test("queue limits open items independently of the Now page and keeps full 
     expect(queue.counts).toEqual({ queued: items.length })
     expect((await tool(secret, "queue", { limit: 200 })).open).toHaveLength(200)
     expect((await readQueue(sql)).open).toHaveLength(QUEUE_SHOWN)
+  })
+})
+
+Deno.test("a slow MCP read times out with -32603 without affecting unrelated queries on the same pool", async () => {
+  await withSchema(async (sql) => {
+    const { secret } = await personWithToken(sql, UserRole.ADMIN)
+    const { rpc } = buildApp(sql, 50)
+    const holder = await sql.reserve()
+    let answered: { error?: { code: number; message: string } }
+    try {
+      await holder`BEGIN`
+      await holder`LOCK TABLE engine_queue IN ACCESS EXCLUSIVE MODE`
+      const response = await rpc(secret, "tools/call", { name: "queue", arguments: {} })
+      expect(response.status).toBe(200)
+      answered = await response.json()
+    } finally {
+      await holder`ROLLBACK`.catch(() => {})
+      holder.release()
+    }
+    expect(answered.error).toEqual({
+      code: -32603,
+      message: `MCP error -32603: ${UNEXPECTED_ERROR_MESSAGE}`,
+    })
+    expect(JSON.stringify(answered)).not.toContain("statement timeout")
+
+    const [{ statementTimeout }] = await sql<{ statementTimeout: string }[]>`
+      SHOW statement_timeout`
+    expect(statementTimeout).toBe("0")
+    // A query slower than the 50ms MCP read timeout still completes on the same pool.
+    await sql`SELECT pg_sleep(0.1)`
   })
 })

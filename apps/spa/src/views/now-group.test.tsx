@@ -378,7 +378,6 @@ describe(`Now following the selected group`, () => {
         queued: 0,
         running: 0,
         needsYou: 0,
-        account: null,
         group: null,
         spend7Micros: 0,
       }]

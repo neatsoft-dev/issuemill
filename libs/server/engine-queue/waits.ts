@@ -25,7 +25,7 @@ import {
 } from "./build.ts"
 import { type BlockerState, type GitHub, READ_POOL } from "./github.ts"
 import { OWNER_LABELS } from "./owner-held.ts"
-import { type QueueItem, QueueStatus } from "./queue.ts"
+import { isUnblock, type QueueItem, QueueStatus, UNBLOCK } from "./queue.ts"
 import { type Comment, ISSUE_REF, repoOf, textBlockers, waitRefs } from "./refs.ts"
 import { staleClaims } from "./stale.ts"
 import { liveProjects, readItems, registeredProjects } from "./store.ts"
@@ -69,6 +69,8 @@ export interface Moving {
   watched: ReadonlySet<string>
   /** The blockers whose read failed when this pass asked whether they may be queued. */
   unread: ReadonlySet<string>
+  /** Canonical lower-case refs of `needs-consumer` proposals, which do not promote blockers alone. */
+  needsConsumer?: ReadonlySet<string>
   /**
    * The repositories whose name is known to be the registered one when a lookup of names failed,
    * else `null`. An open blocker of any other then holds: it may be a running issue's old name.
@@ -438,6 +440,10 @@ async function queuedNext(
   issue: string,
 ): Promise<boolean | undefined> {
   const key = (each: string) => moving.canon(each).toLowerCase()
+  const self = [...moving.items.values()].find((row) => key(row.issue) === key(issue))
+  const wantedByReal = self !== undefined && isUnblock(self.source) &&
+    !moving.needsConsumer?.has(key(self.source.slice(UNBLOCK.length)))
+  if (moving.needsConsumer?.has(key(issue)) && !wantedByReal) return false
   if (!state.open || state.updatedAt) return false
   const rows = [...moving.items.values()].filter((row) => key(row.issue) === key(ref))
   if (rows.some((row) => row.status !== QueueStatus.Dropped)) return false

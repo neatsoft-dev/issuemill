@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
-import { Provider } from "@domain/engine"
+import { ProjectChecksBody, Provider } from "@domain/engine"
+import { type } from "arktype"
 import {
   type EngineSettings,
   main,
@@ -684,6 +685,7 @@ const PROJECT_VALUES: Record<string, string> = {
   "manual-only": `on`,
   "restart-main": `on`,
   "approval-checks": `test`,
+  "trunk-check": `trunk:check`,
   stop: `broken`,
   "lead-limit": `1`,
   account: `personal`,
@@ -845,4 +847,78 @@ Deno.test(`#3271 approval-checks replaces the named project's list, and off clea
     [`seed`, { approvals: [`change-approval`, `legal`] }],
     [`seed`, { approvals: [] }],
   ])
+})
+
+Deno.test(`trunk-check stores a valid task name, off or OFF clears it, and unknown project fails`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set trunk-check trunk:check --project seed`, store)).code).toBe(0)
+  expect((await run(`set trunk-check off --project seed`, store)).code).toBe(0)
+  expect((await run(`set trunk-check OFF --project seed`, store)).code).toBe(0)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { trunkCheck: `trunk:check` }],
+    [`seed`, { trunkCheck: null }],
+    [`seed`, { trunkCheck: null }],
+  ])
+
+  const missing = fakeStore()
+  missing.store.setProjectChecks = () => Promise.resolve({ outcome: `not_found` })
+  const notFound = await run(`set trunk-check trunk:check --project seed`, missing.store)
+  expect(notFound).toEqual({
+    code: 1,
+    body: {
+      success: false,
+      error: `trunk-check: Project not found`,
+      code: `PROJECT_NOT_FOUND`,
+    },
+  })
+})
+
+Deno.test(`trunk-check accepts boundary valid names and refuses invalid ones without writing`, async () => {
+  const { store, calls } = fakeStore()
+  const maxName = `a`.repeat(64)
+  for (const valid of [`a`, maxName, `trunk:check_1.0-rc`]) {
+    expect((await run(`set trunk-check ${valid} --project seed`, store)).code, valid).toBe(0)
+  }
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { trunkCheck: `a` }],
+    [`seed`, { trunkCheck: maxName }],
+    [`seed`, { trunkCheck: `trunk:check_1.0-rc` }],
+  ])
+
+  const rejected = fakeStore()
+  const now = () => NOW
+  const { github } = fakeGithub(8)
+  for (
+    const bad of [
+      ``,
+      `-opt`,
+      `a b`,
+      `a/b`,
+      `a`.repeat(65),
+      `a\nb`,
+      `a\x00b`,
+    ]
+  ) {
+    const outcome = await main([`set`, `trunk-check`, bad, `--project`, `seed`], {
+      store: rejected.store,
+      github,
+      now,
+    })
+    expect(outcome.code, JSON.stringify(bad)).toBe(1)
+    expect(outcome.body, JSON.stringify(bad)).toMatchObject({
+      success: false,
+      code: `PROJECT_CHECKS_INVALID`,
+    })
+  }
+  expect(rejected.calls).toEqual([])
+})
+
+Deno.test(`ProjectChecksBody rejects trunkCheck because it is CLI-only`, () => {
+  const parsed = ProjectChecksBody({
+    required: [],
+    withoutCi: false,
+    merging: false,
+    trunkCheck: `trunk:check`,
+  })
+  expect(parsed).toBeInstanceOf(type.errors)
 })

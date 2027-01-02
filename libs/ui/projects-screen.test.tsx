@@ -18,6 +18,8 @@ import { PROJECTS_TEXT, ProjectsScreen, type ProjectsScreenProps } from "./proje
 import { projectPath } from "./shell/progressive.tsx"
 import { LOADING_DELAY_MS as SKELETON_DELAY_MS } from "./notes/notes-screen.tsx"
 
+const PERSONAL = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
+
 const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow => ({
   name,
   running: 0,
@@ -26,8 +28,7 @@ const row = (name: string, over: Partial<ProjectListRow> = {}): ProjectListRow =
   needsYou: 0,
   spend7Micros: 0,
   live: false,
-  account: `personal`,
-  group: null,
+  group: PERSONAL,
   ...over,
 })
 
@@ -141,8 +142,9 @@ describe(`Projects' rows`, () => {
     await mount()
     expect(rows().map((tr) => tr.querySelector(`[data-e2e="projects-row-link"]`)?.textContent))
       .toEqual([`shop`, `seed`, `zond`, `a b#c`])
-    expect(cells()[0]).toEqual([`personal`, `2 of 3 running`, `7`, `1`, `$112`])
-    expect(metas()[0]).toEqual([`2 of 3 running`, `personal`, `7 queued`, `1 needs you`, `$112`])
+    expect(cells()[0]).toEqual([`Personal`, `2 of 3 running`, `7`, `1`, `$112`])
+    expect(metas()[0]).toEqual([`2 of 3 running`, `Personal`, `7 queued`, `1 needs you`, `$112`])
+    expect(document.querySelector(`[data-e2e="projects-row-account"]`)).toBeNull()
   })
 
   it(`shows active counts even when there is no project cap`, async () => {
@@ -161,9 +163,9 @@ describe(`Projects' rows`, () => {
 
   it(`leaves a zero queue, needs-you or spend out instead of writing 0`, async () => {
     await mount()
-    expect(cells()[2]).toEqual([`personal`, `0 running`, ``, ``, ``])
-    expect(metas()[2]).toEqual([`0 running`, `personal`])
-    expect(metas()[1]).toEqual([`1 running`, `personal`, `$4.50`])
+    expect(cells()[2]).toEqual([`Personal`, `0 running`, ``, ``, ``])
+    expect(metas()[2]).toEqual([`0 running`, `Personal`])
+    expect(metas()[1]).toEqual([`1 running`, `Personal`, `$4.50`])
   })
 
   it(`wraps the name and every fact in bdi, so a right-to-left page keeps their order`, async () => {
@@ -174,63 +176,63 @@ describe(`Projects' rows`, () => {
     expect(rows()[0].querySelectorAll(`td bdi`).length).toBeGreaterThanOrEqual(8)
   })
 
+  it(`shows the active group alone with no leading separator`, async () => {
+    const team = { id: `01900000-0000-7000-8000-0000000000a2`, name: `Team` }
+    await mount({
+      projects: [row(`shop`, { group: team, live: true })],
+    })
+    expect(cells()[0][0]).toBe(`Team`)
+    expect(metas()[0][1]).toBe(`Team`)
+    expect(rows()[0].querySelector(`th, td`)?.textContent).not.toContain(` · `)
+    const groupNodes = [...rows()[0].querySelectorAll(`[data-e2e="projects-row-group"]`)]
+    expect(groupNodes).toHaveLength(2)
+    // Preact sets `translate={false}` as a DOM property, which happy-dom omits; e2e/projects.e2e.ts
+    // asserts `translate="no"` in Chromium.
+    for (const node of groupNodes) {
+      expect(node.tagName).toBe(`BDI`)
+      expect(node.textContent).toBe(`Team`)
+    }
+    expect(one(`limits-row`)?.querySelector(`[role="switch"]`)?.getAttribute(`aria-checked`))
+      .toBe(`true`)
+  })
+
   for (
     const [role, action] of [
-      [`admin`, `Sign in on the host or open the project to switch accounts.`],
-      [`reader`, `Ask an admin to switch accounts.`],
-    ]
+      [`admin`, `Open the project to choose a group.`],
+      [`reader`, `Ask an admin to choose a group.`],
+    ] as const
   ) {
-    it(`shows the ${role} how to resolve a missing sign-in without changing Automation`, async () => {
-      const group = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Team` }
-      await mount({
-        canEdit: role === `admin`,
-        online: false,
-        projects: [row(`shop`, { account: `neatsoft`, group, live: true }), row(`seed`)],
-        accounts: [
-          {
-            name: `neatsoft`,
-            signedIn: false,
-            group,
-            projects: [`shop`],
-            usage: null,
-            hold: null,
-          },
-          {
-            name: `personal`,
-            signedIn: true,
-            group: null,
-            projects: [`seed`],
-            usage: null,
-            hold: null,
-          },
-        ],
-      })
-      const expected = [`neatsoft · Team No sign-in on the host. ${action}`, `personal`]
-      expect(cells().map((cell) => cell[0])).toEqual(expected)
-      expect(metas().map((meta) => meta[1])).toEqual(expected)
-      expect(one(`limits-row`)?.querySelector(`[role="switch"]`)?.getAttribute(`aria-checked`))
-        .toBe(`true`)
-    })
-  }
-
-  it(`explains a missing group but leaves an unknown sign-in unflagged`, async () => {
-    const group = { id: `01900000-0000-7000-8000-0000000000a1`, name: `Personal` }
-    await mount({
-      projects: [
-        row(`shop`, { account: `neatsoft`, group }),
-        row(`orphan`, { account: null, group: null }),
-      ],
-    })
-    const expected = [
-      `neatsoft · Personal`,
-      `No active group. New runs can’t start. Open the project to choose a group.`,
-    ]
-    expect(cells().map((cell) => cell[0])).toEqual(expected)
-    expect(metas().map((meta) => meta[1])).toEqual(expected)
-    expect(document.querySelector(`[data-e2e="projects-row-group"]`)?.textContent).toBe(
-      ` · Personal`,
+    it(
+      `explains a missing group to ${
+        role === `admin` ? `an admin` : `a reader`
+      } without translate="no"`,
+      async () => {
+        await mount({
+          canEdit: role === `admin`,
+          projects: [
+            row(`shop`, { group: PERSONAL }),
+            row(`orphan`, { group: null }),
+          ],
+        })
+        const expected = [
+          `Personal`,
+          `No active group. New runs can’t start. ${action}`,
+        ]
+        expect(cells().map((cell) => cell[0])).toEqual(expected)
+        expect(metas().map((meta) => meta[1])).toEqual(expected)
+        const orphanGroups = [...rows()[1].querySelectorAll(`[data-e2e="projects-row-group"]`)]
+        expect(orphanGroups).toHaveLength(2)
+        for (const node of orphanGroups) {
+          expect(node.tagName).toBe(`BDI`)
+          expect(node.getAttribute(`translate`)).toBeNull()
+          expect(node.querySelector(`.text-danger`)?.textContent).toBe(
+            `No active group. New runs can’t start.`,
+          )
+        }
+        expect(rows()[1].querySelectorAll(`[data-e2e="projects-row-group"] a`)).toHaveLength(0)
+      },
     )
-  })
+  }
 
   it(`shows a renamed project's current name while its link and switch keep the saved one`, async () => {
     const changed: [string, boolean][] = []
