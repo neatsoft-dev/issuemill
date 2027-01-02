@@ -6,7 +6,7 @@
  */
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import type { WeeklyShippedProject } from "@domain/engine"
+import type { WeeklyCheckTimeProject, WeeklyShippedProject } from "@domain/engine"
 import type { IdeaHistoryEntry, SelectedWeeklyIdea } from "./ideas.ts"
 import type { WeekBounds } from "./window.ts"
 
@@ -14,6 +14,7 @@ import type { WeekBounds } from "./window.ts"
 export interface StoreWeeklyMessageInput {
   bounds: WeekBounds
   shipped: readonly WeeklyShippedProject[]
+  checkTimes?: readonly WeeklyCheckTimeProject[]
   ideas: readonly SelectedWeeklyIdea[]
   now: Date
 }
@@ -24,7 +25,26 @@ export interface StoreWeeklyMessageResult {
   created: boolean
   pushedAt: Date | null
   shipped: readonly WeeklyShippedProject[]
+  checkTimes: readonly WeeklyCheckTimeProject[]
   ideaCount: number
+}
+
+/**
+ * Reads `check_times` from `weekly_messages` in the preceding 28 days (4 weeks) before
+ * `weekStart`, newest week first.
+ */
+export async function readCheckTimeHistory(
+  sql: postgres.Sql,
+  weekStart: string,
+): Promise<WeeklyCheckTimeProject[][]> {
+  const rows = await sql<{ check_times: WeeklyCheckTimeProject[] }[]>`
+    SELECT check_times
+    FROM weekly_messages
+    WHERE week_start < ${weekStart}::date
+      AND week_start >= (${weekStart}::date - INTERVAL '28 days')
+    ORDER BY week_start DESC
+  `
+  return rows.map((row) => Array.isArray(row.check_times) ? row.check_times : [])
 }
 
 /**
@@ -65,7 +85,7 @@ export async function readIdeaHistory(
 /**
  * Stores a weekly message and its ideas in one transaction. Idempotent on `week_start`: if a row
  * already exists for that week, returns the existing row's `{ id, created: false, pushedAt,
- * shipped, ideaCount }` without inserting duplicate ideas.
+ * shipped, checkTimes, ideaCount }` without inserting duplicate ideas.
  */
 export async function storeWeeklyMessage(
   sql: postgres.Sql,
@@ -73,10 +93,12 @@ export async function storeWeeklyMessage(
 ): Promise<StoreWeeklyMessageResult> {
   return await sql.begin(async (tx) => {
     const id = uuidV7()
+    const checkTimes = input.checkTimes ?? []
     const shippedJson: postgres.JSONValue = JSON.parse(JSON.stringify(input.shipped))
+    const checkTimesJson: postgres.JSONValue = JSON.parse(JSON.stringify(checkTimes))
     const inserted = await tx<{ id: string }[]>`
       INSERT INTO weekly_messages (
-        id, week_start, week_end, since, until, shipped, created_at
+        id, week_start, week_end, since, until, shipped, check_times, created_at
       )
       VALUES (
         ${id},
@@ -85,6 +107,7 @@ export async function storeWeeklyMessage(
         ${input.bounds.since},
         ${input.bounds.until},
         ${tx.json(shippedJson)},
+        ${tx.json(checkTimesJson)},
         ${input.now}
       )
       ON CONFLICT (week_start) DO NOTHING
@@ -95,11 +118,13 @@ export async function storeWeeklyMessage(
         id: string
         pushed_at: Date | null
         shipped: WeeklyShippedProject[]
+        check_times: WeeklyCheckTimeProject[]
         idea_count: number
       }[]>`
         SELECT m.id,
                m.pushed_at,
                m.shipped,
+               m.check_times,
                (SELECT COUNT(*)::int FROM weekly_message_ideas i WHERE i.message_id = m.id) AS idea_count
         FROM weekly_messages m
         WHERE m.week_start = ${input.bounds.weekStart}::date
@@ -109,6 +134,7 @@ export async function storeWeeklyMessage(
         created: false,
         pushedAt: existing.pushed_at ? new Date(existing.pushed_at) : null,
         shipped: existing.shipped,
+        checkTimes: Array.isArray(existing.check_times) ? existing.check_times : [],
         ideaCount: existing.idea_count,
       }
     }
@@ -137,6 +163,7 @@ export async function storeWeeklyMessage(
       created: true,
       pushedAt: null,
       shipped: input.shipped,
+      checkTimes,
       ideaCount: input.ideas.length,
     }
   })

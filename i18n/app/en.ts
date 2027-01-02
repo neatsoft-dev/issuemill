@@ -1102,6 +1102,7 @@ export default {
   "GuestScreens.tryFromSignInDemo": "You'll get a fresh account with demo data to play with.",
   "GuestScreens.demoWipe": "Public demo, wiped every day at {time}.",
   "GuestScreens.createRealAccount": "Create your real account",
+  "GuestScreens.demoTask": "Try it: <task>Open a sample note</task>",
   "GuestScreens.banner":
     "This account lives only in this browser. If the browser's data is cleared, it's gone. Add a sign-in method to keep it.",
   "GuestScreens.hide": "Hide this message",
@@ -1909,12 +1910,40 @@ export default {
   "SignInMethods.passkeyName": "Passkey name",
   "SignInMethods.addedUsed": "Added <added></added> · Last used <used></used>",
   "SignInMethods.addedUnused": "Added <added></added> · Not used yet",
+  "SignInMethods.addedLinked": "Added <added></added>",
   "SignInMethods.usedHere": "Used on this device",
   "SignInMethods.linkedAccount": "Linked account",
   "SignInMethods.onlyPasskey": "This is your only way to sign in, so you can't remove it.",
   "SignInMethods.onlyLinked": "This is your only way to sign in, so you can't unlink it.",
   "SignInMethods.passkeyNotSaved": "Could not save the passkey. Try again.",
   "SignInMethods.passkeyOnDevice": "This device already has a passkey for your account.",
+  "SignInReview.notice":
+    "You reset your password. Other ways to sign in to your account still work.",
+  "SignInReview.review": "Review",
+  "SignInReview.title": "Other ways to sign in",
+  "SignInReview.intro":
+    "You reset your password on <date></date>. Everything listed here still gives access to your account without it. If you added all of it yourself, you can keep it. If not, remove it.",
+  "SignInReview.someInSecurity": "Remove only some in Security",
+  "SignInReview.removing":
+    "Removing signs out every device that signed in with anything listed here. Your password still works. To use a passkey or linked account again, add it again in your profile.",
+  "SignInReview.removingCurrent":
+    "Removing signs out every device that signed in with anything listed here, this one included. Sign in again with your password. To use a passkey or linked account again, add it again in your profile.",
+  "SignInReview.passkeysToo": "Delete removed passkeys from your password manager too.",
+  "SignInReview.telegramToo":
+    "Removing also unlinks your Telegram chat, which gets your notifications and can act for you. To unlink only the chat, go to Notifications in your profile.",
+  "SignInReview.passwordHint":
+    "Use your new password. Both choices need it, so nobody else can decide for you.",
+  "SignInReview.removeAll": "Remove all",
+  "SignInReview.removeBusy": "Removing…",
+  "SignInReview.keepAll": "Keep all",
+  "SignInReview.keepBusy": "Saving…",
+  "SignInReview.failed": "Could not save your choice. Try again.",
+  "SignInReview.removed": "Removed from your account",
+  "SignInReview.removedBody":
+    "The devices that signed in this way were signed out. Your password still works.",
+  "SignInReview.removedHere": "This device was signed out too. Sign in with your password.",
+  "SignInReview.kept": "Nothing was removed",
+  "SignInReview.keptBody": "You can remove a sign-in method anytime in your profile.",
   "SignUpCodeScreen.checkFailed": "Could not check the code",
   "SignUpCodeScreen.offline": "Can't reach the server. Try again.",
   "SignUpCodeScreen.title": "Check your inbox",
@@ -3292,13 +3321,16 @@ export default {
   },
   "Project.raised": "Its group's daily limit still applies.",
   "Project.undo": "Undo",
-  "Project.account": "Account",
-  "Project.accountHelp":
-    "Runs in {name} sign in as this account, and count against its session and weekly limits.",
-  "Project.accountOffline": "Connect to change the account.",
-  "Project.accountFailed": "Couldn't change the account. Check your connection, then try again.",
-  "Project.accountSet": "Account set to {name}.",
-  "Project.accountNext": "Runs going now keep their account. The next one signs in as this one.",
+  "Project.group": "Group",
+  "Project.groupNoAccountsTag": "no accounts",
+  "Project.groupHelp":
+    "Runs in {name} use this group's accounts and count against its daily limit. Pick another group, then confirm to move it.",
+  "Project.groupHelpOnly":
+    "Runs in {name} use this group's accounts and count against its daily limit. You belong to no other active group.",
+  "Project.groupOffline": "Connect to change the group.",
+  "Project.groupFailed": "Couldn't change the group. Check your connection, then try again.",
+  "Project.groupSet": "Project moved to {group}.",
+  "Project.groupNext": "Runs going now finish. New runs use this group's accounts and daily limit.",
   "Project.review": "Daily review",
   "Project.reviewOn": "On",
   "Project.reviewOff": "Off",
@@ -3311,24 +3343,17 @@ export default {
     "Couldn't change the daily review. Check your connection, then try again.",
   "Project.reviewSetOn": "Daily review on.",
   "Project.reviewSetOff": "Daily review off.",
-  "Project.noSignInTitle": "No sign-in for account {name}",
-  "Project.noSignInBody":
-    "No run of this project starts until you run claude-as {name} --setup on this machine, or pick another account.",
-  "Project.groupAccounts": "In group {group}. Only its accounts are offered.",
-  "Project.groupNoAccounts":
-    "In group {group}, which has no account with a sign-in. Assign one to it on Limits.",
   "Project.notStartingTitle": "No run of this project starts",
   "Project.noGroupTitle": "This project belongs to no group",
-  "Project.noGroupBody":
-    "No run of it starts until it has an account. Pick one, then confirm: the project joins that account's group.",
-  "Project.groupApply": "Put in {group}",
-  "Project.groupApplyNone": "Pick an account first",
+  "Project.noGroupBody": "No run of this project starts until you move it to an active group.",
+  "Project.noGroupHelp":
+    "Pick a group, then confirm to move {name}. Empty groups are allowed, though runs wait for an account with a sign-in.",
+  "Project.groupApply": "Move to {group}",
   "Project.groupDeletedTitle": "Group {name} was deleted",
   "Project.groupDeletedBody":
-    "No run of this project starts until you move it to a group below, or restore {name}.",
+    "No run of this project starts until you move it to an active group, or restore {name}.",
   "Project.noGroupNone":
-    "No group you belong to has an account with a sign-in. Assign one on Limits first.",
-  "Project.groupSet": "Project moved to {group}.",
+    "You don't belong to any active group. Create or join a group first, then move this project there.",
   "Project.queuePartial": "Showing {shown} of {total} open issues.",
   "Project.queueTitle": {
     "one": "Queue · {count}",

@@ -1,6 +1,5 @@
 import type postgres from "postgres"
-import { accountOf, type AccountStats } from "@domain/engine"
-import { codeProject } from "@server/engine-settings/install.ts"
+import type { AccountStats } from "@domain/engine"
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -63,18 +62,15 @@ export async function readAccountMerged(db: postgres.Sql, now: Date): Promise<Ac
 
 /**
  * Each of `names`' stats from `runs` and `merged`, by name, every name present (all zeros without
- * either). A new engine's run counts for the account it signed in as; an old engine's run, whose
- * table names no account, for its project's account now (`projectOf`, then `accountOf` over
- * `accounts`), and for none when that project has none. A run or a merged count of an account not
- * in `names` counts nowhere. Runs and spend are bucketed by when the run started. O(runs) time and
- * memory.
+ * either). Counts only runs that record their account (`run.account`); historical runs retain
+ * their account and legacy runs with no account count for none. A run or a merged count of an
+ * account not in `names` counts nowhere. Runs and spend are bucketed by when the run started.
+ * O(runs) time and memory.
  */
 export function accountStats(
   names: readonly string[],
   runs: readonly AccountRun[],
-  accounts: ReadonlyMap<string, string>,
   merged: readonly AccountMerged[],
-  ownerOf: (name: string) => string = (name) => name,
 ): Map<string, AccountStats> {
   const stats = new Map(names.map((name) => [name, {
     runsToday: 0,
@@ -85,7 +81,7 @@ export function accountStats(
     spend7Micros: 0,
   }]))
   for (const run of runs) {
-    const name = run.account ?? accountOf(accounts, ownerOf(codeProject(run.issue, run.cwd)))
+    const name = run.account
     const row = name === null ? undefined : stats.get(name)
     if (row === undefined) continue
     const micros = Number(run.micros ?? 0)

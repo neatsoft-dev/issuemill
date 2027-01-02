@@ -41,6 +41,7 @@ const page = (...ideas: WeeklyIdea[]): WeeklyMessagePage => ({
   ideaCount: ideas.length,
   openCount: ideas.filter((one) => one.decision === null).length,
   shipped: [],
+  checkTimes: [],
   ideas,
   previousId: null,
   previousWeekStart: null,

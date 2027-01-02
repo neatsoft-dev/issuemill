@@ -488,6 +488,7 @@ describe("the pull after a hint", () => {
     const page = {
       ...row,
       shipped: [],
+      checkTimes: [],
       ideas: [],
       previousId: null,
       previousWeekStart: null,

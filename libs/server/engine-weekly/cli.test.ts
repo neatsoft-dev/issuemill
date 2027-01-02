@@ -47,6 +47,7 @@ function makeDeps(overrides: Partial<WeeklyCliDeps> = {}) {
         },
       ]),
     readHistory: () => Promise.resolve(new Map()),
+    readCheckTimes: () => Promise.resolve([]),
     store: (input) => {
       storedCalls.push(1)
       return Promise.resolve({
@@ -54,6 +55,7 @@ function makeDeps(overrides: Partial<WeeklyCliDeps> = {}) {
         created: storedCalls.length === 1,
         pushedAt: existingPushedAt,
         shipped: input.shipped,
+        checkTimes: input.checkTimes ?? [],
         ideaCount: input.ideas.length,
       })
     },
@@ -156,6 +158,7 @@ describe(`weeklyCli`, () => {
           created: false,
           pushedAt: null,
           shipped: storedShipped,
+          checkTimes: [],
           ideaCount: 4,
         }),
     })
@@ -168,6 +171,51 @@ describe(`weeklyCli`, () => {
     expect(pushed).toHaveLength(1)
     expect(pushed[0].title).toBe(`This week: 5 shipped, 4 ideas to approve`)
     expect(marked).toHaveLength(1)
+  })
+
+  it(`summarizes check times on dry run and includes slower projects in the push`, async () => {
+    const { deps, pushed } = makeDeps({
+      readCheckTimes: () =>
+        Promise.resolve([
+          {
+            project: `alpha`,
+            status: `ok`,
+            runCount: 5,
+            medianMs: 600_000,
+            p90Ms: 720_000,
+            waitMs: 18_000,
+            baselineMedianMs: 420_000,
+            deltaMs: 180_000,
+            deltaPct: 43,
+            slower: true,
+            grewMost: { job: `test`, deltaMs: 90_000 },
+          },
+          {
+            project: `beta`,
+            status: `not_measured`,
+            runCount: 0,
+            medianMs: null,
+            p90Ms: null,
+            waitMs: null,
+            baselineMedianMs: null,
+            deltaMs: null,
+            deltaPct: null,
+            slower: false,
+            grewMost: null,
+            error: `HTTP 502`,
+          },
+        ]),
+    })
+    const dry = await weeklyCli([`--dry-run`], deps)
+    expect(dry.text).toContain(`Check times:`)
+    expect(dry.text).toContain(
+      `check alpha: median 10.0 min, p90 12.0 min, wait 0.3 min, vs 4-wk low +3.0 min (+43%) [slower], grew most: test +1.5 min`,
+    )
+    expect(dry.text).toContain(`check beta: not measured (HTTP 502)`)
+
+    const live = await weeklyCli([], deps)
+    expect(live.code).toBe(0)
+    expect(pushed[0].body).toContain(`Slower checks: alpha +3.0 min (+43%).`)
   })
 
   it(`exits with code 2 on an unknown flag`, async () => {

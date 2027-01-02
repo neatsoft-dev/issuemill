@@ -3,9 +3,6 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { type AccountMerged, type AccountRun, accountStats } from "./account-stats.ts"
 
-// `shop` runs on account A, `stray` on none.
-const ACCOUNTS = new Map([[`shop`, `A`]])
-
 /** A new engine's run of A that started today, at $2. */
 const run = (over: Partial<AccountRun> = {}): AccountRun => ({
   account: `A`,
@@ -26,7 +23,7 @@ const ZERO = {
 }
 
 const statsOf = (runs: AccountRun[], names = [`A`], merged: AccountMerged[] = []) =>
-  accountStats(names, runs, ACCOUNTS, merged)
+  accountStats(names, runs, merged)
 
 describe(`accountStats`, () => {
   it(`counts a run of today in the today and 7-day numbers, with the merged PRs given`, () => {
@@ -59,8 +56,8 @@ describe(`accountStats`, () => {
     expect(stats.has(`B`)).toBe(false)
   })
 
-  it(`counts an old engine's run for its project's account`, () => {
-    expect(statsOf([run({ account: null })]).get(`A`)).toMatchObject({ runsToday: 1, runs7: 1 })
+  it(`ignores a run with no recorded account instead of reading project_accounts.account`, () => {
+    expect(statsOf([run({ account: null })]).get(`A`)).toEqual(ZERO)
   })
 
   it(`counts an old engine's run of a project with no account for no account`, () => {
@@ -76,8 +73,8 @@ describe(`accountStats`, () => {
     })
   })
 
-  it(`spends nothing for an old run with no cost, and still counts the run`, () => {
-    expect(statsOf([run({ account: null, micros: null })]).get(`A`)).toMatchObject({
+  it(`spends nothing for a run with no cost, and still counts the run`, () => {
+    expect(statsOf([run({ micros: null })]).get(`A`)).toMatchObject({
       runsToday: 1,
       runs7: 1,
       spendTodayMicros: 0,

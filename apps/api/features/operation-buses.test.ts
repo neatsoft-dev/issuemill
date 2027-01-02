@@ -102,7 +102,6 @@ const OPERATIONS: ReadonlyArray<[string, unknown, `command` | `query`, string]> 
   [`engine.project.checks`, {}, `command`, `EngineProjectChecksCommand`],
   [`engine.project.stop`, {}, `command`, `EngineProjectStopCommand`],
   [`engine.project.review`, {}, `command`, `EngineProjectReviewCommand`],
-  [`engine.project.account`, {}, `command`, `EngineProjectAccountCommand`],
   [`engine.account.group`, {}, `command`, `EngineAccountGroupCommand`],
   [`engine.project.group`, {}, `command`, `EngineProjectGroupCommand`],
   [`engine.group.limit`, {}, `command`, `EngineGroupLimitCommand`],
@@ -216,7 +215,7 @@ describe(`the features' operations over the buses`, () => {
 
   it(`hands each engine command the call's payload and idempotency key`, async () => {
     const engine = OPERATIONS.filter(([name]) => name.startsWith(`engine.`))
-    expect(engine.length).toBe(27)
+    expect(engine.length).toBe(26)
     for (const [name] of engine) {
       const { operations, buses } = build()
       await operations[name].handle(call({ name }))

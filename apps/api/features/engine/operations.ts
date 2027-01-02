@@ -6,7 +6,6 @@ import type {
   LoadLimitsChange,
   PauseChange,
   PrioritiesChange,
-  ProjectAccountChange,
   ProjectChecksChange,
   ProjectGroupChange,
   ProjectLiveChange,
@@ -34,7 +33,6 @@ import {
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
-  EngineProjectAccountCommand,
   EngineProjectAddCommand,
   type EngineProjectAddResult,
   EngineProjectChecksCommand,
@@ -75,7 +73,6 @@ export interface EngineOperationDependencies {
   setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
   setPriorities(command: EnginePrioritiesSetCommand): Promise<PrioritiesChange>
-  setProjectAccount(command: EngineProjectAccountCommand): Promise<ProjectAccountChange>
   setProjectChecks(command: EngineProjectChecksCommand): Promise<ProjectChecksChange>
   setProjectGroup(command: EngineProjectGroupCommand): Promise<ProjectGroupChange>
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
@@ -113,7 +110,6 @@ export function engineOperationsOnBuses(
     setLoadLimits: (command) => commandBus.execute(command),
     setPause: (command) => commandBus.execute(command),
     setPriorities: (command) => commandBus.execute(command),
-    setProjectAccount: (command) => commandBus.execute(command),
     setProjectChecks: (command) => commandBus.execute(command),
     setProjectGroup: (command) => commandBus.execute(command),
     setProjectLive: (command) => commandBus.execute(command),
@@ -239,13 +235,6 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setProjectReview(
           new EngineProjectReviewCommand({ actor, payload, requestId, idempotencyKey }),
-        ),
-    },
-    "engine.project.account": {
-      kind: "command",
-      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
-        await dependencies.setProjectAccount(
-          new EngineProjectAccountCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.account.group": {

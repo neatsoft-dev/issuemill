@@ -47,17 +47,16 @@ A group at or over its limit starts no new run until the next day: each of its p
 `its group is held: group <name> spent $X today, its $Y daily limit`, while other groups keep
 running. A run already going finishes, and merge on green still merges finished work. A tick reads
 the holds once per pass, so one pass can start several runs of a group that was under its limit when
-the pass began, and the group can end the day above its limit by what those runs cost. A limit of 0 starts nothing: `its group is held: group
-<name> has no daily limit set yet`. A deleted group's projects and accounts start nothing either,
-since no limit counts for them any more, and merge on green holds those projects' PRs: each of the
-projects records `its project is stopped: group <name> was deleted`. They show no group, and their
-page names the deleted one. They run again once the group is restored or an administrator
-moves them to a live group; their account cannot change until they move
-([engine-projects.md](engine-projects.md#groups)). The daily retro checks the group of the
-account it would run on the same way, and stops with `group <name> was deleted` or the limit's own
-line. No usage percentage stops anything; only a refusal at
-the usage limit holds its account
-([queue-dispatch.md](queue-dispatch.md#a-refusal-at-the-usage-limit)).
+the pass began, and the group can end the day above its limit by what those runs cost. A limit of 0
+starts nothing: `its group is held: group <name> has no daily limit set yet`. A deleted group's
+projects and accounts start nothing either, since no limit counts for them any more, and merge on
+green holds those projects' PRs: each of the projects records `its project is stopped: group <name>
+was deleted`. They show no group, and their page names the deleted one. They run again once the
+group is restored or an administrator moves them to a live group; projects and accounts move
+independently between groups ([engine-projects.md](engine-projects.md#groups)). The daily retro
+checks the group of the account it would run on the same way, and stops with `group <name> was
+deleted` or the limit's own line. No usage percentage stops anything; only a refusal at the usage
+limit holds its account ([queue-dispatch.md](queue-dispatch.md#a-refusal-at-the-usage-limit)).
 
 A group made after the migration `t_2026_11_28_005316_group_daily_limits.sql` starts at 0, and
 Limits says nothing runs in it until a limit is set. The code is `setGroupLimit`,
@@ -68,7 +67,8 @@ Limits says nothing runs in it until a limit is set. The code is `setGroupLimit`
 An installation with no account in any group yet starts carefully. When the first account
 joins a group (`engine:settings group move-account`, or `engine.account.group` from Limits), the
 same transaction gives that group a daily limit of $10 unless it has one, and sets the lead
-ceiling to one lead run at a time unless one is set ([Set the lead ceiling](engine-projects.md#set-the-lead-ceiling)).
+ceiling to one lead run at a time unless one is set
+([Set the lead ceiling](engine-projects.md#set-the-lead-ceiling)).
 Each gets its own `audit_events` row, as if the person had set it, and Limits shows both. Raise
 them there or with `engine:settings set group-limit` and `set ceiling` once the first night went
 well. An installation that has an account in a group already never gets these defaults, so one

@@ -141,6 +141,7 @@ export const TIERS: Record<string, string[]> = {
     `sessions.e2e.ts`,
     `sign-in-code.e2e.ts`,
     `sign-in-next.e2e.ts`,
+    `sign-in-review.e2e.ts`,
     `sign-up-code.e2e.ts`,
     `slack.e2e.ts`,
     `two-factor-sign-in.e2e.ts`,

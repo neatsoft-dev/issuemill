@@ -79,6 +79,35 @@ test.describe("Weekly messages", () => {
         ideas: 3,
         features: 2,
         others: 4,
+        checkTimes: [
+          {
+            project: "alpha",
+            status: "ok",
+            runCount: 8,
+            medianMs: 600_000,
+            p90Ms: 780_000,
+            waitMs: 30_000,
+            baselineMedianMs: 420_000,
+            deltaMs: 180_000,
+            deltaPct: 43,
+            slower: true,
+            grewMost: { job: "unit", deltaMs: 90_000 },
+          },
+          {
+            project: "broken",
+            status: "not_measured",
+            runCount: 0,
+            medianMs: null,
+            p90Ms: null,
+            waitMs: null,
+            baselineMedianMs: null,
+            deltaMs: null,
+            deltaPct: null,
+            slower: false,
+            grewMost: null,
+            error: "HTTP 502",
+          },
+        ],
       })
 
       await signIn(page, email, password)
@@ -108,6 +137,9 @@ test.describe("Weekly messages", () => {
       }
       await expect(ideas).toHaveCount(3)
       await expect(ideas.first()).toContainText("<script>alert(1)</script>")
+      await expect(page.locator("[data-e2e=weekly-check-project]")).toHaveText(["alpha", "broken"])
+      await expect(page.locator("[data-e2e=weekly-check-job]")).toHaveText("unit")
+      await expect(page.locator("[data-e2e=weekly-check-reason]")).toHaveText("Reason: HTTP 502")
       await expect(page.locator("[data-e2e=weekly-other]")).toHaveText("4 others merged")
 
       const status = (n: number) => ideas.nth(n).locator("[data-e2e=weekly-idea-status]")

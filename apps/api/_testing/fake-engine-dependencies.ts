@@ -41,7 +41,6 @@ export function fakeEngineDependencies(
     setLoadLimits: missing(`setLoadLimits`),
     setPause: missing(`setPause`),
     setPriorities: missing(`setPriorities`),
-    setProjectAccount: missing(`setProjectAccount`),
     setProjectGroup: missing(`setProjectGroup`),
     setProjectLive: missing(`setProjectLive`),
     setProjectChecks: missing(`setProjectChecks`),

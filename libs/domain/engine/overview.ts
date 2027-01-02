@@ -131,8 +131,8 @@ export interface ProjectAccount {
    */
   deletedGroup: string | null
   /**
-   * The accounts of its group the host has a sign-in for, by name: what `engine.project.account`
-   * takes. Empty when it belongs to no group.
+   * The accounts of its group the host has a sign-in for, by name. Empty when it belongs to no
+   * group or its group has no signed-in account.
    */
   offered: string[]
   /** The coding agent of each of `offered`, by name; absent from an older server. */

@@ -20,11 +20,14 @@ import { readInstall, readTimeZone } from "../../libs/server/engine-settings/+li
 import {
   markWeeklyPushed,
   readCandidateIdeas,
+  readCheckTimeHistory,
   readIdeaHistory,
+  readWeeklyCheckTimes,
   readWeeklyShipped,
   storeWeeklyMessage,
   weeklyCli,
   type WeeklyCliDeps,
+  type WeeklyRepoTarget,
 } from "../../libs/server/engine-weekly/+lib.ts"
 import { hostPusher } from "./engine-run.ts"
 
@@ -45,19 +48,31 @@ export function hostWeeklyDeps(
   env: EnvReader = processEnv,
 ): WeeklyCliDeps {
   const install = readInstall(env)
+  let targetsPromise: Promise<WeeklyRepoTarget[]> | null = null
+  const enabledTargets = () => {
+    targetsPromise ??= (async () => {
+      const live = new Set(await liveRepos(sql))
+      return (await readOwnProjects(sql))
+        .filter((project) => live.has(project.repo))
+        .map((project) => ({ project: project.name, repo: project.repo }))
+    })()
+    return targetsPromise
+  }
   return {
     now: () => new Date(),
     ownerLogin: () => install.owner,
     env,
     timeZone: readTimeZone(env),
     readShipped: (since, until) => readWeeklyShipped(sql, since, until),
-    readCandidates: async () => {
-      const live = new Set(await liveRepos(sql))
-      const targets = (await readOwnProjects(sql))
-        .filter((project) => live.has(project.repo))
-        .map((project) => ({ project: project.name, repo: project.repo }))
-      return await readCandidateIdeas(exec, targets, install.owner)
+    readCheckTimes: async (bounds) => {
+      const [targets, history] = await Promise.all([
+        enabledTargets(),
+        readCheckTimeHistory(sql, bounds.weekStart),
+      ])
+      return await readWeeklyCheckTimes(exec, targets, bounds, history)
     },
+    readCandidates: async () =>
+      await readCandidateIdeas(exec, await enabledTargets(), install.owner),
     readHistory: () => readIdeaHistory(sql),
     store: (input) => storeWeeklyMessage(sql, input),
     markPushed: (id, at) => markWeeklyPushed(sql, id, at),

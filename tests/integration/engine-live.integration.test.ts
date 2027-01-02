@@ -444,14 +444,13 @@ Deno.test(`a renamed project refuses every setting on the stale page without sid
         checks: checks(`old`, [`ci`], false),
         stop: { value: `paused`, expected: null },
         "lead-limit": { value: 3, expected: 0 },
-        account: { value: `other`, expected: `main` },
-        group: { group: await engineGroup(sql), account: `main`, expected: null },
+        group: { group: await engineGroup(sql), expected: null },
         live: { live: true },
       })
     ) {
       statuses.push((await call(`engine.project.${setting}`, { name: `old`, ...payload })).status)
     }
-    expect(statuses).toEqual([404, 404, 404, 404, 404, 404, 404])
+    expect(statuses).toEqual([404, 404, 404, 404, 404, 404])
     expect(await written(sql)).toEqual(before)
     expect(await notices()).toEqual([])
   })

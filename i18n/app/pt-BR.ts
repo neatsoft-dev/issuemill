@@ -1198,6 +1198,7 @@ export default {
     "Você recebe uma conta nova com dados de exemplo para explorar.",
   "GuestScreens.demoWipe": "Demo pública, apagada todo dia às {time}.",
   "GuestScreens.createRealAccount": "Crie sua conta de verdade",
+  "GuestScreens.demoTask": "Experimente: <task>abra uma nota de exemplo</task>",
   "GuestScreens.banner":
     "Esta conta só existe neste navegador. Se os dados do navegador forem apagados, ela some. Adicione uma forma de entrar para não perdê-la.",
   "GuestScreens.hide": "Ocultar esta mensagem",
@@ -2065,6 +2066,7 @@ export default {
   "SignInMethods.passkeyName": "Nome da chave de acesso",
   "SignInMethods.addedUsed": "Adicionada em <added></added> · Último uso <used></used>",
   "SignInMethods.addedUnused": "Adicionada em <added></added> · Ainda não usada",
+  "SignInMethods.addedLinked": "Adicionada em <added></added>",
   "SignInMethods.usedHere": "Usada neste dispositivo",
   "SignInMethods.linkedAccount": "Conta vinculada",
   "SignInMethods.onlyPasskey": "Esta é sua única forma de entrar, então você não pode removê-la.",
@@ -2072,6 +2074,34 @@ export default {
     "Esta é sua única forma de entrar, então você não pode desvinculá-la.",
   "SignInMethods.passkeyNotSaved": "Não foi possível salvar a chave de acesso. Tente de novo.",
   "SignInMethods.passkeyOnDevice": "Este dispositivo já tem uma chave de acesso para sua conta.",
+  "SignInReview.notice":
+    "Você redefiniu sua senha. As outras formas de entrar na sua conta continuam funcionando.",
+  "SignInReview.review": "Revisar",
+  "SignInReview.title": "Outras formas de entrar",
+  "SignInReview.intro":
+    "Você redefiniu sua senha em <date></date>. Tudo o que aparece aqui ainda dá acesso à sua conta sem ela. Se foi você que adicionou tudo, pode manter. Se não, remova.",
+  "SignInReview.someInSecurity": "Remover só algumas em Segurança",
+  "SignInReview.removing":
+    "Ao remover, todos os dispositivos que entraram com algo desta lista são desconectados. Sua senha continua funcionando. Para voltar a usar uma chave de acesso ou conta vinculada, adicione de novo no seu perfil.",
+  "SignInReview.removingCurrent":
+    "Ao remover, todos os dispositivos que entraram com algo desta lista são desconectados, inclusive este. Entre de novo com sua senha. Para voltar a usar uma chave de acesso ou conta vinculada, adicione de novo no seu perfil.",
+  "SignInReview.passkeysToo":
+    "Apague também do seu gerenciador de senhas as chaves de acesso removidas.",
+  "SignInReview.telegramToo":
+    "Remover tudo também desvincula seu chat do Telegram, que recebe suas notificações e pode agir por você. Para desvincular só o chat, abra Notificações no seu perfil.",
+  "SignInReview.passwordHint":
+    "Use sua nova senha. Ela é pedida nos dois casos, para que ninguém mais decida por você.",
+  "SignInReview.removeAll": "Remover todas",
+  "SignInReview.removeBusy": "Removendo…",
+  "SignInReview.keepAll": "Manter todas",
+  "SignInReview.keepBusy": "Salvando…",
+  "SignInReview.failed": "Não foi possível salvar sua escolha. Tente de novo.",
+  "SignInReview.removed": "Removidas da sua conta",
+  "SignInReview.removedBody":
+    "Os dispositivos que entraram assim foram desconectados. Sua senha continua funcionando.",
+  "SignInReview.removedHere": "Este dispositivo também foi desconectado. Entre com sua senha.",
+  "SignInReview.kept": "Nada foi removido",
+  "SignInReview.keptBody": "Você pode remover uma forma de entrar quando quiser no seu perfil.",
   "SignUpCodeScreen.checkFailed": "Não foi possível verificar o código",
   "SignUpCodeScreen.offline": "Não foi possível falar com o servidor. Tente de novo.",
   "SignUpCodeScreen.title": "Confira seu e-mail",
@@ -3547,15 +3577,27 @@ export default {
   },
   "Project.raised": "O limite diário do grupo do projeto continua valendo.",
   "Project.undo": "Desfazer",
-  "Project.account": "Conta",
-  "Project.accountHelp":
-    "As execuções de {name} entram com esta conta e consomem os limites por sessão e semanal dela.",
-  "Project.accountOffline": "Conecte-se para trocar a conta.",
-  "Project.accountFailed":
-    "Não foi possível trocar a conta. Verifique sua conexão e tente de novo.",
-  "Project.accountSet": "Conta alterada para {name}.",
-  "Project.accountNext":
-    "As execuções em andamento continuam com a conta delas. A próxima já entra com esta.",
+  "Project.group": "Grupo",
+  "Project.groupNoAccountsTag": "sem contas",
+  "Project.groupHelp":
+    "As execuções em {name} usam as contas deste grupo e contam no limite diário dele. Escolha outro grupo e confirme para movê-lo.",
+  "Project.groupHelpOnly":
+    "As execuções em {name} usam as contas deste grupo e contam no limite diário dele. Você não pertence a outro grupo ativo.",
+  "Project.groupOffline": "Conecte-se para alterar o grupo.",
+  "Project.groupFailed":
+    "Não foi possível alterar o grupo. Verifique sua conexão e tente novamente.",
+  "Project.groupSet": "Projeto movido para {group}.",
+  "Project.groupNext":
+    "As execuções em andamento terminam. As novas usam as contas e o limite diário deste grupo.",
+  "Project.noGroupBody":
+    "Nenhuma execução deste projeto começa até que você o mova para um grupo ativo.",
+  "Project.noGroupHelp":
+    "Escolha um grupo e confirme para mover {name}. Grupos vazios são permitidos, mas as execuções aguardam uma conta conectada.",
+  "Project.groupApply": "Mover para {group}",
+  "Project.groupDeletedBody":
+    "Nenhuma execução deste projeto começa até que você o mova para um grupo ativo ou restaure {name}.",
+  "Project.noGroupNone":
+    "Você não pertence a nenhum grupo ativo. Crie ou entre em um grupo primeiro e depois mova este projeto para lá.",
   "Project.review": "Revisão diária",
   "Project.reviewOn": "Ativada",
   "Project.reviewOff": "Desativada",
@@ -3568,24 +3610,9 @@ export default {
     "Não foi possível alterar a revisão diária. Verifique sua conexão e tente de novo.",
   "Project.reviewSetOn": "Revisão diária ativada.",
   "Project.reviewSetOff": "Revisão diária desativada.",
-  "Project.noSignInTitle": "A conta {name} não tem login configurado",
-  "Project.noSignInBody":
-    "Nenhuma execução deste projeto começa até você rodar claude-as {name} --setup nesta máquina ou escolher outra conta.",
-  "Project.groupAccounts": "No grupo {group}. Só as contas dele aparecem como opção.",
-  "Project.groupNoAccounts":
-    "No grupo {group}, que não tem nenhuma conta com login configurado. Atribua uma a ele em Limites.",
   "Project.notStartingTitle": "Nenhuma execução deste projeto começa",
   "Project.noGroupTitle": "Este projeto não pertence a nenhum grupo",
-  "Project.noGroupBody":
-    "Nenhuma execução dele começa até que ele tenha uma conta. Escolha uma e confirme: o projeto entra no grupo dessa conta.",
-  "Project.groupApply": "Colocar em {group}",
-  "Project.groupApplyNone": "Escolha uma conta primeiro",
   "Project.groupDeletedTitle": "O grupo {name} foi excluído",
-  "Project.groupDeletedBody":
-    "Nenhuma execução deste projeto começa até você movê-lo para um grupo abaixo ou restaurar {name}.",
-  "Project.noGroupNone":
-    "Nenhum dos seus grupos tem uma conta com login configurado. Atribua uma em Limites primeiro.",
-  "Project.groupSet": "Projeto movido para {group}.",
   "Project.queuePartial": "Mostrando {shown} de {total} issues abertas.",
   "Project.queueTitle": {
     "one": "Fila · {count}",

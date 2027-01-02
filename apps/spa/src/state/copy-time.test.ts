@@ -26,7 +26,7 @@ import { limitsEngineHttp, limitsLeadLimitHttp } from "./limits-actions.ts"
 import { memoryDevice } from "./memory-reads.ts"
 import { PAUSE_END_SLACK_MS } from "./pause-end.ts"
 import { prioritiesHttp } from "./priorities-actions.ts"
-import { projectAccountHttp } from "./project-account.ts"
+import { projectGroupHttp } from "./project-account.ts"
 import { projectActionsHttp } from "./project-actions.ts"
 import { projectReviewHttp } from "./project-review.ts"
 import { READ_KEYS } from "./read-keys.ts"
@@ -140,8 +140,19 @@ describe(`a confirmed change over the app's saved copies`, () => {
     engineOverviewStore.overview.value = {
       leadLimit: 2,
       review: false,
-      account: { name: `personal`, offered: [`personal`, `work`], signedIn: true, problem: null },
-    } as EngineOverview
+      account: {
+        name: null,
+        signedIn: false,
+        group: { id: `group-a`, name: `Personal` },
+        deletedGroup: null,
+        offered: [],
+        problem: null,
+        groups: [
+          { id: `group-a`, name: `Personal`, accounts: [`personal`] },
+          { id: `group-b`, name: `Work`, accounts: [] },
+        ],
+      },
+    } as unknown as EngineOverview
     engineOverviewStore.readAt.value = COPIED
   }
 
@@ -207,10 +218,10 @@ describe(`a confirmed change over the app's saved copies`, () => {
     expect(engineProjectsStore.readAt.value).toBe(COPIED)
   })
 
-  it(`shows a project's account and keeps the copy's time`, () => {
+  it(`shows a project's group and keeps the copy's time`, () => {
     projectCopy()
-    projectAccountHttp.applied(`shop`, `work`)
-    expect(engineOverviewStore.overview.value?.account?.name).toBe(`work`)
+    projectGroupHttp.applied(`shop`, `group-b`)
+    expect(engineOverviewStore.overview.value?.account?.group?.id).toBe(`group-b`)
     expect(engineOverviewStore.readAt.value).toBe(COPIED)
   })
 
