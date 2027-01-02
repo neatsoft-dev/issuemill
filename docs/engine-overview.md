@@ -97,7 +97,9 @@ every app language; durations stay English until #539):
    start (with the date when not today). The first 10 show; "Show N more" reveals the rest in place
    and moves
    focus to the first new row. Each row in the data carries its address (`askId`, or `issue` and
-   `since`) and its live `answer`, or `null`. An answered row stays listed after the ones that
+   `since`) and its live `answer`, or `null`. An answered row stays listed until the tick posts or
+   applies its answer (a blocked item, or a run's own ask still holding one, until applied; an
+   `outside` row stays listed), after the ones that
    wait, as "Answered: Ship today · 14:32", with the date when not today ("Done" for Mark done,
    "Own answer" for a decision
    answered in words, and a question's typed answer, its first line cut at 40 characters), and

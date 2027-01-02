@@ -427,7 +427,7 @@ describe("MCP route", () => {
     })
 
     it("answers a batch of up to 100 calls one by one, one alone, and refuses 101 with -32600", async () => {
-      const { app, calls } = buildApp()
+      const { app, calls } = buildApp(200)
       const batch = (size: number) =>
         app.request(MCP, {
           method: "POST",
@@ -450,6 +450,178 @@ describe("MCP route", () => {
       expect(refused.status).toBe(400)
       expect(((await refused.json()) as RpcAnswer).error?.code).toBe(-32600)
       expect(calls).toHaveLength(101)
+    })
+
+    it("charges one unit per call in a batch and refuses calls beyond the budget without running them", async () => {
+      const batchReq = (
+        app: Hono<APIContext>,
+        body: unknown,
+        auth = `Bearer ${OPERATOR}`,
+      ) =>
+        app.request(MCP, {
+          method: "POST",
+          headers: headers(auth),
+          body: typeof body === "string" ? body : JSON.stringify(body),
+        })
+      const callItems = (size: number) =>
+        Array.from({ length: size }, (_, i) => ({
+          jsonrpc: "2.0",
+          id: i + 1,
+          method: "tools/call",
+          params: { name: "queue", arguments: {} },
+        }))
+
+      // Single tools/call costs 1 unit.
+      {
+        const { app, calls } = buildApp(5)
+        const res = await rpc(app, "tools/call", { name: "queue", arguments: {} })
+        expect(res.status).toBe(200)
+        expect(res.headers.get("ratelimit-remaining")).toBe("4")
+        expect(calls).toHaveLength(1)
+      }
+
+      // Single tools/list costs 1 unit.
+      {
+        const { app } = buildApp(5)
+        const res = await rpc(app, "tools/list")
+        expect(res.status).toBe(200)
+        expect(res.headers.get("ratelimit-remaining")).toBe("4")
+      }
+
+      // Batch of 1 costs 1 unit and returns its lone answer.
+      {
+        const { app, calls } = buildApp(5)
+        const res = await batchReq(app, callItems(1))
+        expect(res.status).toBe(200)
+        expect(res.headers.get("ratelimit-remaining")).toBe("4")
+        expect(Array.isArray(await res.json())).toBe(false)
+        expect(calls).toHaveLength(1)
+      }
+
+      // Batch of N within budget costs N units; only limit - N more single calls succeed.
+      {
+        const { app, calls } = buildApp(5)
+        const res = await batchReq(app, callItems(3))
+        expect(res.status).toBe(200)
+        expect(res.headers.get("ratelimit-remaining")).toBe("2")
+        expect(calls).toHaveLength(3)
+        expect((await rpc(app, "tools/list")).status).toBe(200)
+        expect((await rpc(app, "tools/list")).status).toBe(200)
+        expect((await rpc(app, "tools/list")).status).toBe(429)
+      }
+
+      // Batch of N exactly filling remaining budget runs all N; next call returns 429.
+      {
+        const { app, calls } = buildApp(3)
+        const res = await batchReq(app, callItems(3))
+        expect(res.status).toBe(200)
+        expect(res.headers.get("ratelimit-remaining")).toBe("0")
+        expect(calls).toHaveLength(3)
+        const limited = await rpc(app, "tools/list")
+        expect(limited.status).toBe(429)
+        expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0)
+      }
+
+      // Batch exceeding remaining budget returns 429 with Retry-After and runs 0 calls.
+      {
+        const { app, calls } = buildApp(5)
+        expect((await batchReq(app, callItems(3))).status).toBe(200)
+        expect(calls).toHaveLength(3)
+        const over = await batchReq(app, callItems(3))
+        expect(over.status).toBe(429)
+        expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0)
+        expect(over.headers.get("ratelimit-remaining")).toBe("0")
+        expect(calls).toHaveLength(3)
+      }
+
+      // Batch larger than the total limit returns 429 with Retry-After and runs 0 calls.
+      {
+        const { app, calls } = buildApp(5)
+        const over = await batchReq(app, callItems(6))
+        expect(over.status).toBe(429)
+        expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0)
+        expect(over.headers.get("ratelimit-remaining")).toBe("0")
+        expect(calls).toHaveLength(0)
+      }
+
+      // Batch of mixed methods (tools/list + tools/call) costs N units.
+      {
+        const { app, calls } = buildApp(5)
+        const mixed = [
+          { jsonrpc: "2.0", id: 1, method: "tools/list" },
+          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "queue", arguments: {} } },
+          { jsonrpc: "2.0", id: 3, method: "tools/list" },
+        ]
+        const res = await batchReq(app, mixed)
+        expect(res.status).toBe(200)
+        expect(res.headers.get("ratelimit-remaining")).toBe("2")
+        expect(calls).toHaveLength(1)
+      }
+
+      // Oversized batch (101 items) returns 400 -32600, runs 0 calls, costs 1 unit.
+      {
+        const { app, calls } = buildApp(5)
+        const res = await batchReq(app, callItems(101))
+        expect(res.status).toBe(400)
+        expect(((await res.json()) as RpcAnswer).error?.code).toBe(-32600)
+        expect(res.headers.get("ratelimit-remaining")).toBe("4")
+        expect(calls).toHaveLength(0)
+      }
+
+      // Empty batch ([]) costs 1 unit and runs 0 calls.
+      {
+        const { app, calls } = buildApp(5)
+        const res = await batchReq(app, [])
+        expect(res.headers.get("ratelimit-remaining")).toBe("4")
+        expect(calls).toHaveLength(0)
+      }
+
+      // Invalid JSON body returns 400 -32700 and costs 1 unit.
+      {
+        const { app } = buildApp(5)
+        const res = await batchReq(app, "{not json")
+        expect(res.status).toBe(400)
+        expect(((await res.json()) as RpcAnswer).error?.code).toBe(-32700)
+        expect(res.headers.get("ratelimit-remaining")).toBe("4")
+      }
+
+      // Body over 64 KiB returns 413 before parsing and costs 1 unit.
+      {
+        const { app, calls } = buildApp(5)
+        const res = await batchReq(app, {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "queue", arguments: { project: "x".repeat(70_000) } },
+        })
+        expect(res.status).toBe(413)
+        expect(res.headers.get("ratelimit-remaining")).toBe("4")
+        expect(calls).toHaveLength(0)
+      }
+
+      // Non-POST request (GET/DELETE) costs 1 unit.
+      {
+        const { app } = buildApp(5)
+        const get = await app.request(MCP, {
+          method: "GET",
+          headers: headers(`Bearer ${OPERATOR}`),
+        })
+        expect(get.headers.get("ratelimit-remaining")).toBe("4")
+        const del = await app.request(MCP, {
+          method: "DELETE",
+          headers: headers(`Bearer ${OPERATOR}`),
+        })
+        expect(del.headers.get("ratelimit-remaining")).toBe("3")
+      }
+
+      // Non-operator token (403 TOKEN_SCOPE) with batch body spends 1 unit, not batch units.
+      {
+        const { app, calls } = buildApp(5)
+        const res = await batchReq(app, callItems(4), `Bearer ${VIEWER}`)
+        expect(res.status).toBe(403)
+        expect(res.headers.get("ratelimit-remaining")).toBe("4")
+        expect(calls).toHaveLength(0)
+      }
     })
 
     it("answers a body that is not JSON with a parse error", async () => {

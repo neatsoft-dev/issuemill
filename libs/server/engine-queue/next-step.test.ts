@@ -171,6 +171,21 @@ const CASES: [string, Partial<PullFacts>, NextStep][] = [
     red(RedKind.Audit, { acts: [RedAct.MainMerged] }),
     act(Step.Repair),
   ],
+  [
+    `a lead red matches main's newest red commit before green`,
+    red(RedKind.Lead, { redBase: true }),
+    act(Step.UpdateBranch),
+  ],
+  [
+    `a lead red has main merged in already for this main commit`,
+    red(RedKind.Lead, { redBase: false, acts: [RedAct.MainMerged] }),
+    act(Step.Repair),
+  ],
+  [
+    `its failed steps match a nightly-only red main`,
+    red(RedKind.Lead, { main: Main.Green, heldForMain: true }),
+    wait(WaitFor.Main),
+  ],
   [`the CI does not say why it is red`, red(RedKind.Unread), wait(WaitFor.Answer)],
   [`the CI never says why`, red(RedKind.Unread, { unread: true }), act(Step.Repair)],
 ]

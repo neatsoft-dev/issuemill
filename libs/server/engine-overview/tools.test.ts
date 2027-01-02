@@ -10,11 +10,15 @@ import {
 import {
   callTool,
   type EngineReader,
+  MCP_READ_TIMEOUT_MS,
   needsMe,
   RUN_LIST_DEFAULT,
   SPEND_DAYS_MAX,
+  tokenReader,
   ToolInputError,
 } from "./tools.ts"
+import { UserRole } from "@domain/identity"
+import type postgres from "postgres"
 
 const RUN = `01900000-0000-7000-8000-000000000001`
 const at = (hour: number) => new Date(Date.UTC(2026, 10, 12, hour))
@@ -201,6 +205,52 @@ describe(`callTool`, () => {
       await expect(call).rejects.toThrow(ToolInputError)
       await expect(call).rejects.toThrow(message)
       expect(reads).toEqual([])
+    })
+  }
+})
+
+describe(`tokenReader statement_timeout`, () => {
+  function recordingSql() {
+    const modes: string[] = []
+    const timeouts: string[] = []
+    const tx = (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const query = strings.join(`?`)
+      if (query.includes(`set_config('statement_timeout'`)) {
+        timeouts.push(String(values[0]))
+      }
+      return Promise.resolve([{ engine_local_day: `2026-11-12` }])
+    }
+    const sql = {
+      begin: async (mode: string, fn: (t: unknown) => Promise<unknown>) => {
+        modes.push(mode)
+        return await fn(tx)
+      },
+    } as unknown as postgres.Sql
+    return { sql, modes, timeouts }
+  }
+
+  for (
+    const [given, expected] of [
+      [50, `50`],
+      [0, `1`],
+      [-5, `1`],
+      [Number.NaN, String(MCP_READ_TIMEOUT_MS)],
+      [Number.POSITIVE_INFINITY, String(MCP_READ_TIMEOUT_MS)],
+      [undefined, String(MCP_READ_TIMEOUT_MS)],
+    ] as [number | undefined, string][]
+  ) {
+    it(`sets transaction-local statement_timeout=${expected} in a read-only tx when given ${String(given)}`, async () => {
+      const { sql, modes, timeouts } = recordingSql()
+      const reader = await tokenReader(
+        sql,
+        { userId: 1, groupId: null },
+        UserRole.ADMIN,
+        () => new Date(`2026-11-12T00:00:00Z`),
+        given,
+      )
+      await reader.today()
+      expect(modes).toEqual([`read only`, `read only`])
+      expect(timeouts).toEqual([expected, expected])
     })
   }
 })

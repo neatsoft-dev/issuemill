@@ -23,7 +23,7 @@ import {
   retroReads,
 } from "../../libs/server/engine-lessons/+lib.ts"
 import { INSTALL_DIR, start } from "../../libs/server/engine-runs/+lib.ts"
-import { expireRunFolders } from "../../libs/server/engine-runs/retention.ts"
+import { expireRunDetails } from "../../libs/server/engine-runs/retention.ts"
 import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { hostEngineDeps, listRunFolders, runsDir } from "./engine-run.ts"
 import { updatePaths } from "./engine-update.ts"
@@ -63,12 +63,12 @@ export async function main(args: string[]): Promise<number> {
       // Before the new retro starts, so the last retro is the previous one.
       expire: async () => {
         const count = await expireLessons(sql, now(), await reads.lastRetro())
-        if (engine.runsDir === `${home}/${RUNS_DIR}`) {
-          await expireRunFolders({
-            ...engine,
-            files: { list: listRunFolders, removeDir: engine.files.removeDir },
-          })
-        }
+        await expireRunDetails({
+          ...engine,
+          files: engine.runsDir === `${home}/${RUNS_DIR}`
+            ? { list: listRunFolders, removeDir: engine.files.removeDir }
+            : null,
+        })
         return count
       },
       oldEngineState: () =>

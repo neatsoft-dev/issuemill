@@ -24,10 +24,14 @@ export async function readTodayMicros(
   sql: postgres.Sql,
   now: Date,
   counts?: (project: string) => boolean,
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<number> {
   const { start, end } = localDayBounds(now)
   if (counts !== undefined) {
-    return [...await readRunFacts(sql, start), ...await readNewRunFacts(sql, start)]
+    return [
+      ...await readRunFacts(sql, start, ownerOf),
+      ...await readNewRunFacts(sql, start, ownerOf),
+    ]
       .filter((run) => counts(run.project) && run.startedAt < end.toISOString())
       .reduce((sum, run) => sum + run.costMicros, 0)
   }
@@ -52,13 +56,14 @@ export async function readMergedCounts(
   sql: postgres.Sql,
   now: Date,
   counts?: (project: string) => boolean,
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<MergedCounts> {
   const days = localDays(now, 30)
   const rows = await sql<{ issue: string; day: string }[]>`
     SELECT issue, day FROM v_goal_merged_issues WHERE day >= ${days[0]}`
   const kept = counts === undefined
     ? [...rows]
-    : rows.filter((row) => counts(codeProject(row.issue, ``)))
+    : rows.filter((row) => counts(ownerOf(codeProject(row.issue, ``))))
   return { merged7: kept.filter((row) => row.day >= days[23]).length, merged30: kept.length }
 }
 
@@ -73,14 +78,15 @@ export async function readKpis(
   sql: postgres.Sql,
   now: Date,
   counts?: (project: string) => boolean,
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<EngineKpis> {
   if (counts !== undefined) {
     const since = zonedDateTime(localDays(now, 30)[0], `00:00`, engineTimeZone())
     const runs = [
-      ...await readRunFacts(sql, since, true),
-      ...await readNewRunFacts(sql, since, true),
+      ...await readRunFacts(sql, since, ownerOf, true),
+      ...await readNewRunFacts(sql, since, ownerOf, true),
     ]
-    const merged = await readMergedCounts(sql, now, counts)
+    const merged = await readMergedCounts(sql, now, counts, ownerOf)
     return projectKpis(runs.filter((run) => counts(run.project)), merged, now)
   }
   const days = localDays(now, 30)

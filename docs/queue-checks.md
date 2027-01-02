@@ -8,14 +8,12 @@ green, listed or not, except those of a replaced Actions run (above). Each named
 exist, so a check that never started does not slip through. When a project requires several
 Woodpecker workflows, their links must identify the same repository and pipeline.
 
-For Issuemill require `ci/woodpecker/pr/ci` alone. It includes the linked-library guard.
-A green `ci` supersedes WIP and ready jobs on the same head. The obsolete PR browser
-status cannot hold a merge, start a repair or conceal a missing `ci` webhook.
-The [hourly suite](woodpecker-ci-setup.md#how-a-merge-reaches-the-live-instance)
-gates deployment. Set this list explicitly on an existing installation. Older migrations
-could seed both `ci` and `ci-browser`. Other repositories keep their own required lists.
-Every other project starts with an empty list
-and merging without CI off.
+For Issuemill require `ci` alone, the GitHub Actions job of `.github/workflows/ci.yml`. It
+includes the linked-library guard. The
+[hourly suite](woodpecker-ci-setup.md#how-a-merge-reaches-the-live-instance) gates deployment.
+Set this list explicitly on an existing installation, since older migrations could seed Woodpecker
+checks. Other repositories keep their own required lists. Every other project starts with an empty
+list and merging without CI off.
 
 | Head's checks | Required list | Without CI | Result                                                          |
 | ------------- | ------------- | ---------- | --------------------------------------------------------------- |

@@ -928,7 +928,7 @@ export function timedOut(pipeline: Pipeline): boolean {
  * (a person, an agent, a newer push or the CI server itself stopped it, as when its agent dies),
  * no step in it failed or errored, and it did not run into its time limit ({@link timedOut}).
  */
-function canceledRun(pipeline: Pipeline): boolean {
+export function canceledRun(pipeline: Pipeline): boolean {
   return STOPPED.includes(pipeline.status) && !timedOut(pipeline) &&
     redSteps(pipeline).every((step) => step.state === `killed`)
 }

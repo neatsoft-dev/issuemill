@@ -10,6 +10,11 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js"
 import { bearerTokenFromHeaders } from "@spy4x/server/http/bearer-auth"
+import {
+  BodyReadTimeoutError,
+  PayloadTooLargeError,
+  readBoundedText,
+} from "@spy4x/net/bounded-body"
 import { canOpenAdmin, type UserRole } from "@domain/identity"
 import type { LiveApiToken } from "@server/api-tokens/api-tokens.ts"
 import { PRODUCT_NAME } from "@ui/shell/brand.ts"
@@ -53,6 +58,9 @@ interface McpContext {
 
 /** The largest JSON-RPC body read, in bytes: a tool call is a few hundred. */
 export const MCP_BODY_MAX_BYTES = 64 * 1024
+
+/** The largest JSON-RPC batch the MCP transport accepts; matches the SDK's `MAX_BATCH_SIZE`. */
+export const MCP_BATCH_MAX = 100
 
 /** The name and version the server gives in `initialize`. */
 export const MCP_SERVER_INFO = { name: `issuemill`, title: PRODUCT_NAME, version: `1.0.0` }
@@ -121,19 +129,76 @@ export function createMcpRoute(dependencies: McpRouteDependencies): Hono<McpCont
       return await next()
     })
     .all(`/`, async (c) => {
-      // Stateless: a server and a transport per request, which the SDK requires in this mode.
-      const server = mcpServer(() => dependencies.reader(c.get(`apiToken`), c.get(`ownerRole`)!))
-      const transport = new WebStandardStreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-        enableJsonResponse: true,
-        maxRequestBodySize: MCP_BODY_MAX_BYTES,
-      })
-      await server.connect(transport)
-      try {
-        return await transport.handleRequest(c.req.raw)
-      } finally {
-        await server.close()
+      const runTransport = async (request: Request, parsedBody?: unknown): Promise<Response> => {
+        // Stateless: a server and a transport per request, which the SDK requires in this mode.
+        const server = mcpServer(() => dependencies.reader(c.get(`apiToken`), c.get(`ownerRole`)!))
+        const transport = new WebStandardStreamableHTTPServerTransport({
+          sessionIdGenerator: undefined,
+          enableJsonResponse: true,
+          maxRequestBodySize: MCP_BODY_MAX_BYTES,
+        })
+        await server.connect(transport)
+        try {
+          return await transport.handleRequest(
+            request,
+            parsedBody === undefined ? undefined : { parsedBody },
+          )
+        } finally {
+          await server.close()
+        }
       }
+      if (c.req.method !== `POST`) return await runTransport(c.req.raw)
+      let body: string
+      try {
+        body = await readBoundedText(c.req.raw, { maxBytes: MCP_BODY_MAX_BYTES })
+      } catch (error) {
+        if (error instanceof PayloadTooLargeError) {
+          return Response.json(
+            {
+              jsonrpc: `2.0`,
+              error: { code: -32000, message: `Request body too large` },
+              id: null,
+            },
+            { status: 413 },
+          )
+        }
+        if (error instanceof BodyReadTimeoutError) {
+          return Response.json(
+            {
+              jsonrpc: `2.0`,
+              error: { code: -32000, message: `Request body timed out` },
+              id: null,
+            },
+            { status: 408 },
+          )
+        }
+        throw error
+      }
+      let parsedBody: unknown
+      try {
+        parsedBody = JSON.parse(body)
+      } catch {
+        // Preserve the SDK's Accept (406), Content-Type (415) and parse error (400 -32700) handling.
+        const { url, method, headers } = c.req.raw
+        return await runTransport(new Request(url, { method, headers, body }))
+      }
+      const extra = Array.isArray(parsedBody) && parsedBody.length > 1 &&
+          parsedBody.length <= MCP_BATCH_MAX
+        ? parsedBody.length - 1
+        : 0
+      if (extra === 0) return await runTransport(c.req.raw, parsedBody)
+      for (let i = 0; i < extra - 1; i++) {
+        let allowed = false
+        const limited = await dependencies.limitByToken(c, () => {
+          allowed = true
+          return Promise.resolve()
+        })
+        if (!allowed) return limited ?? c.res
+      }
+      const limited = await dependencies.limitByToken(c, async () => {
+        c.res = await runTransport(c.req.raw, parsedBody)
+      })
+      return limited ?? c.res
     })
 }
 
