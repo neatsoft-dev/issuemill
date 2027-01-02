@@ -1,6 +1,6 @@
 import { signal } from "@preact/signals"
 import { type EngineRunPage, type RunStop, type WaitingAnswer, waitingKey } from "@domain/engine"
-import { ReadRefused } from "@spy4x/realtime/read-cache"
+import { createReadLifetime, ReadRefused } from "@spy4x/realtime/read-cache"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { createDataAge } from "./data-age.ts"
@@ -61,16 +61,14 @@ export function createEngineRunStore(
   const refreshing = signal(false)
   const missing = signal<string | null>(null)
   let openId: string | null = null
-  let opened = 0
-  const isOpen = () => opened > 0
-  let reads = 0
+  const lifetime = createReadLifetime()
+  const isOpen = () => lifetime.isOpen
 
   async function refresh(): Promise<void> {
     const id = openId
     if (!isOpen() || id === null) return
-    const read = ++reads
+    const current = lifetime.begin()
     const startedAt = Date.now()
-    const current = () => read === reads && opened > 0 && openId === id
     refreshing.value = true
     try {
       const answer = await device.through(
@@ -121,7 +119,7 @@ export function createEngineRunStore(
   function open(id: string): () => void {
     if (openId !== id) {
       // Another run's page: drop what the last one showed, so it never stands in for this one.
-      reads++
+      lifetime.invalidate()
       refreshing.value = false
       run.value = null
       age.reset()
@@ -129,14 +127,9 @@ export function createEngineRunStore(
       missing.value = null
     }
     openId = id
-    opened++
+    const close = lifetime.open()
     void refresh()
-    let closed = false
-    return () => {
-      if (closed) return
-      closed = true
-      opened--
-    }
+    return close
   }
 
   /**
@@ -146,7 +139,7 @@ export function createEngineRunStore(
   function applyStop(id: string, stop: RunStop): void {
     const current = run.peek()
     if (current?.id !== id) return
-    reads++
+    lifetime.invalidate()
     run.value = { ...current, stop }
   }
 
@@ -157,7 +150,7 @@ export function createEngineRunStore(
   function applyAnswer(key: string, answer: WaitingAnswer | null): void {
     const current = run.peek()
     if (!current?.needsYou.some((row) => waitingKey(row) === key)) return
-    reads++
+    lifetime.invalidate()
     const needsYou = current.needsYou.map((row) =>
       waitingKey(row) === key ? { ...row, answer } : row
     )
@@ -165,7 +158,7 @@ export function createEngineRunStore(
   }
 
   function reset(): void {
-    reads++
+    lifetime.invalidate()
     refreshing.value = false
     openId = null
     run.value = null

@@ -1,10 +1,17 @@
 import { computed, effect, type ReadonlySignal, signal, untracked } from "@preact/signals"
-import { isRefusal, ReadRefused } from "@spy4x/realtime/read-cache"
+import { createReadLifetime, ReadRefused } from "@spy4x/realtime/read-cache"
 import type { EngineOverview } from "@domain/engine"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { createDataAge } from "./data-age.ts"
-import { failureOf, type ReadFailure } from "./engine-read.ts"
+import {
+  type EngineReadFailure,
+  failedRead,
+  failureOf,
+  type ReadFailure,
+  readFailure,
+  refusedRead,
+} from "./engine-read.ts"
 import { watchPauseEnd } from "./pause-end.ts"
 import { dashboardReadGroup } from "./now-scope.ts"
 import { READ_KEYS } from "./read-keys.ts"
@@ -20,16 +27,9 @@ export const engineProjectPath = (name: string): string =>
  * One read's outcome: the overview, or why it could not be read. `notFound` says no project of
  * that name has a page.
  */
-export type EngineOverviewRead = { ok: true; overview: EngineOverview } | EngineOverviewFailure
-
-/** Why a read failed, with the HTTP status and error code that tell the device what to do. */
-export interface EngineOverviewFailure {
-  ok: false
-  error: string
-  notFound?: boolean
-  status?: number
-  code?: string
-}
+export type EngineOverviewRead =
+  | { ok: true; overview: EngineOverview }
+  | (EngineReadFailure & { notFound?: boolean })
 
 /** What the store calls. Injected so tests need no network. */
 export interface EngineOverviewDependencies {
@@ -53,12 +53,7 @@ export const engineOverviewHttp: EngineOverviewDependencies = {
       : `${ENGINE_OVERVIEW_PATH}?${new URLSearchParams({ group })}`
     const result = await apiFetch<EngineOverview>(path, {})
     if (result.ok) return { ok: true, overview: result.data }
-    const failure = {
-      ok: false as const,
-      error: result.error.message,
-      status: result.status,
-      code: result.error.code,
-    }
+    const failure = readFailure(result)
     // Below operator the view never reads, so a 404 here is a project without a page.
     return project !== null && result.error.code === `not_found`
       ? { ...failure, notFound: true }
@@ -98,9 +93,8 @@ export function createEngineOverviewStore(
   const readAt = age.readAt
   const refreshing = signal(false)
   const notFound = signal(false)
-  let opened = 0
-  const isOpen = () => opened > 0
-  let reads = 0
+  const lifetime = createReadLifetime()
+  const isOpen = () => lifetime.isOpen
   let saves = 0
   // The group Now's last read was for; `undefined` while none was, or after a project's page's.
   let readFor: string | null | undefined
@@ -124,10 +118,9 @@ export function createEngineOverviewStore(
 
   async function refresh(): Promise<void> {
     if (!isOpen()) return
-    const read = ++reads
+    const current = lifetime.begin()
     const savesBefore = saves
     const startedAt = Date.now()
-    const current = () => read === reads && opened > 0
     const asked = scope.value
     const askedGroup = asked === null ? group.peek() : null
     if (askedGroup === undefined) return
@@ -138,8 +131,7 @@ export function createEngineOverviewStore(
         READ_KEYS.engineOverview(asked, askedGroup),
         async () => {
           const result = await dependencies.read(asked, askedGroup)
-          if (result.ok) return result.overview
-          throw new ReadRefused(result, result.status ?? 0, result.code)
+          return result.ok ? result.overview : refusedRead(result)
         },
         (copy) => {
           if (!current() || (copy && overview.value !== null)) return false
@@ -156,17 +148,13 @@ export function createEngineOverviewStore(
       failure.value = null
     } catch (cause) {
       if (!current()) return
+      const failed = failedRead(cause)
       failure.value = failureOf(cause)
-      if (cause instanceof ReadRefused) {
-        const refused = cause.failure as EngineOverviewFailure
-        if (isRefusal(cause)) show(null)
-        else if (overview.value !== null) age.failed(startedAt)
-        notFound.value = refused.notFound === true
-        error.value = refused.error
-      } else {
-        if (overview.value !== null) age.failed(startedAt)
-        error.value = cause instanceof Error ? cause.message : String(cause)
-      }
+      if (failed.refused) show(null)
+      else if (overview.value !== null) age.failed(startedAt)
+      notFound.value = cause instanceof ReadRefused &&
+        (cause.failure as { notFound?: boolean }).notFound === true
+      error.value = failed.error
     } finally {
       if (current()) refreshing.value = false
     }
@@ -194,7 +182,7 @@ export function createEngineOverviewStore(
       reset()
       scope.value = project
     }
-    opened++
+    const close = lifetime.open()
     stopPauseEnd ??= watchPauseEnd(pausedUntil, pauseEnded)
     const watching = stopGroup !== null
     // On Now it clears what another group left and reads; on a project's page it does nothing.
@@ -207,12 +195,9 @@ export function createEngineOverviewStore(
       })
     })
     if (watching || scope.value !== null) void refresh()
-    let closed = false
     return () => {
-      if (closed) return
-      closed = true
-      opened--
-      if (opened === 0) {
+      close()
+      if (!lifetime.isOpen) {
         stopPauseEnd?.()
         stopPauseEnd = null
         stopGroup?.()
@@ -222,7 +207,7 @@ export function createEngineOverviewStore(
   }
 
   function reset(): void {
-    reads++
+    lifetime.invalidate()
     refreshing.value = false
     show(null)
     error.value = null
