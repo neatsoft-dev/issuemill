@@ -61,6 +61,13 @@ dark, at 390, 360 and 1440 px, on the same stack of its own, and prints the fold
 | Now, with a group that stands still  | `deno task screens --setup now-standstill` |
 | Projects, with a long project name | `deno task screens --setup projects-long-name` |
 
+On a busy machine, `--once` saves one screenshot (English, light, 390 px) instead of twelve, and
+`--with` runs one app spec on the same stack, so the two need one start:
+
+```sh
+deno task screens /notes --once --with e2e/notes.e2e.ts
+```
+
 A page that needs data first takes `--setup <name>` in place of the route: the setup seeds the data
 for each language's new account and returns the route to open. To add one, add its name and role to
 `SETUPS` in `e2e/fixtures/screen-walk.ts` and a function in `e2e/fixtures/screen-walk-setups.ts`
