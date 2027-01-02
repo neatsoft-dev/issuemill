@@ -44,6 +44,7 @@ import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 import { overlappingMigrations } from "./migration-overlap.ts"
 import { DiagnosticError, GhError } from "./failure.ts"
+import { pausedRest, plausibleReset, PRIMARY_LIMIT, restAllowance } from "./github-rest.ts"
 // `stale.ts` imports from here too; neither side uses the other's values before a call.
 import { byOwner } from "./stale.ts"
 
@@ -175,7 +176,8 @@ const Time = type(`string`).narrow((at) => !Number.isNaN(Date.parse(at)))
 export const WAITING_ISSUE_FIELDS = `number,title,url,author,labels,body,createdAt,updatedAt`
 /** The fields the "Waiting on you" read takes of a pull request (`WaitingPull`). */
 export const WAITING_PR_FIELDS =
-  `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments,headRefOid,state`
+  `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments,headRefOid,state,` +
+  `isDraft,mergeable`
 
 /** An open issue as the "Waiting on you" read takes it, with its URL and body. */
 export const WaitingIssue = type({
@@ -200,6 +202,8 @@ export const WaitingPull = type({
   updatedAt: Time,
   "headRefOid?": `string`,
   "state?": `"OPEN" | "CLOSED" | "MERGED"`,
+  "isDraft?": `boolean`,
+  "mergeable?": `string`,
   /** Check runs carry a `conclusion`, commit statuses a `state`. */
   statusCheckRollup: type({
     "conclusion?": `string | null`,
@@ -207,6 +211,9 @@ export const WaitingPull = type({
     "status?": `string | null`,
     "name?": `string | null`,
     "context?": `string | null`,
+    "detailsUrl?": `string | null`,
+    "targetUrl?": `string | null`,
+    "workflowName?": `string | null`,
   }).array()
     .or(`null`),
   comments: type({ author: Login, body: `string`, createdAt: Time }).array().or(`null`),
@@ -566,6 +573,7 @@ const Texted = type({
   title: `string`,
   "body?": `string | null`,
   author: Login,
+  "labels?": type({ name: `string` }).array(),
   "mergedAt?": Time.or(`null`),
   "closedAt?": Time.or(`null`),
   "mergeCommit?": type({ oid: `string` }).or(`null`),
@@ -584,6 +592,8 @@ export interface Texted {
   closedAt: string | null
   /** The commit a PR merged as on its base branch; `null` for an issue or when GitHub names none. */
   mergeCommit: string | null
+  /** An issue's labels, where the list asked for them. */
+  labels?: string[]
 }
 
 /** An open issue as {@link THREAD_FIELDS} gives it. */
@@ -854,7 +864,8 @@ const CLAIM_ACTIVITY_QUERY = `query($owner: String!, $name: String!, $number: In
         }
       }
       closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
-        nodes { number state createdAt updatedAt author { login } repository { nameWithOwner } }
+        nodes { number state createdAt updatedAt author { login }
+          repository { nameWithOwner } headRefName isCrossRepository }
       }
     }
   }
@@ -885,6 +896,8 @@ const ClaimActivityAnswer = type({
             state: `string`,
             createdAt: `string`,
             updatedAt: `string`,
+            "headRefName?": `string`,
+            "isCrossRepository?": `boolean`,
             author: type({ login: `string` }).or(`null`),
             repository: { nameWithOwner: `string` },
           }).array(),
@@ -906,10 +919,11 @@ export interface ClaimActivity {
   /**
    * The pull requests GitHub links as closing it (the first 10, merged and closed ones left out),
    * as `owner/repo#n`, with their author's login (`null` for a deleted account), last update and
-   * creation time.
+   * creation time, and `head`, the branch of one from its own repository (no fork).
    */
   closing: {
     ref: string
+    head?: string
     open: boolean
     author: string | null
     updatedAt: string
@@ -1690,22 +1704,29 @@ class GraphQLLimit extends DiagnosticError {}
 /** The {@link GitHub.overlaps} answers one client keeps before it starts over. */
 export const MAX_OVERLAPS = 500
 
-/** {@link GitHub} over `gh`, with a shared reset time for calls using the same account. */
+/**
+ * {@link GitHub} over `gh`, with a shared reset time for calls using the same account. `rest` is the
+ * account's REST allowance, which `githubHttp` keeps from the answers' headers.
+ */
 export function ghCli(
   execute: Exec,
   wait: (ms: number) => Promise<void> = delay,
   onGraphqlReset?: (reset: number) => void,
+  rest = restAllowance(),
 ): GitHub {
   const overlapping = new Map<string, Promise<boolean>>()
   let retryAt = 0
   let probe: Promise<void> | undefined
+  const restCall = pausedRest(execute, rest)
 
-  /** Only a failed GraphQL call and a matching REST reading can start a hold. */
+  /** Only a failed GraphQL call and a matching REST reading can start a GraphQL hold. */
   const exec: Exec = async (argv, options) => {
     const [, command, action] = argv
     const direct = command === `api` && action === `graphql`
     const search = command === `search` && action === `prs`
-    if (!direct && !search && command !== `issue` && command !== `pr`) return execute(argv, options)
+    if (!direct && !search && command !== `issue` && command !== `pr`) {
+      return restCall(argv, options)
+    }
     const limited = () =>
       new GraphQLLimit(
         `gh ${command} ${action}: GitHub GraphQL rate limited, retry at ${
@@ -1715,16 +1736,12 @@ export function ghCli(
     if (Date.now() < retryAt) throw limited()
     const out = await execute(argv, options)
     if (out.success || out.signal) return out
-    const primary = direct
-      ? /API rate limit (?:already )?exceeded/i
-      : /GraphQL: API rate limit (?:already )?exceeded/i
+    const primary = direct ? PRIMARY_LIMIT : /GraphQL: API rate limit (?:already )?exceeded/i
     if (!primary.test(out.stderr)) return out
     if (Date.now() < retryAt) throw limited()
     probe ??= gh([`api`, `rate_limit`], Quota).then(({ resources }) => {
       const reset = resources.graphql.reset * 1000
-      const now = Date.now()
-      // Reject a timestamp in milliseconds or an implausibly long wait.
-      if (reset > now && reset <= now + 86_400_000) {
+      if (plausibleReset(reset)) {
         retryAt = reset
         onGraphqlReset?.(reset)
       }
@@ -2370,6 +2387,7 @@ export function ghCli(
       const { issue } = data.repository
       const closing = (issue.closedByPullRequestsReferences?.nodes ?? []).map((pr) => ({
         ref: `${pr.repository.nameWithOwner}#${pr.number}`,
+        ...(pr.isCrossRepository === false && pr.headRefName && { head: pr.headRefName }),
         open: pr.state === `OPEN`,
         author: pr.author?.login ?? null,
         updatedAt: pr.updatedAt,
@@ -3014,8 +3032,11 @@ export function ghCli(
     async allOpenIssueTexts(repo) {
       const [checked] = parts(`${repo}#1`)
       const list = [`issue`, `list`, `-R`, checked, `--state`, `open`, `--author`, install().owner]
-      list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, `number,title,body,author`)
-      return (await gh(list, Texted.array())).map(texted)
+      list.push(`--limit`, `${ALL_OPEN_MAX}`, `--json`, `number,title,body,author,labels`)
+      return (await gh(list, Texted.array())).map((item) => ({
+        ...texted(item),
+        ...(item.labels && { labels: item.labels.map((label) => label.name) }),
+      }))
     },
     async ownIssueThreads(repo) {
       const [checked] = parts(`${repo}#1`)

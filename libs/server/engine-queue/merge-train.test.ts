@@ -499,6 +499,22 @@ Deno.test(`green train PR re-verifies fresh source PRs, merges with --merge, del
   expect(gh.calls.filter((c) => c[1] === `issue` && c[2] === `comment`)).toHaveLength(2)
 })
 
+Deno.test(`#3528 a green train is held, not closed, when the default branch cannot be read`, async () => {
+  const { gh, logs, deps } = harness(fakeTrainGit())
+  setupOpenTrain(gh, {
+    mergeStateStatus: `CLEAN`,
+    statusCheckRollup: [status(`ci/woodpecker/pr/ci`)],
+  })
+  gh.failing.add(`default-branch ${REPO}`)
+
+  await mergeGreen([cand(1, H1), cand(2, H2)], deps())
+
+  expect(logs.filter((line) => line.includes(`#50`))).toEqual([
+    expect.stringContaining(`#50 held: default branch could not be read`),
+  ])
+  expect(gh.calls.filter((c) => c[1] === `pr` && [`close`, `merge`].includes(c[2]))).toEqual([])
+})
+
 Deno.test(`stale source PR or .github/ diff aborts and closes train without marking TrainFailed`, async () => {
   for (const scenario of [`moved`, `manual`, `github-diff`] as const) {
     const train = fakeTrainGit()

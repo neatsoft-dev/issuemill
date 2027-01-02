@@ -12,6 +12,8 @@ export const DEMO_VIDEO = {
   mp4: `/video/demo.mp4`,
   /** The run's page once its change merged, without the pointer: the video's result. */
   poster: `/video/poster.webp`,
+  /** The same poster 640 px wide, used by the home hero player to save bytes before play. */
+  posterSmall: `/video/poster-640.webp`,
   width: 1280,
   height: 800,
   /** The length, rounded to whole seconds. */

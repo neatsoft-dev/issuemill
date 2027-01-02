@@ -1,13 +1,14 @@
 # Run the engine's jobs on the homelab
 
-Install the new engine's eight jobs on the owner's workstation: the dispatcher, the daily report,
+Install the new engine's jobs on the owner's workstation: the dispatcher, the daily report,
 the daily retro, the daily product review, the nightly docs check, the weekly
-numbers issue, the chat starter and the
+numbers issue, the weekly message, the chat starter and the
 engine update. The report stores the daily digest and pushes nothing; the
 retro starts one read-only run a day; the
 review starts one read-only run a day for each product whose review is on; the docs check corrects
 the documentation of the day's merged pull requests each night; the numbers issue asks
-each week for the website's numbers to be refreshed; the chat starter starts a read-only run for
+each week for the website's numbers to be refreshed; the weekly message pushes one notice of what
+shipped and which ideas wait for an answer; the chat starter starts a read-only run for
 each question the owner asks; the dispatcher starts runs only for a project off shadow mode.
 
 **You need:**
@@ -19,7 +20,7 @@ each question the owner asks; the dispatcher starts runs only for a project off 
   ([Fill the engine's data](homelab-engine-data.md#the-engine-mirror)). The retro and the review
   read `engine_runs` for a group's spend today. The numbers issue, the chat starter and the engine
   update read none of them;
-- `gh` signed in for this user, for the dispatcher, the daily report,
+- `gh` signed in for this user, for the dispatcher, the daily report, the weekly message,
   the nightly docs check and the numbers
   issue, and
   its token in a file for the time before login
@@ -71,8 +72,8 @@ journal (`journalctl --user -u 'issuemill-engine-failed@*'`). A job linked by ha
 
 `gh` keeps its token in the login keyring, which stays locked after a reboot until the owner logs
 in, so before that every `gh` call of a unit gets `HTTP 401`. The units that run `gh` (the
-dispatcher, the engine update, the transcript import, the daily report, the nightly docs check and
-the numbers issue) read
+dispatcher, the engine update, the transcript import, the daily report, the weekly message,
+the nightly docs check and the numbers issue) read
 `GH_TOKEN` from `~/.config/issuemill/github.env` instead. Without the file they fall back to
 the keyring, and each pass logs one line that starts with `github: GH_TOKEN is unset`. The
 dispatcher then also starts a `gh` process for each read it would make over HTTP, so passes are
@@ -751,6 +752,42 @@ systemctl --user status issuemill-website-numbers.service --no-pager
 To stop it, `systemctl --user disable --now issuemill-website-numbers.timer`. An issue it
 opened stays open until a pull request closes it.
 
+## The weekly message
+
+A systemd user timer sends the [weekly message](weekly-message.md) every Monday at 09:30 local
+time: what shipped last week and up to ten ideas to approve. It pushes one notice, which links to
+the message's page in the app ([the pages](weekly-message.md#the-pages)). It needs `gh` signed in
+([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot)). The unit allows a run 15
+minutes.
+
+Install or refresh it:
+
+```sh
+cd /home/spy4x/apps/issuemill
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-weekly.service"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-weekly.timer"
+systemctl --user link "$PWD/infra/systemd/issuemill-engine-failed@.service"
+systemctl --user daemon-reload
+systemctl --user enable --now issuemill-engine-weekly.timer
+```
+
+Send last week's message now and read what it did (the counts, the ideas and whether the push went
+out):
+
+```sh
+systemctl --user start issuemill-engine-weekly.service
+journalctl --user -u issuemill-engine-weekly.service -n 40 --no-pager
+```
+
+Check that the timer is scheduled and the last run succeeded:
+
+```sh
+systemctl --user list-timers issuemill-engine-weekly.timer
+systemctl --user status issuemill-engine-weekly.service --no-pager
+```
+
+To stop it, `systemctl --user disable --now issuemill-engine-weekly.timer`.
+
 ## The chat starter
 
 A systemd user service answers the owner's chat questions: every 5 seconds it starts a read run
@@ -867,18 +904,27 @@ Each pass, `deno task engine:update`:
 1. Pins the tip of `origin/main` in the update clone. A dirty or divergent clone stops deployment.
 2. Resumes a pending Woodpecker pipeline or requests a manual run on changed main. The updater
    saves the hour, pipeline number, SHA and last green SHA in
-   `~/.local/state/issuemill/hourly-suite.json`. Each timer pass polls for up to 45 minutes.
-   A restarted pass resumes that pipeline. A completed red or green tip waits for a new commit.
+   `~/.local/state/issuemill/hourly-suite.json`. When a timer pass already holds a verified commit
+   that is not deployed, has not failed deployment twice and is not the SHA being retested, it
+   starts the next suite, checks that its scopes cover the launched SHA (starting a whole run and
+   cancelling the limited one if needed), saves it as pending and returns the verified commit to
+   deploy without waiting. Otherwise it polls for up to 45 minutes. A restarted pass or the next
+   pass resumes that pending pipeline without starting it twice. A completed red or green tip waits
+   for a new commit.
 
    The timer's request names the steps that the changes since the last green commit need
    (`AFFECTED_BASE` and `AFFECTED_SCOPES`, [the table](development.md#commands)). `check`,
    `secrets` and `integration` always run. The four image steps are added when the last green
-   commit's images are not proven. The whole suite runs for a hotfix, without a green commit, when
-   nothing is deployed, when `infra/scripts/affected.ts` changed since the deployed commit, for a
-   path the table does not know, and whenever git cannot tell. Main can move before the run starts,
-   so the updater works the steps out again for the run's own SHA. If they hold one the request left
-   out, it starts one whole run and cancels the limited one, without an issue. `check` repeats the
-   same test in CI.
+   commit's images are not proven. When every changed file is known to spare Seed's hidden pages
+   (`SHOWN_ONLY` in `infra/scripts/affected.ts`, a spec of another tier, a unit test, or a file
+   `e2e-full` does not need), `AFFECTED_TIERS` names the
+   [tiers](browser-tests.md#tiers) to run, without `seed-hidden`. The whole suite runs for a
+   hotfix, without a green commit, when nothing is deployed, when `infra/scripts/affected.ts` or
+   `infra/scripts/e2e-local-plan.ts` changed since the deployed commit, for a path the table does
+   not know, and whenever git cannot tell. Main can move before the run starts, so the updater works
+   the steps and tiers out again for the run's own SHA. If they hold one the request left out, it
+   starts one whole run and cancels the limited one, without an issue. `check` repeats the same test
+   in CI.
 3. Verifies the pipeline number, event, branch and SHA, and that every step the run named passed:
    for the whole suite, server checks, integration, runtimes, MPA, SPA, Lighthouse and both
    end-to-end shards. A failed suite opens or updates one
@@ -891,8 +937,9 @@ Each pass, `deno task engine:update`:
    separate `p1-tooling` issue, `Repair flaky tests in Issuemill's hourly suite`, once per
    pipeline. A second failure, incomplete suite, missing step id, unreadable or empty Playwright
    log, or incomplete `N flaky` summary blocks the update.
-4. Selects the newest verified suite even if a newer commit failed, could not start or is still
-   running after the deadline. Rechecks the rollback hold and commit checks before deploying.
+4. Selects the newest verified suite even if a newer commit failed, could not start, just started
+   for the next pass or is still running after the deadline. Rechecks the rollback hold and commit
+   checks before deploying.
    The push must pass unless GitHub reports exactly one `ci/woodpecker/push/ci` with `ERROR`
    and `Pipeline was canceled`. That exception requires every other check to pass and the
    same manual suite to have built the API, SPA, admin and MPA images successfully, or to have
@@ -961,10 +1008,10 @@ files in `~/.local/state/issuemill` say so:
 While the marker is fresh or a hold is present, the dispatcher starts and merges nothing
 ([queue-dispatch.md](queue-dispatch.md#when-a-pass-runs)), and no
 chat answer, retro or review starts.
-While `deploy-held` is there, the mirror, import and report units also skip their passes; the
-update still runs, since its next deploy is what lifts the hold. A failed deploy's push names the
-hold. Read it with `cat ~/.local/state/issuemill/deploy-held`, and deploy again. Delete the file by
-hand only once the code and the database match.
+While `deploy-held` is there, the mirror, import, report and weekly message units also skip their
+passes; the update still runs, since its next deploy is what lifts the hold. A failed deploy's push
+names the hold. Read it with `cat ~/.local/state/issuemill/deploy-held`, and deploy again. Delete
+the file by hand only once the code and the database match.
 
 The update unit's `ExecStopPost=` leaves the marker alone because another deploy may already
 own it. It runs `deno task db:upgrade --release` if
@@ -1091,12 +1138,13 @@ deno task engine:settings set group-limit 100 --group NeatSoft
 administrator who is neither blocked nor deleted, the one `operator:create` made
 ([The operator](homelab.md#the-operator)). The row, the audit row and the change notice are the
 ones a set from the page writes, and the value is checked by the same rules with the same
-messages. Every setter but eight also gets the value just read as `expected`, so a value that
+messages. Every setter but ten also gets the value just read as `expected`, so a value that
 changed between the read and the set is refused, as on the page.
 `live`, `review`, `command`, `checks`,
-`merge-without-ci`, `merge-on-green`, `merge-all` and `manual-only` take no `expected`:
+`merge-without-ci`, `merge-on-green`, `merge-all`, `manual-only`, `restart-main` and
+`approval-checks` take no `expected`:
 they write the new value whatever the
-setting holds. The last five send only the field they change, so two of them run at once on one
+setting holds. The last seven send only the field they change, so two of them run at once on one
 project both stay. A refusal, an unknown setting or project and a bad value print `"success":false`
 with the reason and exit 1, writing nothing. `set budget` is refused the same way: there is no
 engine-wide budget, and the message points to `set group-limit`. `on` and `off` count in any letter
@@ -1129,6 +1177,7 @@ These take `--project <name or owner/repo>` too:
 | `merge-on-green` | `on` or `off`: whether merge on green merges the project's green PRs; off on a new project |
 | `manual-only` | `on` or `off` (CLI only). Leave all PRs for a person to merge, including release bumps. Default off. |
 | `merge-all` | `on` or `off` (CLI only). Merge every ready PR on the last finished green main push. Default off. See [Merge on green](queue-merge.md#merge-on-green). |
+| `approval-checks` | the checks that stay red until a person approves the pull request, comma-separated, replacing the list (CLI only); `off` lists none. See [An approval check](queue-red.md#an-approval-check). |
 | `stop`       | a reason; `off` clears the stop   |
 | `lead-limit` | a whole number, 0 for off         |
 | `account`    | a signed-in account's name        |

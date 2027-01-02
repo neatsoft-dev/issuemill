@@ -232,6 +232,9 @@ export default {
   "Reason.CEILING_CHANGED":
     "تغيّر الحد الأقصى للتشغيلات الرئيسية منذ أن فتحت هذه الصفحة. لم يُحفظ شيء.",
   "Reason.CEILING_INVALID": "اختر عددًا صحيحًا من 0 إلى 99، و0 يعني بلا حد. لم يُحفظ شيء.",
+  "Reason.WEEKLY_IDEA_ANSWERED": "لهذه الفكرة إجابة أخرى بالفعل. تراجع عنها أولًا. لم يتغيّر شيء.",
+  "Reason.WEEKLY_IDEA_INVALID": "وافق على فكرة واحدة أو تخطَّها. لم يتغيّر شيء.",
+  "Reason.WEEKLY_IDEA_NOT_FOUND": "لا توجد فكرة كهذه. لم يتغيّر شيء.",
   "Reason.WORKSTATION_CPU_CHANGED": "تغيّرت حصص المعالج. أعد تحميل الصفحة قبل الحفظ.",
   "Reason.WORKSTATION_CPU_INVALID": "اختر وضع المعالج ونسبًا مئوية أكبر من 0 ولا تتجاوز 100.",
   "Reason.LOAD_LIMITS_CHANGED": "تغيّر حد المعالج منذ أن فتحت هذه الصفحة. لم يُحفظ شيء.",

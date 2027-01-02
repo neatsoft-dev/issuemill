@@ -13,7 +13,13 @@ import {
 } from "@server/engine-runs/+lib.ts"
 import { RUN } from "@server/engine-runs/testing/sample.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
-import { type CommandAnswer, pushCommand, REVIEW_READ_ALLOW, type ReviewDeps } from "./review.ts"
+import {
+  type CommandAnswer,
+  milestoneReads,
+  pushCommand,
+  REVIEW_READ_ALLOW,
+  type ReviewDeps,
+} from "./review.ts"
 import {
   DIRECTION_BRIEF,
   DIRECTION_BUDGET_MICROS,
@@ -276,12 +282,65 @@ Deno.test(`a product's file starts one read-only opus run in its repository's ch
   })
   expect(input.allow).toEqual([
     ...REVIEW_READ_ALLOW,
+    `Bash(gh api repos/acme/widgets/milestones)`,
     `Bash(gitleaks stdin --redact)`,
     `Bash(${pushCommand()}:*)`,
     `Bash(gh issue create --repo acme/widgets *)`,
     `Bash(gh issue comment --repo acme/widgets *)`,
   ])
   expect(input.brief).toContain(`- Kind: product.`)
+})
+
+Deno.test(`a direction run may read the planning documents of every named repository, by the path its brief gives (#2835)`, async () => {
+  const { deps: d, calls } = deps({
+    tree: {
+      "directions/widgets.md": direction(
+        `acme/widgets, acme/widgets, acme/gone, acme/unknown, acme/site, Globex/*`,
+      ),
+    },
+    missing: [`${ROOT}/gone`],
+  })
+  await main([], d)
+  await main([`--dry-run`, `widgets`], d)
+  const [{ allow, brief, cwd }] = calls.starts
+  expect(cwd).toBe(`${ROOT}/widgets`)
+  const outside = [`Read(/${ROOT}/site/*.md)`, `Read(/${ROOT}/site/docs/**)`]
+  expect(allow.filter((rule) => rule.startsWith(`Read(/`))).toEqual(outside)
+  expect(calls.asks[0].args).toEqual(expect.arrayContaining(outside))
+  for (const text of [brief, calls.asks[0].brief]) {
+    expect(text).toContain(`\`${ROOT}/site/docs/\``)
+    expect(text).not.toContain(`${ROOT}/gone`)
+  }
+})
+
+Deno.test(`a later repository whose name cannot be verified does not stop the review (#2835)`, async () => {
+  const { deps: d, calls } = deps({
+    tree: { "directions/widgets.md": direction(`acme/widgets, acme/renamed`) },
+  })
+  const project = d.project
+  d.project = (repo) =>
+    repo === `acme/renamed` ? Promise.reject(new Error(`GitHub is down`)) : project(repo)
+  expect((await main([], d)).code).toBe(0)
+  expect(calls.starts.map((input) => input.cwd)).toEqual([`${ROOT}/widgets`])
+})
+
+Deno.test(`a direction run reads milestones by one exact command per named repository, never owner/* (#2835)`, async () => {
+  const { deps: d, calls } = deps({
+    tree: { "directions/clients/globex.md": TREE[`directions/clients/globex.md`] },
+  })
+  await main([], d)
+  const { allow, brief } = calls.starts[0]
+  // `gh api` also writes: a wildcard in the rule would let a run pass `-X DELETE`.
+  expect(allow.filter((rule) => rule.includes(`gh api`))).toEqual([
+    `Bash(gh api repos/acme/globex-app/milestones)`,
+  ])
+  expect(brief).toContain(`\`gh api repos/acme/globex-app/milestones\``)
+  expect(brief).toContain(`\`gitleaks stdin --redact <<'EOF'\``)
+  expect(brief).toContain(
+    `Any command these notes do not name is refused: do not try variants of it.`,
+  )
+  expect(brief).not.toContain(`Any other command is refused`)
+  expect(brief).toContain(`Could not read:`)
 })
 
 Deno.test(`a client's file runs in its first explicit repository's checkout and may file in each named repository`, async () => {
@@ -533,12 +592,12 @@ Deno.test(`a dry run of a known file asks claude once with read tools only and s
   expect(calls.asks).toHaveLength(1)
   const [ask] = calls.asks
   expect(ask.cwd).toBe(`${ROOT}/globex-app`)
-  expect(ask.args).toEqual(directionDryArgs())
+  expect(ask.args).toEqual(directionDryArgs([`Globex/*`, `acme/globex-app`], []))
   const allowed = ask.args.slice(
     ask.args.indexOf(`--allowedTools`) + 1,
     ask.args.indexOf(`--disallowedTools`),
   )
-  expect(allowed).toEqual([...REVIEW_READ_ALLOW])
+  expect(allowed).toEqual([...REVIEW_READ_ALLOW, ...milestoneReads([`acme/globex-app`])])
   expect(ask.args.slice(ask.args.indexOf(`--disallowedTools`) + 1)).toEqual([...READ_RUN_REFUSED])
   expect(ask.args).toEqual(expect.arrayContaining([`--max-turns`, `100`, `--max-budget-usd`, `4`]))
   expect(ask.brief).toContain(`This is a dry run`)

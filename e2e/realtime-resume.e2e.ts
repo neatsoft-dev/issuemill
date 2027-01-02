@@ -38,14 +38,15 @@ async function recordStatusTexts(page: Page) {
 const NO_RETRY = { baseMs: 60_000, maxMs: 60_000, jitterRatio: 0 }
 
 /**
- * Closes the page's socket while the network is up, waits until the page shows it, and only then
- * takes the network down. In the other order the browser can hold the server's close back, and
- * the page says Online until its next heartbeat.
+ * Closes the page's socket while the network is up, then takes the network down and waits until
+ * the page shows "Offline" (2 s after the device goes offline).
  */
 async function dropThenGoOffline(page: Page, dropSockets: () => Promise<void>) {
   await dropSockets()
-  await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Offline")
   await page.context().setOffline(true)
+  await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Offline", {
+    timeout: 4_000,
+  })
 }
 
 const statusTexts = (page: Page) =>
@@ -142,16 +143,27 @@ test.describe("realtime when the app returns", () => {
       const texts = await statusTexts(page)
       expect(texts.filter((text) => text !== "Online")).toEqual([])
 
-      // The quiet period is over. A real drop while the page is visible must show, not stay hidden.
+      // The quiet period is over. A real drop while the page is visible stays Online for 10 s,
+      // then shows Reconnecting… rather than flashing Offline immediately.
       await dropSockets()
-      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Offline")
+      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
+      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Reconnecting…", {
+        timeout: 12_000,
+      })
     } finally {
       await page.context().setOffline(false)
       await cleanup({ soft: true })
     }
   })
 
-  test("says Reconnecting only when the reconnect takes longer than two seconds", async ({ page, request }) => {
+  test("says Reconnecting only when the reconnect takes longer than ten seconds", async ({ page, request }) => {
+    // Showing the page reconnects it at once when it already knows its socket closed. Refusing every
+    // new socket makes the reconnect slow whether the page learns that before or after it is shown.
+    let refuseSockets = false
+    await page.routeWebSocket(/\/api\/ws$/, (socket) => {
+      if (refuseSockets) socket.close()
+      else socket.connectToServer()
+    })
     const { cleanup, dropSockets } = await signedIn(
       { page, request },
       "e2e_resume_slow@example.com",
@@ -159,16 +171,21 @@ test.describe("realtime when the app returns", () => {
     )
     try {
       await setVisibility(page, "hidden")
-      await dropThenGoOffline(page, dropSockets)
+      refuseSockets = true
+      await dropSockets()
 
-      // Shown again with the network still down: quiet at first, then honest.
+      // Shown again with the network still up and no new socket: quiet for 10 s, then honest.
       await setVisibility(page, "visible")
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
+      await page.waitForTimeout(9_000)
+      await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Reconnecting…", {
-        timeout: 4_000,
+        timeout: 3_000,
       })
 
-      await page.context().setOffline(false)
+      refuseSockets = false
+      await setVisibility(page, "hidden")
+      await setVisibility(page, "visible")
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online", {
         timeout: 5_000,
       })

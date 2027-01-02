@@ -352,11 +352,15 @@ esac`,
       `fast: echo original\nslow: bash '${dir}/wait.sh'\n`,
     )
     const script = new URL(`./engine-facts.ts`, import.meta.url).pathname
+    // Without DENO_DIR, Deno looks for its cache in the temporary HOME and downloads every dependency.
+    const info = await new Deno.Command(Deno.execPath(), { args: [`info`, `--json`] }).output()
+    const { denoDir } = JSON.parse(new TextDecoder().decode(info.stdout))
     const child = new Deno.Command(Deno.execPath(), {
       args: [`run`, `--no-prompt`, `-E`, `-R`, `-W`, `--allow-run`, script, `7`, factsFile],
       cwd: dir,
       env: {
         HOME: dir,
+        DENO_DIR: denoDir,
         INIT_CWD: dir,
         PATH: `${bin}:${Deno.env.get(`PATH`)!}`,
         ENGINE_OWNER: `acme`,
@@ -379,6 +383,7 @@ esac`,
       expect(stderr).toContain(`fact slow: start`)
       expect(stderr).toContain(`fact slow: stopped`)
       expect(stderr).toContain(`stopped; saved proofs: fast`)
+      expect(stderr).not.toContain(`Download`)
       expect(await retryStore(dir, 7).take()).toContain(`original`)
     } finally {
       try {

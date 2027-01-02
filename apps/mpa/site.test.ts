@@ -208,14 +208,12 @@ function jsonLdGraph(html: string): Record<string, unknown>[] {
 
 describe("the public website", () => {
   // A code font that arrives after the text moves the rows of a guide's table under the reader.
-  it("loads the code font early on the home page and docs, in every language", async () => {
+  it("loads the code font early on developers and docs, in every language, and not on the home page", async () => {
     const loadsCodeFont = async (path: string) =>
       /<link rel="preload" href="\/fonts\/geist-mono[^"]*"/.test((await page(path)).html)
 
     for (
       const path of [
-        "/",
-        "/ar",
         "/developers",
         "/ar/developers",
         "/docs",
@@ -226,8 +224,9 @@ describe("the public website", () => {
     ) {
       expect([path, await loadsCodeFont(path)]).toEqual([path, true])
     }
-    expect(await loadsCodeFont("/pricing")).toBe(false)
-    expect(await loadsCodeFont("/docs-extra")).toBe(false)
+    for (const path of ["/", "/ar", "/de", "/pricing", "/docs-extra"]) {
+      expect([path, await loadsCodeFont(path)]).toEqual([path, false])
+    }
   })
 
   it("answers the home page with one headline, Write to me to the contact page, the quiet link for developers and its head tags, and no sign-in link", async () => {
@@ -267,7 +266,7 @@ describe("the public website", () => {
     expect(open).toContain(`preload="none"`)
     expect(open).not.toContain(`autoplay`)
     expect(open).toContain(`controls`)
-    expect(open).toContain(`poster="${DEMO_VIDEO.poster}"`)
+    expect(open).toContain(`poster="${DEMO_VIDEO.posterSmall}"`)
     expect(open).toContain(`width="1280" height="800"`)
     expect(open).toContain(
       `aria-label="Issuemill at work, a video of ${DEMO_VIDEO.seconds} seconds with music and no speech"`,
@@ -433,7 +432,6 @@ describe("the public website", () => {
       const name of [
         `music.opus`,
         `captions.vtt`,
-        `poster-640.webp`,
         `MUSIC.md`,
       ]
     ) {

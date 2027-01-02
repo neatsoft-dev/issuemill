@@ -516,6 +516,17 @@ describe(`Now's alarms`, () => {
     )
   })
 
+  it(`#3528 says until when GitHub's requests are used up, and nothing while they are not`, async () => {
+    const line = async (githubUntil: string | null) => {
+      await mount({ overview: overview({ banner: { ...overview().banner, githubUntil } }) })
+      return all(`now-banner`).map((e) => (e.textContent ?? ``).replace(/\s+/g, ` `).trim())
+    }
+    expect(await line(null)).toEqual([])
+    expect(await line(`2026-11-12T18:30:00.000Z`)).toEqual([
+      `GitHub requests are used up until 18:30. No pull request merges before then.`,
+    ])
+  })
+
   it(`puts the pause after the red alarms and before the other warnings`, async () => {
     await mount({
       overview: overview({
@@ -639,6 +650,15 @@ describe(`Now's rows`, () => {
     expect(one(`now-today`)!.lastElementChild?.contains(link)).toBe(true)
     await act(() => link.click())
     expect(calls.navigated).toEqual([`/digests`])
+  })
+
+  it(`links the weekly messages beside the daily digests, opened through the router`, async () => {
+    const calls = await mount()
+    const link = one(`now-weekly`)!
+    expect([link.textContent, link.getAttribute(`href`)]).toEqual([`Weekly messages`, `/weekly`])
+    expect(link.previousElementSibling?.getAttribute(`data-e2e`)).toBe(`now-digests`)
+    await act(() => (link as HTMLElement).click())
+    expect(calls.navigated).toEqual([`/weekly`])
   })
 
   it(`names the figure under the bar: "Group limits $200"`, async () => {

@@ -132,6 +132,21 @@ for (
   })
 }
 
+Deno.test(`#3528 with few GitHub requests left a due full sweep waits and an owed search goes on`, async () => {
+  await withSchema(async (sql) => {
+    await owing(sql)
+    const sweep = async (low: boolean) => {
+      const github = ghCli(gatePassed().exec)
+      const { searched, found } = await sweepGates({ sql, github, restLow: () => low }, later(20))
+      return { searched, found: found.map(({ pr }) => pr) }
+    }
+    expect(await sweep(true)).toEqual({ searched: [`acme/rostok`], found: [GATE_PR] })
+    expect(await sweep(true)).toEqual({ searched: undefined, found: [] })
+    expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [] }])
+    expect(await sweep(false)).toEqual({ searched: undefined, found: [GATE_PR] })
+  })
+})
+
 Deno.test(`a sweep with nothing due or owed reads nothing`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`

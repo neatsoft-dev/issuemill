@@ -27,6 +27,7 @@ import {
   type CiPipelines,
   judgeRed,
   MAX_STEP_NAME,
+  networkWip,
   type Pipeline,
   type PipelineRef,
   pipelineRef,
@@ -225,6 +226,8 @@ export interface CheckRule {
   manualOnly?: boolean
   /** Restart a failed push build on the default branch once on a known passing fault. */
   restartMain?: boolean
+  /** The checks that stay red until a named person approves the head ({@link splitApprovals}). */
+  approvals?: readonly string[]
 }
 
 /**
@@ -240,9 +243,9 @@ export const MANUAL_ONLY = `manual merge only`
 /** A gate-passed PR the dispatcher may merge. */
 export interface MergeCandidate extends GatePassed {
   /**
-   * Whether its item or one of its {@link GatePassed.closes} is the fix issue of its
-   * repository's red main, or that issue's row names it in its stored merge entries or waits on it
-   * or on its item.
+   * Whether its item or one of its {@link GatePassed.closes} or {@link GatePassed.refs} is the fix
+   * issue of its repository's red main, or that issue's row names it in its stored merge entries
+   * or waits on it or on its item.
    */
   fixesRedMain: boolean
   /** The fix issue of its repository's red main, `owner/repo#n`, or `null` when none is known. */
@@ -312,10 +315,11 @@ export function mergeCandidates(
       const redFix = own.find((main) => main.repo === repo)?.issue ?? null
       return {
         ...pr,
-        // Two items can name one PR; the fix issue's own entry lets it through, as does its wait
-        // on the PR or on the item the PR is built for: a fix issue that waits on the PR that
-        // fixes main would deadlock otherwise. One level only.
-        fixesRedMain: redFix === pr.item || (redFix !== null && pr.closes?.includes(redFix)) ||
+        // Two items can name one PR; the fix issue's own entry, a `Refs` or closing reference to
+        // it, or its wait on the PR or on the item the PR is built for lets it through: a fix
+        // issue that waits on the PR that fixes main would deadlock otherwise. One level only.
+        fixesRedMain: redFix === pr.item ||
+          (redFix !== null && Boolean(pr.closes?.includes(redFix) || pr.refs?.includes(redFix))) ||
           rows.some((row) => row.issue === redFix && (names(pr, row) || waitsOn(pr, row))),
         redFix,
         builtFor: builtFor(pr),
@@ -478,24 +482,48 @@ export function currentChecks(rollup: Rollup): Rollup {
   return rollup.filter((check) => !replaced.has(check))
 }
 
+/** The full checks of `checks`. A repository may have one instead: spy4x/preact-components'. */
+const fullChecks = (checks: Rollup) =>
+  checks.filter((check) => isFull(check) || check.context === `ci/woodpecker/pr/woodpecker`)
+
+/** Whether every check of `full` comes from a restart of the pipeline `wip` on `head`. */
+async function fromRestart(ci: CiPipelines, full: Rollup, wip: PipelineRef, head: string) {
+  const refs = full.map((check) => pipelineRef(check.targetUrl ?? ``))
+  for (const ref of new Map(refs.map((ref) => [ref && restartKey(ref), ref])).values()) {
+    const run = ref?.id === wip.id ? await ci.pipeline(ref) : null
+    if (run?.commit !== head || `${run.parent}` !== wip.number) return false
+  }
+  return true
+}
+
 /**
- * A WIP failure can be the only comparison with main. Only discard an ERROR if
- * Woodpecker confirms that the WIP run on this head was canceled, and full CI exists.
+ * A WIP failure can be the only comparison with main. With full CI present, only discard it if
+ * Woodpecker confirms that the WIP run on this head was canceled, or that it failed on the network
+ * and the full checks, which still decide, ran in a restart of it: that reports no WIP status.
  */
 export async function mergeChecks(view: MergeView, ci?: CiPipelines): Promise<Rollup> {
   const checks = currentChecks(view.statusCheckRollup ?? [])
-  // A repository may have one full check instead: spy4x/preact-components'.
-  const full = checks.some((check) =>
-    isFull(check) || check.context === `ci/woodpecker/pr/woodpecker`
-  )
-  if (!ci || !full) return checks
+  const full = fullChecks(checks)
+  if (!ci || !full.length) return checks
   const wip = checks.find((check) =>
-    check.context === `ci/woodpecker/pr/wip` && check.state === `ERROR`
+    check.context === `ci/woodpecker/pr/wip` && RED_CHECK.includes(checkState(check))
   )
   const ref = wip && pipelineRef(wip.targetUrl ?? ``)
   if (!ref) return checks
+  const head = view.headRefOid
   const run = await ci.pipeline(ref)
-  return run && canceledWip(run, view.headRefOid) ? checks.filter((check) => check !== wip) : checks
+  if (!run) return checks
+  const replaced = (wip.state === `ERROR` && canceledWip(run, head)) ||
+    (await fromRestart(ci, full, ref, head) && await networkWip(ci, ref, run, head))
+  return replaced ? checks.filter((check) => check !== wip) : checks
+}
+
+/** Whether an errored wip check, which may only have been canceled, is all that holds `checks`. */
+function onlyWipError(checks: Rollup, rule: CheckRule): boolean {
+  const rest = currentChecks(checks).filter((check) =>
+    !(check.context === `ci/woodpecker/pr/wip` && check.state === `ERROR`)
+  )
+  return fullChecks(rest).length > 0 && checksHold(rest, rule) === null
 }
 
 /** A restart waits for every check to finish. Return all failed addresses, or null. */
@@ -610,6 +638,37 @@ export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
 }
 
 /**
+ * `rollup` and `rule` without the project's approval checks that are red, whose names are `awaited`:
+ * no restart, repair or merge of main turns one green, only a person does. Both stay as they are,
+ * and `awaited` is empty, when another check is red too, so the head is handled as a red pipeline.
+ */
+export function splitApprovals(rollup: Rollup, rule: CheckRule) {
+  const nameOf = (check: Rollup[number]) => check.name ?? check.context ?? ``
+  const red = rollup.filter((check) => RED_CHECK.includes(checkState(check)))
+  const awaited = [...new Set(red.map(nameOf))]
+  if (!awaited.every((name) => rule.approvals?.includes(name))) {
+    return { rollup, rule, awaited: [] }
+  }
+  return {
+    rollup: rollup.filter((check) => !red.includes(check)),
+    rule: { ...rule, required: rule.required.filter((name) => !awaited.includes(name)) },
+    awaited,
+  }
+}
+
+/** The approval checks `pr` waits for, every other check having passed; empty when it does not. */
+export function awaitedApprovals(
+  pr: Pick<MergeCandidate, `pr` | `checks`>,
+  checks: Rollup,
+): string[] {
+  const { rollup, rule, awaited } = splitApprovals(
+    activeChecks(pr, currentChecks(checks)),
+    pr.checks,
+  )
+  return [null, NO_CI].includes(checksHold(rollup, rule)) ? awaited : []
+}
+
+/**
  * Why the default branch holds the PR, or `null` when it allows the merge. Only checks of pushed
  * code count ({@link pushedCommits}). The newest commit whose checks finished decides
  * ({@link deciding} passes over a canceled or superseded one), so a newer one still running does
@@ -670,16 +729,23 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
     const title = view.title.slice(WIP.length).trim()
     return title ? { act: MergeAct.DropWip, title } : hold(`its title is only ${WIP}`)
   }
-  const rollup = activeChecks(pr, view.statusCheckRollup ?? [])
+  const { rollup, rule, awaited } = splitApprovals(
+    activeChecks(pr, view.statusCheckRollup ?? []),
+    pr.checks,
+  )
   const urls = rollup.every(isWip) ? null : redChecks(rollup)
   if (urls) return { act: MergeAct.Red, urls }
   // Unrelated checks can report even when Woodpecker never received the webhook.
   if (
     rollup.length > 0 &&
-    pr.checks.required.some((name) => name.startsWith(WOODPECKER_CONTEXT)) &&
+    rule.required.some((name) => name.startsWith(WOODPECKER_CONTEXT)) &&
     !rollup.some(({ name, context }) => (name ?? context)?.startsWith(WOODPECKER_CONTEXT))
   ) return { act: MergeAct.Hold, why: NO_WOODPECKER, checks: true }
-  const checks = checksHold(rollup, pr.checks)
+  const checks = checksHold(rollup, rule)
+  // Before the default branch's state: merging main in would discard an approval already given.
+  if (awaited.length > 0 && (checks === null || checks === NO_CI)) {
+    return hold(`it awaits approval: ${awaited.join(` and `)}`)
+  }
   if (checks === NO_CI) return hold(checks)
   if (checks) return { act: MergeAct.Hold, why: checks, checks: true }
   const why = mainHold(main, pr)
@@ -1316,6 +1382,8 @@ async function heldForMain(
  * ({@link RedHeads.recordEnd}), whatever follows. When Woodpecker cannot read a red pipeline,
  * {@link RedAct.PipelineUnread} counts consecutive unreadable passes and holds the head until
  * {@link MAX_UNREAD_PIPELINES}, when it starts a lead run; any readable pass resets the count.
+ * When only an errored wip check is red beside green full checks ({@link onlyWipError}), the head
+ * then waits on the pending clock instead ({@link holdChecks}): there may be nothing to repair.
  */
 async function settleRed(
   pr: MergeCandidate,
@@ -1351,6 +1419,10 @@ async function settleRed(
     const { count } = await deps.redHeads.tally(pr.pr, pr.head, RedAct.PipelineUnread)
     if (count < MAX_UNREAD_PIPELINES) {
       return `held: ${call.reason} (${count} of ${MAX_UNREAD_PIPELINES} tries at ${head})`
+    }
+    if (onlyWipError(activeChecks(pr, view.statusCheckRollup ?? []), pr.checks)) {
+      const why = `its wip check could not be read: ${call.reason}`
+      return await holdChecks(pr, why, `held: ${why}`, deps)
     }
   } else {
     await deps.redHeads.release(pr.pr, pr.head, RedAct.PipelineUnread)
@@ -2347,8 +2419,8 @@ function isGreen(rollup: NonNullable<ReturnType<typeof snapshotRollup>>, rule: C
 
 /**
  * Whether `checks` of a snapshot, which names no workflow, hold a red check that a fresh read keeps.
- * It can drop a wip check of a canceled run ({@link mergeChecks}) and an Actions run with a
- * cancelled check beside a greater run id ({@link currentChecks}).
+ * It can drop a wip check of a canceled or restarted run ({@link mergeChecks}) and an Actions run
+ * with a cancelled check beside a greater run id ({@link currentChecks}).
  */
 function staysRed(checks: Rollup): boolean {
   const runs = checks.map((check) => ({ check, state: checkState(check), id: runId(check) }))
@@ -2504,8 +2576,9 @@ async function settlePull(
   }
   if (defer.includes(Defer.Fresh)) return Defer.Fresh
   const view = await deps.github.mergeView(pr.pr)
-  deps.inspected?.(pr.pr, view)
-  const rollup = activeChecks(pr, await mergeChecks(view, deps.ci))
+  const checks = await mergeChecks(view, deps.ci)
+  deps.inspected?.(pr.pr, { ...view, statusCheckRollup: checks })
+  const rollup = activeChecks(pr, checks)
   // Read from the checks: `verdict` holds a red head for other reasons before it calls it red.
   const red = !rollup.every(isWip) && redChecks(rollup)
   if (view.headRefOid === pr.head && !red) {
@@ -2771,6 +2844,19 @@ const redFixFirst = (a: MergeCandidate, b: MergeCandidate) =>
 const gateOrder = (a: MergeCandidate, b: MergeCandidate) =>
   redFixFirst(a, b) || a.passedAt.localeCompare(b.passedAt)
 
+/** What a {@link mergeGreen} looked at, for the job that continues it. */
+export interface MergeLook {
+  /** The PRs it answered, those that then wait for a turn included. */
+  inspected: string[]
+  /** The PRs its time limit or a stop left without an answer. */
+  uninspected: string[]
+  /** Whether it counted a failed try, whose limit expects the time of a pass between two tries. */
+  counted: boolean
+}
+
+/** The failed tries that a second look at once would use up. */
+const COUNTED_TRIES: readonly RedAct[] = [RedAct.MergeFailed, RedAct.PipelineUnread]
+
 /**
  * Acts on `candidates` after the tick has committed: each repository's PRs one after another as
  * one lane, up to {@link MERGE_LANES} lanes at once. A pass without one reads
@@ -2794,12 +2880,13 @@ const gateOrder = (a: MergeCandidate, b: MergeCandidate) =>
  * `BEHIND` get their base merge after their lane's merges, as many as CI has room for
  * ({@link fullCiPace}), and those that are only `BEHIND` one at a time ({@link updateTurn}). With `deps.updates`, a base merge starts off the pass ({@link offPass}): the
  * pass does not wait for it and logs `pass took <s> s over <n> PR(s)` last, and a later pass leaves
- * that PR alone until its merge ended. Never throws.
+ * that PR alone until its merge ended. Answers what it looked at. Never throws.
  */
 export async function mergeGreen(
   candidates: readonly MergeCandidate[],
   ports: MergeDeps,
-): Promise<void> {
+): Promise<MergeLook> {
+  const look: MergeLook = { inspected: [], uninspected: [], counted: false }
   const began = ports.now()
   const seconds = (from: number) => ((ports.now().getTime() - from) / 1000).toFixed(1)
   const singleReads = new Map<string, number>()
@@ -2869,6 +2956,13 @@ export async function mergeGreen(
         return early ?? readView(ref)
       },
     },
+    redHeads: {
+      ...ports.redHeads,
+      tally(pr, head, act) {
+        look.counted ||= COUNTED_TRIES.includes(act)
+        return ports.redHeads.tally(pr, head, act)
+      },
+    },
     merged: new Set(),
     snapshots: new Map(),
     async pace(ref, required) {
@@ -2911,11 +3005,11 @@ export async function mergeGreen(
   for (const [ref, head] of deferred) {
     if (inScope(ref) && active.get(ref) !== head) deferred.delete(ref)
   }
-  if (open.length === 0) return
+  if (open.length === 0) return look
   const refused = await guard(deps)
   if (refused) {
     deps.log(oneLine(`${SOURCE}: refused ${open.length} PR(s): ${refused}`))
-    return
+    return look
   }
   // Prefetch only heads no live lead run holds. settlePull checks ownership again before using it.
   const refs: string[] = []
@@ -3025,8 +3119,15 @@ export async function mergeGreen(
     const remaining = new Set(open)
     const answered = new Set<MergeCandidate>()
     const yieldLane = () => {
-      for (const pr of remaining) deferred.set(pr.pr, pr.head)
-      inspected += [...remaining].filter((pr) => answered.has(pr)).length
+      const { uninspected = [], waiting = [] } = Object.groupBy(
+        remaining,
+        (pr) => answered.has(pr) ? `waiting` : `uninspected`,
+      )
+      // The next job looks first at the PRs this one never reached.
+      for (const pr of [...uninspected, ...waiting]) deferred.set(pr.pr, pr.head)
+      look.inspected.push(...open.filter((pr) => !uninspected.includes(pr)).map(({ pr }) => pr))
+      look.uninspected.push(...uninspected.map(({ pr }) => pr))
+      inspected += waiting.length
       left += remaining.size
     }
     const trial = open.some((pr) => pr.checks.mergeAll)
@@ -3239,6 +3340,7 @@ export async function mergeGreen(
         `inspected, ${inspected} inspected and waiting for a turn`,
     )
   }
+  return look
 }
 
 /** Why {@link settlePull} answered without acting, for {@link mergeGreen} to act on later. */

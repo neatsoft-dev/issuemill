@@ -42,6 +42,7 @@ import { scopedPage, viewerOverview } from "@server/engine-overview/read-overvie
 import { readGroupScope, readProjectGroups } from "@server/engine-settings/+lib.ts"
 import { readEngineRun } from "@server/engine-run/+lib.ts"
 import { readDigestListFor, readDigestPageFor } from "@server/engine-report/+lib.ts"
+import { readWeeklyListFor, readWeeklyPageFor } from "@server/engine-weekly/history.ts"
 import {
   chatImagesFull,
   deleteChatImage,
@@ -378,6 +379,11 @@ app.route(
       readDigestListFor(sql, before, await readGroupScope(sql, viewer.id, viewer.role)),
     digest: async (id, viewer) =>
       readDigestPageFor(sql, id, await readGroupScope(sql, viewer.id, viewer.role)),
+    // Like the digests: a weekly message holds every group's work.
+    weeklyList: async (before, viewer) =>
+      readWeeklyListFor(sql, before, await readGroupScope(sql, viewer.id, viewer.role)),
+    weekly: async (id, viewer) =>
+      readWeeklyPageFor(sql, id, await readGroupScope(sql, viewer.id, viewer.role)),
   }),
 )
 // A person's copy of their data: asked for here, built by the worker, kept in the file store.

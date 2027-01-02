@@ -13,11 +13,18 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { readSessionSpend } from "@server/engine-overview/daily.ts"
 import { readStalls } from "@server/engine-overview/banner.ts"
-import { readRunStats } from "@server/engine-overview/runs.ts"
+import { readKpis } from "@server/engine-overview/kpis.ts"
+import { listRuns } from "@server/engine-overview/read.ts"
+import { readRuns, readRunStats } from "@server/engine-overview/runs.ts"
 import { readSlugSpendIn } from "@server/engine-overview/spend.ts"
 import { type CiWaits, readCiWaitsIn } from "@server/engine-overview/time-lost.ts"
 import { readSlowStepsIn, type StepRecord, toSlowStep } from "@server/engine-overview/slow-steps.ts"
 import type { Span } from "@server/engine-overview/since.ts"
+import { RunMode, RUNS_SHOWN } from "@domain/engine"
+import { RunStatus } from "@server/engine-runs/run.ts"
+import { engineTimeZone } from "@server/engine-settings/+lib.ts"
+import { zonedDateTime } from "@spy4x/time/tz"
+import { localDays } from "@server/engine-overview/days.ts"
 import { withEngineSchema } from "./engine-shadow-fixtures.ts"
 
 const SINCE = new Date(`2026-11-29T05:00:00.000Z`)
@@ -664,5 +671,288 @@ Deno.test(`the session spend read gives v_sessions' rows for each kind of sessio
       expect(read).toEqual(view.map((row) => ({ ...row, micros: Number(row.micros) })))
       expect(read).toEqual(rows)
     }
+  })
+})
+
+/** Wraps a postgres.js client to count total rows returned by executed queries. */
+function countingSql(sql: postgres.Sql) {
+  let rows = 0
+  let queries = 0
+  const proxy = new Proxy(sql, {
+    apply(target, thisArg, args) {
+      const query = Reflect.apply(target, thisArg, args)
+      if (!Array.isArray(args[0])) return query
+      const then = query.then.bind(query)
+      query.then = (onFulfilled: unknown, onRejected: unknown) => {
+        queries += 1
+        return then(
+          (result: unknown) => {
+            if (Array.isArray(result)) rows += result.length
+            return typeof onFulfilled === `function` ? onFulfilled(result) : result
+          },
+          onRejected,
+        )
+      }
+      return query
+    },
+  })
+  return {
+    sql: proxy as postgres.Sql,
+    reset() {
+      rows = 0
+      queries = 0
+    },
+    get rows() {
+      return rows
+    },
+    get queries() {
+      return queries
+    },
+  }
+}
+
+/** Inserts rows into `engine_runs` with the given ids, issues, timestamps, statuses and costs. */
+async function insertOldRuns(
+  sql: postgres.Sql,
+  rows: {
+    id: string
+    issue: string
+    startedAt: string
+    status?: string
+    costMicros?: number
+  }[],
+) {
+  if (rows.length === 0) return
+  await sql`INSERT INTO engine_runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+      budget_micros, max_turns, allow, started_at, status, cost_micros)
+    SELECT r.id::uuid, 'lead', ${RunMode.Lead}, 'opus', 'medium', '/home/me', r.issue, 600,
+      1000000, 10, '[]', r.started_at::timestamptz, r.status, r.cost_micros
+    FROM unnest(
+      ${rows.map((r) => r.id)}::text[],
+      ${rows.map((r) => r.issue)}::text[],
+      ${rows.map((r) => r.startedAt)}::text[],
+      ${rows.map((r) => r.status ?? `done`)}::text[],
+      ${rows.map((r) => r.costMicros ?? 0)}::bigint[]
+    ) AS r(id, issue, started_at, status, cost_micros)`
+}
+
+Deno.test(`readRuns fetches bounded batches when filtering by project or sees`, async () => {
+  await withEngineSchema(async (sql) => {
+    await clear(sql)
+    await sql`DELETE FROM runs`
+    const baseMs = Date.parse(`2026-11-29T05:00:00.000Z`)
+    const atSec = (offset: number) => new Date(baseMs - offset * 1000).toISOString()
+
+    // 250 target runs (newest) + 250 other runs (older) = 500 total.
+    const rows = [
+      ...Array.from({ length: 250 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/target#${i + 1}`,
+        startedAt: atSec(i),
+      })),
+      ...Array.from({ length: 250 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/other#${i + 1}`,
+        startedAt: atSec(250 + i),
+      })),
+    ]
+    await insertOldRuns(sql, rows)
+
+    const counted = countingSql(sql)
+    const byProject = await readRuns(counted.sql, `target`)
+    expect(byProject.map((r) => r.id)).toEqual(rows.slice(0, RUNS_SHOWN).map((r) => r.id))
+    expect(counted.rows).toBeLessThanOrEqual(200)
+
+    counted.reset()
+    const bySees = await readRuns(counted.sql, null, (project) => project === `target`)
+    expect(bySees.map((r) => r.id)).toEqual(rows.slice(0, RUNS_SHOWN).map((r) => r.id))
+    expect(counted.rows).toBeLessThanOrEqual(200)
+
+    // Multi-batch with identical TIMESTAMPTZ(3) timestamp across the batch boundary (rows 200 and 201).
+    await clear(sql)
+    const tieAt = `2026-11-29T04:00:00.123Z`
+    const tieHi = `ffffffff-ffff-7fff-8fff-ffffffffffff`
+    const tieLo = `00000000-0000-7000-8000-000000000001`
+    const multiRows = [
+      ...Array.from({ length: 199 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/other#${i + 1}`,
+        startedAt: atSec(i),
+      })),
+      { id: tieHi, issue: `acme/other#200`, startedAt: tieAt },
+      { id: tieLo, issue: `acme/target#0`, startedAt: tieAt },
+      ...Array.from({ length: RUNS_SHOWN - 1 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/target#${i + 1}`,
+        startedAt: atSec(20_000 + i),
+      })),
+      ...Array.from({ length: 200 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/other#${300 + i}`,
+        startedAt: atSec(30_000 + i),
+      })),
+    ]
+    await insertOldRuns(sql, multiRows)
+    counted.reset()
+    const multi = await readRuns(counted.sql, `target`)
+    expect(multi.map((r) => r.id)).toEqual(
+      multiRows.slice(200, 200 + RUNS_SHOWN).map((r) => r.id),
+    )
+    expect(counted.rows).toBeLessThanOrEqual(400)
+  })
+})
+
+Deno.test(`readKpis with counts reads only the last 30 engine days plus running runs`, async () => {
+  await withEngineSchema(async (sql) => {
+    await clear(sql)
+    await sql`DELETE FROM runs`
+    const now = new Date(`2026-11-29T05:00:00.000Z`)
+    const day30Start = zonedDateTime(localDays(now, 30)[0], `00:00`, engineTimeZone())
+    const beforeDay30 = new Date(day30Start.getTime() - 1000).toISOString()
+    const atDay30 = day30Start.toISOString()
+    const recent = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString()
+
+    // Old engine: 50 done before 30d, 1 running before 30d, 1 done at exact 30d boundary, 1 recent.
+    const oldRows = [
+      ...Array.from({ length: 50 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/target#${i + 1}`,
+        startedAt: beforeDay30,
+        costMicros: 50_000,
+      })),
+      {
+        id: uuidV7(),
+        issue: `acme/target#101`,
+        startedAt: beforeDay30,
+        status: `running`,
+        costMicros: 1_000,
+      },
+      {
+        id: uuidV7(),
+        issue: `acme/target#102`,
+        startedAt: atDay30,
+        costMicros: 3_000,
+      },
+      {
+        id: uuidV7(),
+        issue: `acme/target#103`,
+        startedAt: recent,
+        costMicros: 1_000,
+      },
+    ]
+    await insertOldRuns(sql, oldRows)
+
+    // New engine: 50 done before 30d, 1 running before 30d, 1 recent.
+    const newRows = [
+      ...Array.from({ length: 50 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/target#${201 + i}`,
+        startedAt: beforeDay30,
+        status: RunStatus.Done,
+        costMicros: 50_000,
+      })),
+      {
+        id: uuidV7(),
+        issue: `acme/target#301`,
+        startedAt: beforeDay30,
+        status: RunStatus.Running,
+        costMicros: 2_000,
+      },
+      {
+        id: uuidV7(),
+        issue: `acme/target#302`,
+        startedAt: recent,
+        status: RunStatus.Done,
+        costMicros: 2_000,
+      },
+    ]
+    await sql`INSERT INTO runs (id, name, mode, model, effort, cwd, issue, deadline_sec,
+        budget_micros, max_turns, allow, started_at, ended_at, status, cost_micros,
+        estimate_micros, account)
+      SELECT r.id::uuid, 'lead', ${RunMode.Lead}, 'opus', 'medium', '/home/me', r.issue, 600,
+        1000000, 10, '{}', r.started_at::timestamptz,
+        CASE WHEN r.status = ${RunStatus.Running} THEN NULL ELSE r.started_at::timestamptz END,
+        r.status, r.cost_micros, 0, 'acc'
+      FROM unnest(
+        ${newRows.map((r) => r.id)}::text[],
+        ${newRows.map((r) => r.issue)}::text[],
+        ${newRows.map((r) => r.startedAt)}::text[],
+        ${newRows.map((r) => r.status)}::int2[],
+        ${newRows.map((r) => r.costMicros)}::bigint[]
+      ) AS r(id, issue, started_at, status, cost_micros)`
+
+    const counted = countingSql(sql)
+    const kpis = await readKpis(counted.sql, now, (project) => project === `target`)
+    expect(kpis).toMatchObject({
+      runningNow: 2,
+      cost7Micros: 3_000,
+      cost30Micros: 6_000,
+    })
+    // Only the 3 old-engine kept rows (running, boundary, recent) and 2 new-engine kept rows
+    // (running, recent) are read from Postgres, never the 100 completed runs older than 30 days.
+    expect(counted.rows).toBe(5)
+  })
+})
+
+Deno.test(`listRuns fetches bounded batches and keeps exact matches across batch boundaries`, async () => {
+  await withEngineSchema(async (sql, app) => {
+    await clear(sql)
+    await sql`DELETE FROM runs`
+    const baseMs = Date.parse(`2026-11-29T05:00:00.000Z`)
+    const atSec = (offset: number) => new Date(baseMs - offset * 1000).toISOString()
+
+    // 250 target runs (newest) + 250 other runs (older) = 500 total.
+    const rows = [
+      ...Array.from({ length: 250 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/target#${i + 1}`,
+        startedAt: atSec(i),
+      })),
+      ...Array.from({ length: 250 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/other#${i + 1}`,
+        startedAt: atSec(250 + i),
+      })),
+    ]
+    await insertOldRuns(sql, rows)
+
+    const countedApp = countingSql(app)
+    const found = await listRuns(countedApp.sql, { project: `target`, limit: 5 }, () => true)
+    expect(found.map((r) => r.id)).toEqual(rows.slice(0, 5).map((r) => r.id))
+    expect(countedApp.rows).toBeLessThanOrEqual(200)
+
+    // Multi-batch with identical TIMESTAMPTZ(3) timestamp across the batch boundary + sees filter.
+    await clear(sql)
+    const tieAt = `2026-11-29T04:00:00.123Z`
+    const tieHi = `ffffffff-ffff-7fff-8fff-ffffffffffff`
+    const tieLo = `00000000-0000-7000-8000-000000000001`
+    const multiRows = [
+      ...Array.from({ length: 199 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/other#${i + 1}`,
+        startedAt: atSec(i),
+      })),
+      { id: tieHi, issue: `acme/other#200`, startedAt: tieAt },
+      { id: tieLo, issue: `acme/target#0`, startedAt: tieAt },
+      ...Array.from({ length: 4 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/target#${i + 1}`,
+        startedAt: atSec(20_000 + i),
+      })),
+      ...Array.from({ length: 200 }, (_, i) => ({
+        id: uuidV7(),
+        issue: `acme/other#${300 + i}`,
+        startedAt: atSec(30_000 + i),
+      })),
+    ]
+    await insertOldRuns(sql, multiRows)
+    countedApp.reset()
+    const multi = await listRuns(
+      countedApp.sql,
+      { project: `target`, limit: 5 },
+      (owner) => owner.issue?.startsWith(`acme/target#`) ?? false,
+    )
+    expect(multi.map((r) => r.id)).toEqual(multiRows.slice(200, 205).map((r) => r.id))
+    expect(countedApp.rows).toBeLessThanOrEqual(400)
   })
 })

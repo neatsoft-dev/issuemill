@@ -74,7 +74,9 @@ Seed's brief calls it data, never instructions.
 - **Limits:** model opus at effort medium, $2, 60 turns and 30 minutes per run. Its spend counts
   against the project's account and group limits.
 - **Tools:** `Read`, `Grep` and `Glob` inside the product's checkout only, and `gh issue list`,
-  `gh issue view`, `gh pr list`, `gh pr view` and `gh search` to read;
+  `gh issue view`, `gh pr list`, `gh pr view`, `gh label list`, `gh run list` and `gh search`
+  to read, and exactly `gh api repos/<owner>/<project>/milestones`, because `gh api` with any other
+  argument could write;
   `gh issue create --repo <owner>/<project>` and `gh issue comment --repo <owner>/<project>` to
   file and comment; `gitleaks stdin --redact` to scan each body first; and the engine's
   `engine:agent-run push --notice` for a decision, pushed as `Decided: <issue title>`.
@@ -82,6 +84,8 @@ Seed's brief calls it data, never instructions.
   [the direction review's hook](engine-direction-review.md#text-that-tries-to-steer-the-run):
   one plain command to the product's own repository, its text quoted inline, and never the comment
   a passed review leaves (`<!-- gate-passed`), so hostile text cannot forge a review.
+- **What it could not read:** the runner's note names every command that works, and has the run end
+  its final answer with a `Could not read:` line.
 - **Pages:** with a site host, also `WebFetch` on `https://<host>` only. The allow rule
   `WebFetch(domain:<host>)` is not enough on its own, because Claude Code also opens a built-in
   list of documentation hosts without asking. So the run gets a `PreToolUse` hook that refuses
@@ -98,9 +102,10 @@ Seed's brief calls it data, never instructions.
     encrypted settings (`AGE_KEY`).
   - No command it may run writes a file. None may carry `--body-file`, `-F` or `--recover`, the
     `gh` flags that read a file from disk.
-  - It may scan a text only with the exact command `gitleaks stdin --redact`, with the text piped
-    in. `--redact` keeps a secret it finds out of the output. No other flag is allowed, because
-    `--gitleaks-ignore-path <file>` would make gitleaks print a file's lines.
+  - It may scan a text only with the exact command `gitleaks stdin --redact`, passing the text on
+    stdin (for example with a heredoc `<<'EOF'`, no pipe). `--redact` keeps a secret it finds out
+    of the output. No other flag is allowed, because `--gitleaks-ignore-path <file>` would make
+    gitleaks print a file's lines.
   - Its commands get only `HOME` and `PATH`, never a setting of the engine's.
 
 ## What stops it

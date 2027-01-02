@@ -8,14 +8,14 @@
  */
 import { exitProcess, processArgs, processEnv, writeStderr } from "@spy4x/platform/server/process"
 import { runCommand } from "@spy4x/platform/server/run-command"
-import { main } from "../../libs/server/engine-lessons/retro-sql.ts"
+import { retroSqlCli } from "../../libs/server/engine-lessons/+lib.ts"
 
 /** The `engine:retro-sql` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [`--no-prompt`, `-E=PROJECT,DB_NAME`, `--allow-run=docker`] as const
 
 if (import.meta.main) {
   exitProcess(
-    await main(processArgs(), {
+    await retroSqlCli(processArgs(), {
       env: processEnv,
       run: (argv) => runCommand(argv),
       print: (text) => console.log(text),

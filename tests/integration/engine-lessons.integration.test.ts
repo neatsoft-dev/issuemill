@@ -4,16 +4,19 @@ import postgres from "postgres"
 import { buildPostgresOptions } from "@spy4x/server/db/postgres"
 import { requireDbConnection } from "@spy4x/server/db/testing"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { main as lessonCli } from "@server/engine-lessons/cli.ts"
 import {
   BRIEF_LESSON_KINDS,
+  ensureRetroRole,
   expireLessons,
+  lessonCli,
   lessonKinds,
   lessonLines,
   recordDenials,
-} from "@server/engine-lessons/lessons.ts"
-import { main as retroCli, retroReads } from "@server/engine-lessons/retro.ts"
-import { ensureRetroRole, RETRO_ROLE, RETRO_TABLES } from "@server/engine-lessons/retro-role.ts"
+  RETRO_ROLE,
+  RETRO_TABLES,
+  retroCli,
+  retroReads,
+} from "@server/engine-lessons/+lib.ts"
 import { leadBriefText, RedAct, redHeads } from "@server/engine-queue/+lib.ts"
 import {
   type EngineDeps,

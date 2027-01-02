@@ -135,7 +135,13 @@ For [Issuemill's single required check](queue-checks.md#required-checks), the fu
 It may be the only run that compared migration names with main. With a full CI status present
 (`ci/woodpecker/pr/ci`, `ci-browser`, or a single `ci/woodpecker/pr/woodpecker`), the
 dispatcher ignores a wip error only when Woodpecker confirms a canceled wip run on this head
-without failed steps or a timeout, including one canceled before it started.
+without failed steps or a timeout, including one canceled before it started. While Woodpecker
+cannot answer for that error and the full checks are green, the PR is held and gets no red pipeline
+lead run, only the [stuck one](queue-checks.md#a-stuck-pr) if that lasts.
+
+A restarted wip run reports `ci`, never `wip`, so its old failure stays on the commit. The
+dispatcher ignores it when each failed step's log shows a network fault and every full check came
+from a direct restart of that run. Those full checks must still be green.
 
 A PR that needs main merged into its branch, because it conflicts or is `BEHIND`, waits until after
 the ordinary merges of the pass, and is read once more right before its update starts.
@@ -160,13 +166,14 @@ merge unread. Every merge still has its own fresh read right before it.
 Each lane first settles every PR that its snapshot or a lead record decides, then handles the others
 one by one, while the next two PRs' reads are already in flight. The dispatcher normally stops
 reading new candidates after 30 seconds and starting individual actions after 40 seconds; past 40
-seconds it still logs the PRs a push hold covers, which cost no read. It
-finishes each action and its close-out. The limits count up to ten seconds of snapshot preparation
-so a slow GitHub response still leaves time to act. The log includes the full elapsed time, a line
-with the batch reads and each lane's time, PR count and single PR reads, and how many PRs are left
-for another pass, split into those not inspected and those waiting for a turn. The dispatcher puts
-those unchanged heads ahead of new arrivals next time. A restart rebuilds this order from the live
-queue.
+seconds it still logs the PRs a push hold covers, which cost no read. It finishes each action and
+its close-out. The limits count up to ten seconds of snapshot preparation so a slow GitHub response
+still leaves time to act. The log includes the full elapsed time, a line with the batch reads and
+each lane's time, PR count and single PR reads, and how many PRs are left for another pass, split
+into those not inspected and those waiting for a turn. The dispatcher puts those unchanged heads
+ahead of new arrivals next time, the ones not inspected first, and [continues at
+once](queue-dispatch.md#when-a-pass-runs) when some were not inspected. A restart rebuilds this
+order from the live queue.
 
 The first row that applies decides. Each repository's PRs run as one lane, in rank order, and up
 to 8 lanes run at once, so a slow merge in one repository does not hold up another's; inside a
@@ -194,6 +201,7 @@ knows sooner: `true` counts as `MERGEABLE`, `false` as `CONFLICTING`, and anythi
 | GitHub calls it anything else but `MERGEABLE`, also after a second read of an `UNKNOWN` one, made after the other PRs settle and one 5 s wait that all such PRs of its repository share | Held |
 | Its title starts with `[WIP]` and Woodpecker confirms a failed `wip` step on this head | Keep the title and handle the red pipeline below, including the one restart for a transient fault |
 | Its title starts with `[WIP]` and has text after it | Drop `[WIP]` without waiting for a running, canceled or unreadable check. A later sweep checks the gate and full CI again |
+| Only the project's [approval checks](queue-red.md#an-approval-check) are red and every other check passed | Held for the approval, also while `BEHIND` or main is red |
 | Every check finished and one failed, with at least one check other than `*/wip` | A red pipeline, below |
 | No checks, and the project allows merging without CI                           | Goes on to the rows below                    |
 | No checks, only `*/wip` checks, or any check not green | Held; a stale Woodpecker status is reposted, and a head with only `*/wip` checks gets a pipeline triggered, below. With any check not green, a required check the head can never report [merges main in](queue-checks.md#required-checks) |
@@ -260,7 +268,9 @@ either side reaches 300 files, the PR also gets the base update. A failed compar
 moved during the migration check, holds the PR.
 
 The main watch cancels older pending or running push builds only after matching the newest push
-to GitHub's main tip. It leaves deployments, other workflows and unknown steps alone.
+to GitHub's main tip. Until that push is green, the oldest unfinished build keeps running, so main
+still gets results when merges come faster than CI. It leaves deployments, other workflows and
+unknown steps alone.
 
 The fix of a red main goes first. Then comes the pull request whose review passed first.
 The first gate marker sets its place, so a later marker does not cost it that place.
@@ -328,8 +338,8 @@ a PR stops, the engine starts a stuck lead run once per head. It reads the fix i
 its own `tick_red_mains` row
 ([below](queue-main.md#a-red-main-of-a-live-project)).
 A PR counts as the fix when its own item is the fix issue,
-when it closes the fix issue among several issues of its repository, or when the fix issue's stored
-merge entries name it, since one PR can fix both its own issue and the
+when it closes or says `Refs #n` for the fix issue among its repository's issues, or when the fix
+issue's stored merge entries name it, since one PR can fix both its own issue and the
 red main, or when the fix issue waits directly on the PR or its item (`waits_on`). A direct wait
 on a same-repository issue whose merge entries name the PR also counts, even if the PR closes
 nothing. The engine never follows a second wait. A run that found an existing PR fixing

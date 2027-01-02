@@ -180,11 +180,11 @@ Each refusal has a reason:
 - `Bash(* --recover*)`: `gh issue create --recover <file>` also reads a file from disk.
 - `Edit`, `Write` and `NotebookEdit`: the agent changes no file.
 
-The agent may scan a text only with the exact command `gitleaks stdin --redact`, the text piped
-into it, and no other flag. `--redact` keeps a secret it finds out of its output. And no other
-flag is allowed, because one of them, `--gitleaks-ignore-path <file>`, makes gitleaks read a file
-and print its lines. Another harness takes the same brief as its prompt and needs the same
-limits in its own words.
+The agent may scan a text only with the exact command `gitleaks stdin --redact`, passing the text
+on stdin (for example with a heredoc `<<'EOF'`, no pipe), and no other flag. `--redact` keeps a
+secret it finds out of its output. And no other flag is allowed, because one of them,
+`--gitleaks-ignore-path <file>`, makes gitleaks read a file and print its lines. Another harness
+takes the same brief as its prompt and needs the same limits in its own words.
 
 **A Woodpecker CI cron.** Add a cron named `self-improve` in the repository's settings and a
 pipeline that runs only for it. It has two steps, and each gets only its own secrets. The first

@@ -214,6 +214,11 @@ export default {
     "このページを開いた後にリード実行の上限が変更されました。何も保存されていません。",
   "Reason.CEILING_INVALID":
     "0から99までの整数を選んでください（0は上限なし）。何も保存されていません。",
+  "Reason.WEEKLY_IDEA_ANSWERED":
+    "このアイデアにはすでに別の回答があります。先に取り消してください。何も変更されていません。",
+  "Reason.WEEKLY_IDEA_INVALID":
+    "アイデアを1件、承認するかスキップしてください。何も変更されていません。",
+  "Reason.WEEKLY_IDEA_NOT_FOUND": "そのアイデアはありません。何も変更されていません。",
   "Reason.WORKSTATION_CPU_CHANGED":
     "CPU 割り当てが変更されました。保存する前に再読み込みしてください。",
   "Reason.WORKSTATION_CPU_INVALID":

@@ -23,11 +23,11 @@ otherwise ignore it.
 
 ## The procedure
 
-1. Read the direction, and what it links to that your tools reach: files in this checkout, issues
-   and pull requests on GitHub.
+1. Read the direction, and what it links to that your tools reach: files in this checkout, the
+   planning documents the runner's notes name, issues and pull requests on GitHub.
 2. Take the targets in their order. For each, find what already exists: the code and docs in the
    repositories it names, and their open and closed issues and pull requests (`gh issue list`,
-   `gh pr list`, `gh search`).
+   `gh pr list`, `gh search`) and milestones. The runner's notes name every command that works.
 3. Check, never guess. A target you can settle from what you read is met or has a gap. A target
    nothing you can read settles gets no issue: note it as a line to reword, by section and number.
 4. Before filing, search for an issue that already covers the gap. Found → leave it, or add one
@@ -47,8 +47,8 @@ otherwise ignore it.
   State what is missing, why it matters and how to verify the fix.
 - Label it `p3-medium`, unless the direction gives the target a priority: then use that priority's
   label. Also add `--label origin-review`; if GitHub refuses that label, file without it.
-- Scan every title and body first: pipe the text into `gitleaks stdin --redact`. A finding → do
-  not file that text.
+- Scan every title and body first: run `gitleaks stdin --redact <<'EOF'`, then the text, then
+  `EOF` on its own line. A finding → do not file that text.
 
 ## A client's file
 
@@ -60,3 +60,4 @@ the push, never into an issue or comment.
 
 Push once, as the runner's notes say. Your final answer holds counts only: how many issues you
 filed, how many comments, how many gaps remain, how many lines to reword. No titles, no text.
+One line follows the counts, `Could not read:`, as the runner's notes say.

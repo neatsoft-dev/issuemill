@@ -7,13 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
-import type { Provider } from "@domain/engine"
-import { type GroupScope } from "@server/engine-settings/groups.ts"
-import {
-  activePromotions,
-  type PromotionInterval,
-  type QuotaPromotion,
-} from "./quota-promotions.ts"
+import { QUOTA_GAP_MS } from "@domain/engine"
 
 /** Where a reading came from. */
 export enum QuotaSource {
@@ -28,9 +22,6 @@ export const QUOTA_POOL_ALL = `all`
 
 /** How long a sample is kept after its freshness. */
 export const QUOTA_HISTORY_MS = 7 * 24 * 60 * 60_000
-
-/** Equal readings further apart than this stay two rows, so the gap stays visible. */
-export const QUOTA_GAP_MS = 15 * 60_000
 
 /** The first key of the per-timeline lock; the second is the hash of the timeline's identity. */
 const QUOTA_LOCK = 4_903_119
@@ -55,15 +46,6 @@ export interface QuotaObservation {
   resetsAt: Date | null
   source: QuotaSource
   refill: boolean
-}
-
-/** What one offered account sees of one pool. It never names the subscription behind it. */
-export interface QuotaTimeline {
-  account: string
-  provider: Provider
-  pool: string
-  observations: QuotaObservation[]
-  promotion: PromotionInterval | null
 }
 
 /**
@@ -124,57 +106,6 @@ export async function recordQuota(
     VALUES (${provider}, ${subscription}, ${pool}, ${at}, ${tieOrder}, ${at}, ${percent},
       ${resetsAt}, ${source}, ${refill})`
   return true
-}
-
-/**
- * The samples of the last {@link QUOTA_HISTORY_MS} of every offered account that `scope` sees
- * (`null`: all), by account and pool, oldest first. A deleted group counts as no group. Aliases of
- * one subscription each get the shared samples under their own name.
- */
-export async function readQuotaHistory(
-  sql: postgres.Sql,
-  scope: GroupScope | null,
-  now: Date,
-  promotions: readonly QuotaPromotion[] = [],
-): Promise<QuotaTimeline[]> {
-  const since = new Date(now.getTime() - QUOTA_HISTORY_MS)
-  const visible = scope === null ? sql`TRUE` : sql`(
-    g.id::text = ANY(${[...scope.groups]}::text[]) OR (g.id IS NULL AND ${scope.unassigned}))`
-  const rows = await sql<
-    (QuotaObservation & {
-      account: string
-      provider: Provider
-      subscription: string
-      pool: string
-    })[]
-  >`
-    SELECT a.account, a.provider, h.subscription, h.pool, h.first_at AS "firstAt", h.last_at AS "lastAt",
-      h.percent, h.resets_at AS "resetsAt", h.source, h.refill
-      FROM engine_accounts a
-      LEFT JOIN account_groups m ON m.account = a.account
-      LEFT JOIN groups g ON g.id = m.group_id AND g.deleted_at IS NULL
-      JOIN engine_quota_history h
-        ON h.provider = a.provider AND h.subscription = COALESCE(a.quota_primary, a.account)
-     WHERE h.last_at >= ${since} AND ${visible}
-     ORDER BY a.account, h.pool, h.first_at, h.tie_order`
-  const timelines: QuotaTimeline[] = []
-  const resolve = activePromotions(promotions, now)
-  for (let i = 0; i < rows.length;) {
-    const { account, provider, pool } = rows[i]
-    const observations: QuotaObservation[] = []
-    do {
-      const { firstAt, lastAt, percent, resetsAt, source, refill } = rows[i++]
-      observations.push({ firstAt, lastAt, percent, resetsAt, source, refill })
-    } while (rows[i]?.account === account && rows[i].pool === pool)
-    timelines.push({
-      account,
-      provider,
-      pool,
-      observations,
-      promotion: resolve(rows[i - 1], observations),
-    })
-  }
-  return timelines
 }
 
 /**

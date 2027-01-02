@@ -122,6 +122,10 @@ export default {
     "The lead ceiling changed since you opened this page. Nothing was saved.",
   "Reason.CEILING_INVALID":
     "Choose a whole number from 0 to 99, where 0 is no ceiling. Nothing was saved.",
+  "Reason.WEEKLY_IDEA_ANSWERED":
+    "This idea has another answer already. Undo it first. Nothing changed.",
+  "Reason.WEEKLY_IDEA_INVALID": "Approve or skip one idea. Nothing changed.",
+  "Reason.WEEKLY_IDEA_NOT_FOUND": "There's no such idea. Nothing changed.",
   "Reason.WORKSTATION_CPU_CHANGED": "The CPU budgets changed. Reload before saving.",
   "Reason.WORKSTATION_CPU_INVALID": "Choose a CPU mode and percentages above 0 and up to 100.",
   "Reason.LOAD_LIMITS_CHANGED":

@@ -1,7 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { ghCli } from "./github.ts"
-import { AGENT_REMOVED, AGENT_WINDOW_MS, ownerHold } from "./owner-held.ts"
+import { AGENT_REMOVED, AGENT_WINDOW_MS, openAsk, ownerHold } from "./owner-held.ts"
 import { fakeGh } from "./testing/fake-gh.ts"
 
 const ISSUE = `acme/ledger#410`
@@ -122,4 +122,14 @@ Deno.test(`the owner's panel answer frees the issue next to an agent's question`
     unlabeled(`needs-decision`),
   ])
   expect((await ownerHold(github, ISSUE)).reason).toBe(null)
+})
+
+Deno.test(`openAsk returns null without querying when refs is empty`, async () => {
+  let queried = false
+  const sql = (() => {
+    queried = true
+    throw new Error(`unexpected query`)
+  }) as never
+  expect(await openAsk(sql, [])).toBeNull()
+  expect(queried).toBe(false)
 })

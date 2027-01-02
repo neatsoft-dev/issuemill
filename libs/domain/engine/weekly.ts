@@ -4,6 +4,7 @@
  *
  * @module
  */
+import { type } from "arktype"
 
 /** Maximum number of ideas included in one weekly message. */
 export const WEEKLY_IDEA_LIMIT = 10
@@ -77,7 +78,10 @@ export interface WeeklyIdea {
   syncedAt: string | null
 }
 
-/** One weekly message row as the list page shows it. */
+/** How many weekly messages one page of the list holds. */
+export const WEEKLY_PAGE_SIZE = 30
+
+/** One weekly message in the list: its week and its counts, never its ideas or features. */
 export interface WeeklyMessageRow {
   /** Row id (UUIDv7). */
   id: string
@@ -85,22 +89,56 @@ export interface WeeklyMessageRow {
   weekStart: string
   /** Sunday of the covered week (`YYYY-MM-DD`, engine TZ). */
   weekEnd: string
-  /** Exact UTC start bound (ISO string, inclusive). */
-  since: string
-  /** Exact UTC end bound (ISO string, exclusive). */
-  until: string
-  /** Projects with shipped work during the week. */
-  shipped: WeeklyShippedProject[]
-  /** When the message row was created (ISO string). */
-  createdAt: string
-  /** When the ntfy push was sent (ISO string), or `null`. */
-  pushedAt: string | null
-  /** Ideas included in the message, ordered by `position`. */
-  ideas: WeeklyIdea[]
+  /** How many issues shipped that week, features and the rest together. */
+  shippedCount: number
+  /** How many ideas the message offers. */
+  ideaCount: number
+  /** How many of them have no answer yet. */
+  openCount: number
 }
 
-/** A page of weekly messages returned by the API. */
-export interface WeeklyMessagePage {
-  rows: WeeklyMessageRow[]
-  nextCursor: string | null
+/** One page of the list, and the id the next page starts after: `null` on the last page. */
+export interface WeeklyMessageList {
+  messages: WeeklyMessageRow[]
+  next: string | null
 }
+
+/** One weekly message's page, with its older and newer neighbours. */
+export interface WeeklyMessagePage extends WeeklyMessageRow {
+  /** Projects with shipped work during the week. */
+  shipped: WeeklyShippedProject[]
+  /** Ideas included in the message, ordered by `position`. */
+  ideas: WeeklyIdea[]
+  /** The message of the week before; `null` for the oldest. */
+  previousId: string | null
+  /** The Monday of {@link previousId}'s week, for its link's name; `null` with it. */
+  previousWeekStart: string | null
+  /** The message of the week after; `null` for the newest. */
+  nextId: string | null
+  /** The Monday of {@link nextId}'s week; `null` with it. */
+  nextWeekStart: string | null
+}
+
+/** The list's query: `before` is the id of the last message the page before showed. */
+export const WeeklyListQuery = type({ "before?": `string.uuid` })
+
+/** The payload of `engine.weekly_idea.answer`: one idea and the decision on it. */
+export const WeeklyIdeaAnswerBody = type({
+  "+": `reject`,
+  id: `string.uuid`,
+  decision: `"approve" | "skip"`,
+})
+
+/** The audit kinds of an Approve or Skip (`{ issue, decision }`), and of its Undo. */
+export const WEEKLY_IDEA_ANSWERED_EVENT = `engine.weekly_idea_answered`
+export const WEEKLY_IDEA_UNDONE_EVENT = `engine.weekly_idea_undone`
+
+/**
+ * Why a weekly idea's answer or Undo was refused: a payload that is no
+ * {@link WeeklyIdeaAnswerBody}, an idea that does not exist or the person may not see, or an idea
+ * that has the other answer already.
+ */
+export type WeeklyIdeaErrorCode =
+  | `WEEKLY_IDEA_INVALID`
+  | `WEEKLY_IDEA_NOT_FOUND`
+  | `WEEKLY_IDEA_ANSWERED`

@@ -14,8 +14,9 @@ A manual run may set `AFFECTED_SCOPES`, a comma list of step names, and `AFFECTE
 commit the changes start at; the hourly check does
 ([the engine update](homelab-engine-jobs.md#the-engine-update)). Only the named steps start,
 besides `check`, `secrets` and `integration`, which always do. `check` fails a list that misses
-a step the changes need. `ready` is named whenever a browser step is. Without `AFFECTED_SCOPES`,
-as for a manual run you start yourself, every step runs. Cron and tag runs ignore it.
+a step the changes need. `ready` is named whenever a browser step is. `AFFECTED_TIERS`, a comma
+list of [browser test tiers](browser-tests.md#tiers), limits `e2e-full` the same way. Without them,
+as for a manual run you start yourself, every step and spec runs. Cron and tag runs ignore both.
 
 A pull request whose title starts with `[WIP]` runs `.woodpecker/wip.yml` instead: `check` and
 `secrets` only, reported as `ci/woodpecker/pr/wip`. It shares `ci.yml`'s setup and secrets scan

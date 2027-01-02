@@ -709,7 +709,7 @@ Deno.test(`a chat run is listed with its cost and status, never a word it or its
       })
       await sql`UPDATE runs SET activity = ${`${who} activity`} WHERE id = ${id}`
       await sql`INSERT INTO asks (id, project, run_id, source, kind, question, context, created_at)
-        VALUES (${uuidV7()}, 'seed', ${id}, ${`run:${id}`}, 'injection', ${`${who} quote`}, '',
+        VALUES (${uuidV7()}, 'seed', ${id}, ${`run:${id}`}, 'action', ${`${who} quote`}, '',
           ${at(`12T00:10`)})`
       await sql`INSERT INTO run_events (id, run_id, at, kind, detail)
         VALUES (${uuidV7()}, ${id}, ${at(`12T00:05`)}, ${RunEventKind.Note}, ${`${who} note`})`

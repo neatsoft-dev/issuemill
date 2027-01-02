@@ -114,9 +114,9 @@ connections to Postgres among them, lending one for each transaction.
 
 The other engine processes are the dispatcher (`engine:dispatch`, which also runs the tick), the
 chat starter (`engine:chat`), the timer jobs in `infra/systemd` (`engine:import`, `engine:mirror`,
-`engine:report`, `engine:retro`, `engine:docs`, `engine:review`, `engine:direction-review`), the
-failure notices' `engine:push`, and the commands a lead or the owner runs, such as
-`engine:agent-run` and `engine:settings`. Each takes its pool from `createHostSql`
+`engine:report`, `engine:weekly`, `engine:retro`, `engine:docs`, `engine:review`,
+`engine:direction-review`), the failure notices' `engine:push`, and the commands a lead or the
+owner runs, such as `engine:agent-run` and `engine:settings`. Each takes its pool from `createHostSql`
 (`libs/server/db/host-sql.ts`). The dispatcher, `engine:tick`, `engine:import`, `engine:docs`,
 `engine:review`, `engine:direction-review` and `engine:retro` hold a lock on a connection of their
 own while they query, so they get a second one. The dispatcher opens a third for merge locks, a
@@ -129,16 +129,16 @@ An API query or transaction that finds all 10 connections busy waits up to 10 se
 PgBouncer accepts up to `PGBOUNCER_MAX_CLIENT_CONN` (200) connections from the apps. Postgres'
 connections, at most:
 
-- 44 that do not depend on runs: PgBouncer 20; the API's `LISTEN`, postgres-exporter, the backup,
+- 45 that do not depend on runs: PgBouncer 20; the API's `LISTEN`, postgres-exporter, the backup,
   `migrate` and a `psql` session 1 each (5); the dispatcher 5 and the chat starter 1 (6); every
   timer job at once, as after a reboot, `engine:import`, `engine:retro`, `engine:docs`,
-  `engine:review` and `engine:direction-review` 2 each, `engine:mirror` and `engine:report` 1 each
-  (12); and one failure notice (1).
+  `engine:review` and `engine:direction-review` 2 each, `engine:mirror`, `engine:report` and
+  `engine:weekly` 1 each (13); and one failure notice (1).
 - 2 for every run that runs: its supervisor, and the one command its agent runs at a time. This
   counts every kind of run: lead runs, chat runs, the daily retro, at most two docs runs
   (`engine:docs`) and one review run per project whose review is on (`engine:review`).
 
-With 64, that leaves room for 10 runs at once, all 64 connections: a lead ceiling of 10 with no
+With 64, that leaves room for 9 runs at once, 63 of the 64 connections: a lead ceiling of 9 with no
 other run beside it. Postgres keeps 3 of the 64 for superusers (`superuser_reserved_connections`,
 its default), and every client here can use them only because it signs in as `DB_USER`, which the
 image creates as a superuser. The lead ceiling counts only lead runs, and Limits allows up to 99 or

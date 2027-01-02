@@ -33,7 +33,7 @@ import {
   RunStatus,
   type StartInput,
 } from "@server/engine-runs/+lib.ts"
-import { retroStop } from "@server/engine-lessons/retro.ts"
+import { retroStop } from "@server/engine-lessons/+lib.ts"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
 
@@ -92,7 +92,45 @@ export const REVIEW_READ_ALLOW = [
   `Bash(gh pr list:*)`,
   `Bash(gh pr view:*)`,
   `Bash(gh search:*)`,
+  `Bash(gh label list:*)`,
+  `Bash(gh run list:*)`,
 ] as const
+
+/** The only `gh api` read a review gets: one repository's open milestones. */
+const milestoneCommand = (repo: string): string => `gh api repos/${repo}/milestones`
+
+/** The entries of `repos` that name one repository, not `owner/*`. */
+const singleRepos = (repos: readonly string[]): string[] =>
+  repos.filter((repo) => !repo.endsWith(`/*`))
+
+/**
+ * The milestone rules of a run on `repos`, each one exact command. `gh api` also writes
+ * (`-X DELETE`), so a rule with a wildcard would let it change a repository: `owner/*` gets none.
+ */
+export const milestoneReads = (repos: readonly string[]): string[] =>
+  singleRepos(repos).map((repo) => `Bash(${milestoneCommand(repo)})`)
+
+/** The note that names every read a run on `repos` may use, and has it report the ones it missed. */
+export function readNotes(repos: readonly string[]): string[] {
+  const milestones = singleRepos(repos).map((repo) => `\`${milestoneCommand(repo)}\``)
+  return [
+    `- Read files only with the Read, Grep and Glob tools, never with \`cat\`, \`ls\` or \`git\`. ` +
+    `Your start folder is the checkout, so \`cd\` is never needed.`,
+    `- Read GitHub only with \`gh issue list\`, \`gh issue view\`, \`gh pr list\`, \`gh pr view\`, ` +
+    `\`gh label list\` and \`gh run list\`, each with \`--repo <owner/repo>\`, and with ` +
+    `\`gh search\` (\`gh search repos --owner <owner>\` lists repositories).` +
+    (milestones.length
+      ? ` Open milestones: exactly ${milestones.join(`, `)}, with nothing added.`
+      : ``) +
+    ` An issue's own milestone: \`gh issue list --repo <owner/repo> --json number,title,milestone\`.`,
+    `- Run each command alone: no \`cd\`, \`;\`, \`&&\`, \`$(…)\`, loop or pipe. Narrow the output ` +
+    `with the command's own options (\`--limit\`, \`--json\`, \`--jq\`). Scan a text with ` +
+    `\`gitleaks stdin --redact <<'EOF'\`, then the text, then \`EOF\` on its own line. Any command ` +
+    `these notes do not name is refused: do not try variants of it.`,
+    `- End your final answer with one line, \`Could not read:\`, and each file, repository or kind ` +
+    `of command you needed and could not read, or \`nothing\`. Never name the direction there.`,
+  ]
+}
 
 /** The deployed engine's config, whose tasks a run calls from the project's checkout. */
 export const engineConfig = (): string => `${INSTALL_DIR}/deno.jsonc`
@@ -105,8 +143,8 @@ export const pushCommand = (): string =>
 const pushRule = (): string => `Bash(${pushCommand()}:*)`
 
 /**
- * What a review run of `project` may run besides the read tools: {@link REVIEW_READ_ALLOW}, filing
- * and commenting with `--repo <owner>/<project>`, the scan and the push. The filing rules end in
+ * What a review run of `project` may run besides the read tools: {@link REVIEW_READ_ALLOW}, the
+ * repository's milestones ({@link milestoneReads}), filing and commenting with `--repo <owner>/<project>`, the scan and the push. The filing rules end in
  * ` *`, the form `claudeArgs` adds the filing hook for: it refuses a second `--repo`, another
  * repository's issue URL and the passed review's marker. With `host`, it may also fetch from it.
  */
@@ -114,6 +152,7 @@ export function reviewAllow(project: string, host: string | null = null): string
   const repo = ownerRepo(project)
   return [
     ...REVIEW_READ_ALLOW,
+    ...milestoneReads([repo]),
     `Bash(gh issue create --repo ${repo} *)`,
     `Bash(gh issue comment --repo ${repo} *)`,
     `Bash(gitleaks stdin --redact)`,
@@ -314,7 +353,7 @@ export function reviewOrigin(source: `product` | `direction`): string {
 
 /**
  * The checkout's brief with the runner's notes after it: where today's bundle is, that it is
- * written already, the one form a filing and a comment may take (`filingHookCommand`), the push
+ * written already, the reads it may use ({@link readNotes}), the one form a filing and a comment may take (`filingHookCommand`), the push
  * that replaces the product's own notifier, the address of the product's site when it has one, and,
  * for a dry run, to file nothing.
  */
@@ -324,9 +363,11 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
     ``,
     `## From the runner`,
     ``,
+    `- These notes win over the brief above whenever the two differ.`,
     `- Project \`${notes.project}\`, ${notes.date}.`,
     `- Today's bundle is written already: \`${notes.out}/signals.md\` and ` +
     `\`${notes.out}/signals.json\`. Do not run \`deno task signals\` again.`,
+    ...readNotes([notes.repo]),
     `- File and comment only in \`${notes.repo}\`, one command alone: ` +
     `\`gh issue create --repo ${notes.repo} --title '…' --body '…' --label <label>\` or ` +
     `\`gh issue comment --repo ${notes.repo} <number> --body '…'\`. Quote the title and body ` +
@@ -372,10 +413,12 @@ export const reviewInput = (
 
 /**
  * The `claude` arguments of a dry run: read tools only, no env file, the same model and limits as
- * the run it stands for (a review's unless given). With `host`, also the fetch rule and its hook,
+ * the run it stands for (a review's unless given). `reads` are that run's own read rules, beside
+ * {@link REVIEW_READ_ALLOW}. With `host`, also the fetch rule and its hook,
  * as the real run has them.
  */
 export const dryArgs = (
+  reads: readonly string[],
   maxTurns = REVIEW_MAX_TURNS,
   budgetMicros = REVIEW_BUDGET_MICROS,
   host: string | null = null,
@@ -398,6 +441,7 @@ export const dryArgs = (
   ...(host ? [`--settings`, JSON.stringify({ hooks: fetchHooks([host]) })] : []),
   `--allowedTools`,
   ...REVIEW_READ_ALLOW,
+  ...reads,
   ...(host ? [fetchRule(host)] : []),
   `--disallowedTools`,
   ...READ_RUN_REFUSED,
@@ -565,7 +609,8 @@ async function dry(deps: ReviewDeps, project: string): Promise<CommandAnswer> {
   const ready = await prepare(deps, project, true)
   if (`refused` in ready) return { code: 1, text: `review ${project}: ${ready.refused}` }
   const summary = await deps.readText(`${ready.cwd}/${signalsOut(day(deps.now()))}/signals.md`)
-  const args = dryArgs(REVIEW_MAX_TURNS, REVIEW_BUDGET_MICROS, ready.host)
+  const reads = milestoneReads([ownerRepo(project)])
+  const args = dryArgs(reads, REVIEW_MAX_TURNS, REVIEW_BUDGET_MICROS, ready.host)
   const answer = await deps.ask(args, ready.brief, ready.cwd)
   return {
     code: answer.code === 0 ? 0 : 1,

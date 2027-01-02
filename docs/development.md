@@ -5,6 +5,21 @@ themselves are in [`deno.jsonc`](../deno.jsonc).
 
 To run the stack for the first time, follow [Run the local stack](local-stack.md).
 
+## What a new machine needs
+
+- **`deno task check`** needs the Deno version of `Dockerfile.base`, Git, `rsync` and the `en_US.UTF-8`
+  locale. Another Deno can format differently and fail `fmt:check`. Two image tests also need
+  `vips` with its AVIF encoder. Without them the check skips both tests and prints a line that
+  starts with `Skipped:`; CI runs them always. On Debian or Ubuntu:
+
+  ```sh
+  sudo apt-get install rsync locales libvips-tools libheif-plugin-aomenc
+  sudo localedef -i en_US -f UTF-8 en_US.UTF-8
+  ```
+
+- **`deno task e2e:local`** needs a container tool, a Chromium and a name that resolves:
+  [Run the browser tests](browser-tests.md) lists them.
+
 ## Tasks
 
 | Task                         | What it does                                                                                    |
@@ -22,6 +37,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `vapid-key:create`           | Writes new web push keys to `infra/configs/vapid.json`                                          |
 | **Database**                 |                                                                                                 |
 | `db:migrate`                 | Applies the SQL migrations in `libs/server/db/migrations`                                       |
+| `db:schema`                  | Prints the schema, or one table, view or function, without a database ([guide](aggregates.md#reading-the-schema)) |
 | `db:seed`                    | Adds the demo data and the development administrator                                           |
 | `db:reset`                   | Drops, migrates and seeds a development database (`ENV=dev` only)                               |
 | `db:upgrade`                 | Once per server and major version: moves the data to the current Postgres ([guide](postgres-upgrade.md)) |
@@ -46,7 +62,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `engine:tick`                | One tick: builds the queue, records its decisions, starts nothing ([guide](engine-queue.md)) |
 | `engine:dispatch`            | Runs until stopped: a tick as soon as a lead slot frees, then a lead run for each project off shadow mode, refusing every start while the old engine's unit is active ([guide](queue-dispatch.md#when-a-pass-runs)) |
 | `engine:report`              | The daily report of the window, from both engines' tables; `--store` stores it and starts where the last stored one ended; it pushes nothing ([guide](engine-report.md)) |
-| `engine:weekly`              | Builds and stores the previous week's shipped summary and low-priority ideas list, and sends one idempotent ntfy notice; `--dry-run` stores and pushes nothing, `--no-push` stores without pushing |
+| `engine:weekly`              | Builds and stores the previous week's shipped summary and low-priority ideas list, and sends one idempotent ntfy notice; `--dry-run` stores and pushes nothing, `--no-push` stores without pushing ([guide](weekly-message.md)) |
 | `engine:compare`             | Compares every dashboard view, or with `--tables` every transcript table, between the old SQLite file and Postgres ([guide](engine-mirror-views.md#compare-the-views)) |
 | `engine:update` | Deploys a newer green commit on `origin/main` from the update's own clean clone ([guide](homelab-engine-jobs.md#the-engine-update)) |
 | `errors:setup`               | With the `errors` profile: makes GlitchTip's projects and fills the two DSNs ([guide](stack.md#error-tracking)) |
@@ -75,7 +91,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `test:runtimes`              | The API, the worker and the website on Deno, Node and Bun, against a running Postgres and Valkey ([policy](runtime-policy.md)) |
 | `e2e`                        | Browser tests against the stack `dev` started ([guide](browser-tests.md))                       |
 | `e2e:local`                  | The same browser tests against a stack of their own; `e2e/limits.e2e.ts` runs that spec only, `e2e/mpa/site.mpa.ts` a website spec ([busy machine](#one-spec-on-a-busy-machine)) |
-| `screens`                    | Screenshots of one route in two languages, two themes and three widths, signed in as nobody, a user, an operator or an administrator with `--as`, or a page that needs data first with `--setup <name>` ([guide](browser-tests.md#look-at-a-screen)) |
+| `screens`                    | Screenshots of one route in two languages, two themes and three widths, signed in as nobody, a user, an operator or an administrator with `--as`, or a page that needs data first with `--setup <name>`; `--once` saves one, `--with <spec>` runs a spec on the same stack ([guide](browser-tests.md#look-at-a-screen)) |
 | `e2e:browser`                | Installs the Chromium of the pinned Playwright; stops a stalled download after ten minutes      |
 | `e2e:report`                 | Opens the report of the last browser test run                                                   |
 | `load`, `load:group`         | Load tests against the local stack ([capacity](capacity.md))                                    |
@@ -189,8 +205,9 @@ Dockerfiles copy only their own inputs, so a new input also needs a `COPY` line 
 `tests/affected-graph.test.ts` names a file that lacks one; list in it any input no import shows.
 
 The same file names the CI steps each part needs (`CI_STEPS`), which the hourly check uses to
-start only those. `deno task affected --check-scopes`, in CI's `check` step, fails when
-`AFFECTED_SCOPES` misses one.
+start only those, and the files that spare the hidden pages' browser specs (`SHOWN_ONLY`).
+`deno task affected --check-scopes`, in CI's `check` step, fails when `AFFECTED_SCOPES` misses a
+step or `AFFECTED_TIERS` a [tier](browser-tests.md#tiers).
 
 With `CI=woodpecker` or `CI=true`, `TEST_GROUPS` sets how many unit groups run at once (1 to 6).
 `TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default
@@ -269,9 +286,9 @@ in the same locale and on the working tree, without a `heavy.sh` slot. Test file
 `tests/integration` and `tests/files` are left to their own tasks. A red part refuses the push the
 same way. Tests in other files that import a changed one run in CI on the pull request.
 
-The hook and `deno task guards` first check migration order at the fork from `origin/main` and
-prose width in changed and new guides under `docs/`, including subfolders. Wrap prose at 100
-columns. Fetch main before checking migrations.
+The hook and `deno task guards` first check that new migrations sort after the newest one
+on the fetched `origin/main`, and prose width in changed and new guides under `docs/`, including
+subfolders. Wrap prose at 100 columns. Fetch main before checking migrations.
 
 A push that changes only internal Markdown runs `deno task fmt:check` instead: root `*.md`, any
 `README.md`, `docs/**/*.md` and `i18n/*.md`, the Markdown part of `markdown_only` in

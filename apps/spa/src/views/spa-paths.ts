@@ -66,6 +66,9 @@ export const SPA_ROUTES = {
   // The daily digests' history: the list and one digest, opened from Now and the palette.
   "/digests": { open: false, title: "Now.digests" },
   "/digests/:id": { open: false, title: "Now.digests" },
+  // The weekly messages: the list and one week, opened from Now, the palette and the weekly push.
+  "/weekly": { open: false, title: "Now.weekly" },
+  "/weekly/:id": { open: false, title: "Now.weekly" },
   "/spend": { open: false, title: "Spend.title" },
   "/limits": { open: false, title: "Frame.limits" },
   "/limits/groups": { open: false, title: "Frame.limits" },

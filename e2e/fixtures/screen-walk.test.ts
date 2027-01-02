@@ -1,5 +1,5 @@
 import { expect } from "@std/expect"
-import { parseWalkArgs, shotPath, walkFolder } from "./screen-walk.ts"
+import { parseWalkArgs, shotPath, walkFolder, walkShots } from "./screen-walk.ts"
 
 const ROOT = `/repo/e2e/results/screens`
 const NOW = new Date(`2026-12-01T10:15:00.123Z`)
@@ -64,6 +64,33 @@ Deno.test("--setup refuses an unknown name, no name, a role too low and a route 
     .toThrow(`needs --as admin`)
   expect(() => parseWalkArgs([`/chat`, `--setup`, `chat-failed`], ROOT, NOW))
     .toThrow(`give a route or --setup, not both`)
+})
+
+Deno.test("a walk saves every language, theme and width, and --once one phone screenshot", () => {
+  const names = (args: string[]) => {
+    const { languages, themes, widths } = walkShots(parseWalkArgs(args, ROOT, NOW))
+    return languages.flatMap((language) =>
+      themes.flatMap((theme) => widths.map((width) => `${language}-${theme}-${width}`))
+    )
+  }
+  expect(names([`/notes`])).toHaveLength(12)
+  expect(names([`/notes`, `--once`])).toEqual([`en-light-390`])
+})
+
+Deno.test("--with names the one spec that shares the walk's stack", () => {
+  const spec = (...args: string[]) => parseWalkArgs([`/notes`, ...args], ROOT, NOW).spec
+  expect(spec()).toBeUndefined()
+  expect(spec(`--with`, `e2e/notes.e2e.ts`)).toBe(`e2e/notes.e2e.ts`)
+  expect(spec(`--with`, `e2e/notes.e2e.ts:42`)).toBe(`e2e/notes.e2e.ts:42`)
+})
+
+Deno.test("--with refuses no spec, a website spec, another argument and a second spec", () => {
+  for (const value of [[], [``], [`e2e/mpa/site.mpa.ts`], [`--once`], [`notes`]]) {
+    expect(() => parseWalkArgs([`/notes`, `--with`, ...value], ROOT, NOW))
+      .toThrow(`--with takes one app spec`)
+  }
+  const twice = [`--with`, `e2e/notes.e2e.ts`, `--with`, `e2e/tags.e2e.ts`]
+  expect(() => parseWalkArgs([`/notes`, ...twice], ROOT, NOW)).toThrow(`--with takes one app spec`)
 })
 
 Deno.test("the folder names the app, the route as a slug and the UTC time", () => {

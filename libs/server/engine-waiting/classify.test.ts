@@ -1,6 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type { WaitingIssue, WaitingPull } from "@server/engine-queue/+lib.ts"
+import { type CheckRule, NO_RULE } from "@server/engine-queue/merge-green.ts"
 import {
   ASK_TEXT_MAX,
   askText,
@@ -335,4 +336,68 @@ Deno.test(`a pass between two refusals is no repeat, a note between them is`, ()
     verdictRow([refused(90), said(body, 85), refused(80)])[0]
   )
   expect(rows).toEqual([REASONS[`gate-failed`], REPEATED])
+})
+
+// An approval check is red until a person approves the head (spy4x/issuemill#3271).
+
+const HEAD = `a`.repeat(40)
+const APPROVALS: CheckRule = { ...NO_RULE, approvals: [`change-approval`] }
+const unapproved = { name: `change-approval`, conclusion: `FAILURE` }
+const gate = (head: string) => ({
+  author: { login: `acme` },
+  body: `<!-- agent -->\nGate passed.\n<!-- gate-passed ${head} -->`,
+  createdAt: minutesAgo(60),
+})
+/** The reasons of a gate-passed PR that only waits for its approval check, changed by `over`. */
+const approvalAsks = (over: Partial<WaitingPull> = {}, rule = APPROVALS) =>
+  classify(
+    `shop`,
+    [],
+    [pr(14, {
+      headRefOid: HEAD,
+      mergeable: `MERGEABLE`,
+      comments: [gate(HEAD)],
+      statusCheckRollup: [{ name: `ci`, conclusion: `SUCCESS` }, unapproved],
+      ...over,
+    })],
+    NOW,
+    rule,
+  ).map((row) => row.reason)
+
+Deno.test(`a PR that only waits for its approval check is asked for, naming the PR, commit and check`, () => {
+  const ask = (head: string) =>
+    `Get approval for acme/shop#14 at ${head}. Every other check passed; approval needed for: ` +
+    `change-approval`
+  expect(approvalAsks()).toEqual([ask(`aaaaaaa`)])
+  const next = `b`.repeat(40)
+  expect(approvalAsks({ headRefOid: next, comments: [gate(next)] })).toEqual([ask(`bbbbbbb`)])
+  // Woodpecker reports the canceled wip run of a finished head as an error.
+  const wip = { context: `ci/woodpecker/pr/wip`, state: `ERROR` }
+  const green = { context: `ci/woodpecker/pr/ci`, state: `SUCCESS` }
+  expect(approvalAsks({ statusCheckRollup: [wip, green, unapproved] })).toEqual([ask(`aaaaaaa`)])
+})
+
+Deno.test(`one of two approval checks turning green leaves the request of that head as it is`, () => {
+  const rule = { ...APPROVALS, approvals: [`change-approval`, `legal`] }
+  const asks = [`FAILURE`, `SUCCESS`].map((conclusion) =>
+    approvalAsks({ statusCheckRollup: [{ name: `legal`, conclusion }, unapproved] }, rule)
+  )
+  expect(asks[0]).toHaveLength(1)
+  expect(asks[1]).toEqual(asks[0])
+})
+
+Deno.test(`no approval is asked for while merge on green does not wait for it alone`, () => {
+  const ci = { name: `ci`, conclusion: `SUCCESS` }
+  const cases: Partial<WaitingPull>[] = [
+    { statusCheckRollup: [ci, { ...unapproved, conclusion: `SUCCESS` }] },
+    { statusCheckRollup: [ci, { name: `lint`, conclusion: `FAILURE` }, unapproved] },
+    { statusCheckRollup: [ci, { name: `lint`, status: `IN_PROGRESS` }, unapproved] },
+    { comments: [] },
+    { comments: [gate(`b`.repeat(40))] },
+    { mergeable: `CONFLICTING` },
+    { title: `[WIP] PR 14` },
+    { isDraft: true },
+  ]
+  for (const over of cases) expect(approvalAsks(over)).toEqual([])
+  expect(approvalAsks({}, NO_RULE)).toEqual([])
 })

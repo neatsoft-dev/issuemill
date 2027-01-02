@@ -85,6 +85,8 @@ export {
   type WaitingPull,
 } from "./github.ts"
 export { githubHttp } from "./github-http.ts"
+export { hostGithubOutage } from "./github-outage.ts"
+export { pausedRest, readGithubShortage, restAllowance } from "./github-rest.ts"
 export { accountHeld, groupHeld, projectStopped } from "./holds.ts"
 export { ORIGIN_LABEL_LOOKS, ORIGIN_LABELS, type OriginLabel, originLabel } from "./issue-origin.ts"
 export {
@@ -95,6 +97,7 @@ export {
   RELEASE_STOPPED,
   saveLandings,
 } from "./landed.ts"
+export { hostLibraryUnlinkDeps, hourlyLibraryUnlinks } from "./library-unlink.ts"
 export { hostLibraryUpgradeDeps, hourlyLibraryUpgrades } from "./library-upgrade.ts"
 export { hostLiveRedDeps, liveRedMains, liveRepos, sqlRedStore } from "./live-red-main.ts"
 export { type LoadSignals, machineSignals, PRESSURE_FILE } from "./load-hold.ts"
@@ -233,7 +236,7 @@ export {
 } from "./store.ts"
 export { dryTick, STALE_NOTE, START_CAP, tick, type TickDeps, type TickResult } from "./tick.ts"
 export { hostTickOutage } from "./tick-outage.ts"
-export { hostTroubleDeps, sqlMarks } from "./trouble-pushes.ts"
+export { hostTroubleDeps, type PushMarks, sqlMarks } from "./trouble-pushes.ts"
 export {
   type AccountExec,
   accountsRecorder,

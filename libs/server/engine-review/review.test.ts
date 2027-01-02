@@ -15,6 +15,7 @@ import {
   type CommandAnswer,
   dryArgs,
   main,
+  milestoneReads,
   pushCommand,
   REVIEW_BUDGET_MICROS,
   REVIEW_DAY_BUDGET_MICROS,
@@ -224,11 +225,32 @@ Deno.test(`a review run may read, file and comment with its own product's --repo
     `Bash(gh pr list:*)`,
     `Bash(gh pr view:*)`,
     `Bash(gh search:*)`,
+    `Bash(gh label list:*)`,
+    `Bash(gh run list:*)`,
+    `Bash(gh api repos/acme/seed/milestones)`,
     `Bash(gh issue create --repo acme/seed *)`,
     `Bash(gh issue comment --repo acme/seed *)`,
     `Bash(gitleaks stdin --redact)`,
     `Bash(deno task --config ${INSTALL_DIR}/deno.jsonc engine:agent-run push:*)`,
   ])
+})
+
+Deno.test(`a review's brief names every gh read its allow list has, and asks what stayed unread (#2835)`, async () => {
+  const { deps: d, calls } = deps({ reviews: [`seed`] })
+  await main([], d)
+  const { allow, brief } = calls.starts[0]
+  const reads = allow.flatMap((rule) =>
+    /^Bash\((gh (?!issue create|issue comment).+?)(?::\*)?\)$/.exec(rule)?.[1] ?? []
+  )
+  expect(reads).toContain(`gh api repos/acme/seed/milestones`)
+  for (const read of reads) expect(brief).toContain(`\`${read}`)
+  expect(brief).toContain(`- These notes win over the brief above whenever the two differ.`)
+  expect(brief).toContain(`\`gitleaks stdin --redact <<'EOF'\``)
+  expect(brief).toContain(
+    `Any command these notes do not name is refused: do not try variants of it.`,
+  )
+  expect(brief).not.toContain(`Any other command is refused`)
+  expect(brief).toContain(`Could not read:`)
 })
 
 Deno.test(`each review may open pages of its own product's site only, and its brief gives that address`, async () => {
@@ -296,7 +318,11 @@ Deno.test(`a dry run of a product with a site host gets the fetch rule, the hook
   expect((await main([`--dry-run`, `seed`], d)).code).toBe(0)
   const [{ args, brief }] = calls.asks
   expect(args.slice(args.indexOf(`--allowedTools`) + 1, args.indexOf(`--disallowedTools`)))
-    .toEqual([...REVIEW_READ_ALLOW, `WebFetch(domain:example.com)`])
+    .toEqual([
+      ...REVIEW_READ_ALLOW,
+      ...milestoneReads([`acme/seed`]),
+      `WebFetch(domain:example.com)`,
+    ])
   expect(args.indexOf(`--settings`)).toBeGreaterThan(-1)
   expect(args.indexOf(`--settings`)).toBeLessThan(args.indexOf(`--allowedTools`))
   expect(JSON.parse(args[args.indexOf(`--settings`) + 1])).toEqual({
@@ -469,7 +495,7 @@ Deno.test(`a dry run writes the bundle, asks claude with read tools only, in the
   expect(calls.asks.length).toBe(1)
   const [ask] = calls.asks
   expect(ask.cwd).toBe(cwdOf(`seed`))
-  expect(ask.args).toEqual(dryArgs())
+  expect(ask.args).toEqual(dryArgs(milestoneReads([`acme/seed`])))
   expect(ask.args).not.toContain(`--settings`)
   const allowed = ask.args.slice(
     ask.args.indexOf(`--allowedTools`) + 1,

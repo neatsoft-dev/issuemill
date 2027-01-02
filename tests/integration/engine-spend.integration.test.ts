@@ -4,7 +4,7 @@ import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { type EngineSpend, rangeDays } from "@domain/engine"
 import { type Sample, SAMPLE_ROWS } from "@server/engine-overview/testing/sample.ts"
-import { addLesson, closeKind, expireLessons } from "@server/engine-lessons/lessons.ts"
+import { addLesson, closeKind, expireLessons } from "@server/engine-lessons/+lib.ts"
 import { readKpis } from "@server/engine-overview/kpis.ts"
 import { readAdminOverview, readEngineOverview } from "@server/engine-overview/read-overview.ts"
 import { readEngineSpend } from "@server/engine-overview/read-spend.ts"
@@ -73,6 +73,7 @@ function api(app: postgres.Sql, role: UserRole | null, userId = 1) {
     now: () => new Date(FIXTURE_NOW),
     overview: notHere,
     project: notHere,
+    quota: notHere,
     run: notHere,
     runs: notHere,
     runCursor: { encode: notHere, decode: notHere },
@@ -82,6 +83,8 @@ function api(app: postgres.Sql, role: UserRole | null, userId = 1) {
     checkProject: notHere,
     digests: notHere,
     digest: notHere,
+    weeklyList: notHere,
+    weekly: notHere,
     pushes: notHere,
     dictate: null,
     chatImagesFull: notHere,

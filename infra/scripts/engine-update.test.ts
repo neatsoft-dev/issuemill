@@ -3065,6 +3065,8 @@ interface ScopedRun {
   /** The hour of the last start, as the state file holds it. */
   hour?: number
   deployed?: string | null
+  tried?: string | null
+  failures?: number
   /** Git commands that answer differently. */
   git?: (argv: string[]) => RunCommandResult | undefined
   cancel?: () => Promise<Response>
@@ -3078,13 +3080,19 @@ async function scoped(options: ScopedRun = {}) {
     state: `SUCCESS`,
     contexts: [pushCheck],
   }))
-  const deployed = options.deployed === undefined ? OLD : options.deployed
-  const fake = host({}, commits, { deployed, tried: null, failures: 0 })
+  const green = options.green === undefined ? MID : options.green
+  const deployed = options.deployed === undefined ? green : options.deployed
+  const fake = host({}, commits, {
+    deployed,
+    tried: options.tried ?? null,
+    failures: options.failures ?? 0,
+  })
   const { deps } = fake
   deps.releaseTarget = releaseTarget
   fake.clock.now = Date.UTC(2026, 11, 28, 5)
   const bodies: unknown[] = []
   const cancels: string[] = []
+  const polls: string[] = []
   const issues: string[] = []
   deps.issues.createIssue = (_repo, title) => {
     issues.push(title)
@@ -3114,9 +3122,11 @@ async function scoped(options: ScopedRun = {}) {
       return options.cancel?.() ?? Promise.resolve(new Response(null, { status: 204 }))
     }
     if (path === `/api/repos/15/pipelines/71`) {
+      polls.push(path)
       return Promise.resolve(Response.json({ ...(options.result ?? small), commit: launched }))
     }
     if (path === `/api/repos/15/pipelines/72`) {
+      polls.push(path)
       const second = options.second ?? verified
       return Promise.resolve(Response.json({ ...second, number: 72, commit: launched }))
     }
@@ -3125,7 +3135,6 @@ async function scoped(options: ScopedRun = {}) {
     }
     return Promise.resolve(Response.json({ id: 15, cancel_previous_pipeline_events: [] }))
   }
-  const green = options.green === undefined ? MID : options.green
   await deps.fs.mkdirp(dirname(suiteFile))
   await deps.fs.writeText(
     suiteFile,
@@ -3139,7 +3148,7 @@ async function scoped(options: ScopedRun = {}) {
     }),
   )
   const gate = async () => JSON.parse((await deps.fs.readText(suiteFile))!)
-  return { ...fake, commits, bodies, cancels, issues, gate }
+  return { ...fake, commits, bodies, cancels, polls, issues, gate }
 }
 
 /** The `variables.AFFECTED_SCOPES` of a recorded start, as a list. */
@@ -3164,10 +3173,22 @@ for (
   const [name, options, hotfix] of [
     [`no green commit`, { green: null }, false],
     [`a hotfix`, {}, true],
+    [`a hotfix of an engine page`, { files: () => [`libs/ui/limits-screen.tsx`] }, true],
     [
       `affected.ts changed since the deployed commit`,
       {
         git: (argv: string[]) => argv.includes(`--quiet`) && argv[1] === `diff` ? no(1) : undefined,
+      },
+      false,
+    ],
+    [
+      `the tier list changed since the deployed commit`,
+      {
+        files: () => [`apps/spa/src/views/LimitsView.tsx`],
+        git: (argv: string[]) =>
+          argv.includes(`--quiet`) && argv.includes(`infra/scripts/e2e-local-plan.ts`)
+            ? no(1)
+            : undefined,
       },
       false,
     ],
@@ -3280,6 +3301,45 @@ for (
   })
 }
 
+const LIMITS_FILES = [`apps/spa/src/views/LimitsView.tsx`, `libs/ui/limits-screen.tsx`]
+const tiersOf = (body: unknown) =>
+  (body as { variables?: { AFFECTED_TIERS?: string } }).variables?.AFFECTED_TIERS
+
+Deno.test(`#3409 an engine page change leaves out the hidden specs and keeps every step`, async () => {
+  const workflows = [readied, built, shard, secondShard] as typeof passed.workflows
+  const { deps, bodies, gate } = await scoped({
+    files: () => LIMITS_FILES,
+    result: { ...passed, workflows },
+  })
+  await updatePass(deps)
+  expect(bodies).toHaveLength(1)
+  expect(tiersOf(bodies[0])).toBe(`issuemill,core`)
+  expect(scopesOf(bodies[0])).toContain(`e2e-full`)
+  expect(await gate()).toMatchObject({ green: NEW, greenImages: NEW })
+})
+
+Deno.test(`#3409 the tiers of a started run are saved with it`, async () => {
+  const { deps, gate } = await scoped({ files: () => LIMITS_FILES, deployed: OLD })
+  await updatePass(deps)
+  expect(await gate()).toMatchObject({ pending: { tiers: [`issuemill`, `core`] } })
+})
+
+Deno.test(`#3409 a change that may reach a hidden page names no tiers`, async () => {
+  const { deps, bodies } = await scoped({ files: appSpa })
+  await updatePass(deps)
+  expect(scopesOf(bodies[0])).toContain(`e2e-full`)
+  expect(tiersOf(bodies[0])).toBeUndefined()
+})
+
+Deno.test(`#3409 a moved main that needs more tiers is cancelled for one whole run`, async () => {
+  const { bodies } = await replaced({
+    // The same steps for both commits: only the tiers differ.
+    files: (head) => head === NEWER ? [...LIMITS_FILES, `libs/ui/x.tsx`] : LIMITS_FILES,
+  })
+  expect(tiersOf(bodies[0])).toBe(`issuemill,core`)
+  expect(bodies.slice(1)).toEqual([FULL])
+})
+
 const appSpa = () => [`apps/spa/x.ts`]
 const readied = { ...workflow, children: [{ name: `ready`, state: `success` }, ...steps] }
 const browserSkipped = {
@@ -3351,6 +3411,135 @@ Deno.test(`#3349 a pending run saved without scopes needs every step`, async () 
   await updatePass(deps)
   expect(await gate()).toMatchObject({ green: MID, pending: null })
   expect(issues).toEqual([`Repair Issuemill's hourly main suite`])
+})
+
+Deno.test(`#3493 deploys undeployed green while the next hourly suite runs`, async () => {
+  const { deps, bodies, polls, gate, ran } = await scoped({ deployed: OLD, green: MID })
+  await updatePass(deps)
+  expect(bodies).toEqual([
+    { branch: `main`, variables: { AFFECTED_BASE: MID, AFFECTED_SCOPES: SMALL_SCOPES } },
+  ])
+  expect(polls).toEqual([])
+  expect(await gate()).toMatchObject({ green: MID, pending: { number: 71, commit: NEW } })
+  expect(ran.slice(-3)).toEqual([
+    `git merge --ff-only --quiet ${MID}`,
+    `deno task env:decrypt`,
+    `timeout --kill-after=10s 1800s deno task deploy`,
+  ])
+  expect((await deps.readState()).deployed).toBe(MID)
+})
+
+Deno.test(`#3493 finishes a passed pending run, starts the next suite and deploys at once`, async () => {
+  const { deps, bodies, polls, gate } = await scoped({
+    deployed: OLD,
+    green: null,
+    pending: { number: 70, event: `manual`, ref: `refs/heads/main`, commit: MID },
+  })
+  const origFetch = deps.ci.fetch
+  deps.ci.fetch = (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path === `/api/repos/15/pipelines/70`) {
+      polls.push(path)
+      return Promise.resolve(Response.json({ ...verified, number: 70, commit: MID }))
+    }
+    if (/\/logs\/70\/(20|21|22)$/.test(path)) {
+      return Promise.resolve(Response.json([{ data: btoa(`  5 passed (3.2s)`) }]))
+    }
+    return origFetch(url, init)
+  }
+  await updatePass(deps)
+  expect(bodies).toHaveLength(1)
+  expect(polls).toEqual([`/api/repos/15/pipelines/70`])
+  expect(await gate()).toMatchObject({ green: MID, pending: { number: 71, commit: NEW } })
+  expect((await deps.readState()).deployed).toBe(MID)
+})
+
+Deno.test(`#3493 next pass picks up the pending suite without starting it twice`, async () => {
+  const { deps, bodies, polls, gate } = await scoped({
+    deployed: MID,
+    green: MID,
+    pending: { ...savedPending, number: 71, commit: NEW },
+    hour: Math.floor(Date.UTC(2026, 11, 28, 5) / 3_600_000),
+  })
+  await updatePass(deps)
+  expect(bodies).toEqual([])
+  expect(polls).toEqual([`/api/repos/15/pipelines/71`])
+  expect(await gate()).toMatchObject({ green: NEW, pending: null })
+  expect((await deps.readState()).deployed).toBe(NEW)
+})
+
+Deno.test(`#3493 waits for the next suite when the green commit failed to deploy twice`, async () => {
+  const { deps, polls, gate } = await scoped({
+    deployed: OLD,
+    green: MID,
+    tried: MID,
+    failures: 2,
+  })
+  await updatePass(deps)
+  expect(polls).toEqual([`/api/repos/15/pipelines/71`])
+  expect(await gate()).toMatchObject({ green: NEW, pending: null })
+  expect((await deps.readState()).deployed).toBe(NEW)
+})
+
+Deno.test(`#3493 deploys green without waiting after only one failed deploy`, async () => {
+  const { deps, polls, gate } = await scoped({
+    deployed: OLD,
+    green: MID,
+    tried: MID,
+    failures: 1,
+  })
+  await updatePass(deps)
+  expect(polls).toEqual([])
+  expect(await gate()).toMatchObject({ green: MID, pending: { number: 71, commit: NEW } })
+  expect((await deps.readState()).deployed).toBe(MID)
+})
+
+Deno.test(`#3493 hotfix waits for its suite instead of deploying an older undeployed green`, async () => {
+  const { deps, bodies, polls, gate } = await scoped({
+    deployed: OLD,
+    green: MID,
+    result: verified,
+  })
+  await updatePass(deps, true)
+  expect(bodies).toEqual([FULL])
+  expect(polls).toEqual([`/api/repos/15/pipelines/71`])
+  expect(await gate()).toMatchObject({ green: NEW, pending: null })
+  expect((await deps.readState()).deployed).toBe(NEW)
+})
+
+for (
+  const [name, green, launched] of [
+    [`matches commit`, NEW, NEW],
+    [`matches pending commit`, NEWER, NEWER],
+  ] as const
+) {
+  Deno.test(`#3493 waits when the green commit ${name}`, async () => {
+    const { deps, polls, gate } = await scoped({
+      deployed: OLD,
+      green,
+      launched,
+      result: verified,
+    })
+    await updatePass(deps)
+    expect(polls).toEqual([`/api/repos/15/pipelines/71`])
+    expect(await gate()).toMatchObject({ green: launched, pending: null })
+  })
+}
+
+Deno.test(`#3493 replaces an under-scoped launch with a whole suite before deploying green`, async () => {
+  const { deps, bodies, cancels, polls, gate } = await scoped({
+    deployed: OLD,
+    green: MID,
+    files: WIDE,
+    launched: NEWER,
+  })
+  await updatePass(deps)
+  expect(cancels).toEqual([`/api/repos/15/pipelines/71/cancel`])
+  expect(bodies).toHaveLength(2)
+  expect(bodies[1]).toEqual(FULL)
+  expect(polls).toEqual([])
+  expect(await gate()).toMatchObject({ green: MID, pending: { number: 72, commit: NEWER } })
+  expect((await deps.readState()).deployed).toBe(MID)
 })
 
 Deno.test(`Stage 2: engine-update targets ENGINE_ISSUEMILL_REPO for lookup and repair issues`, async () => {
