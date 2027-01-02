@@ -520,6 +520,7 @@ deno task engine:agent-run note "Waiting on CI"
 | `note <text...>`                                  | Adds a `note` to the run's timeline, cut to 500 characters, and sets its activity, cut to 300        |
 | `link <owner/repo#n> --blocked-by <owner/repo#n>` | Makes the second issue block the first on GitHub, unless it already does, and records it in `issue_links` |
 | `done <owner/repo#n> <evidence...>`               | Records that a blocked item's prerequisite or action is done; the tick queues the item again |
+| `reserve --branch <branch> <paths...>`            | Reserves repository-relative files for 2 hours and warns on overlapping running reservations |
 | `push <--urgent\|--notice\|--good> <title> <body>` | Asks for one push about the run (`--urgent`, `--notice` or `--good`); the run's supervisor sends it |
 | `lesson ...`                                      | The same as [`engine:lesson`](engine-lessons.md#enginelesson)                                        |
 
@@ -528,6 +529,18 @@ deno task engine:agent-run note "Waiting on CI"
 characters, for an issue with no blocked queue item (`<issue> is not blocked`), and for an item
 whose run has an open decision (`<issue> waits on the owner's answer`); it
 stores nothing then ([Recorded evidence](queue-review.md#recorded-evidence)).
+`reserve` is refused outside a running run, without a valid `--branch` (1 to 200 characters, no
+whitespace, control characters, `..` or leading `-`), for unknown flags, for fewer than 1 or more
+than 200 paths, or for any path that is empty, over 500 characters, contains control characters,
+backslashes, globs (`*`, `?`, `{`, `}`), trailing slashes, empty segments, `.` or `..` segments,
+or is absolute (leading `/`, `\`, or drive prefix). Brackets (`[` and `]`) are accepted. Duplicate
+paths in one call are deduplicated. When the run's project has `reserve-files` off (or no row in
+`queue_projects`), `reserve` succeeds without writing rows and says so. Otherwise it takes a
+per-project advisory lock, saves or renews each path for 2 hours, and prints advisory warnings for
+other running runs holding active reservations on the same paths; it never refuses a reservation
+because another run holds the file. Renewing an active reservation keeps its original `reserved_at`
+and warns only about earlier reservers; renewing an expired reservation after another run took the
+file resets `reserved_at`, updates `warned_of` and warns about the current holders.
 `push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
 refused outside a running run. It scans both with `gitleaks` before it saves them, since the run's
 page shows a push also when it is never sent. When the scan finds a secret or cannot run, it saves

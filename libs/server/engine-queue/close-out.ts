@@ -83,42 +83,101 @@ const firstLines = (body: string) => body.split(/\r\n|\r|\n/).slice(0, 2).join(`
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 
+/** The GitHub operation that failed during post-merge cleanup. */
+export type CleanupOperation =
+  | `mergeView`
+  | `viewIssue`
+  | `removeLabel`
+  | `commentIssue`
+  | `repoName`
+  | `stepIssues`
+  | `closeIssue`
+
+/** One failure recorded during post-merge issue cleanup. */
+export interface CleanupFailure {
+  issue?: string
+  operation: CleanupOperation
+  error: string
+}
+
 /**
- * Removes `in-progress` from `issue` when it carries it, and posts {@link mergedComment} unless a
- * comment by the owner already starts with it. A failed read or an outside issue gets no writes.
- * A failed write is one line and the other write still goes.
+ * Closes out `issues` of merged `pr` in order, stopping before the next call once `stopBefore?.()`
+ * returns true. Returns the report lines, the issues that still need work, and the first failure.
+ * Outside-author issues are left untouched and never added to `remaining`. Never throws.
  */
-async function closeIssue(
+export async function closeOutIssues(
   github: Pick<GitHub, `viewIssue` | `removeLabel` | `commentIssue`>,
   pr: string,
-  issue: string,
-): Promise<string[]> {
-  const read = await github.viewIssue(issue).catch((error) => messageOf(error))
-  if (typeof read === `string`) return [`${issue} not closed out: ${read}`]
-  const owner = install().owner
-  if (read.author.login !== owner) return [`${issue} not closed out: outside author`]
+  issues: readonly string[],
+  stopBefore?: () => boolean,
+): Promise<{ lines: string[]; remaining: string[]; failure: CleanupFailure | null }> {
   const lines: string[] = []
-  if (read.labels.some(({ name }) => name === IN_PROGRESS)) {
-    lines.push(
-      await github.removeLabel(issue, IN_PROGRESS).then(
-        () => `removed ${IN_PROGRESS} from ${issue}`,
-        (error) => `${issue} keeps ${IN_PROGRESS}: ${messageOf(error)}`,
-      ),
-    )
-  }
+  const remaining: string[] = []
+  let failure: CleanupFailure | null = null
+  const owner = install().owner
   const body = mergedComment(pr)
-  const posted = read.comments.some((comment) =>
-    comment.author?.login === owner && firstLines(comment.body) === body
-  )
-  if (!posted) {
-    lines.push(
-      await github.commentIssue(issue, body).then(
-        () => `commented the merge on ${issue}`,
-        (error) => `${issue} got no merge comment: ${messageOf(error)}`,
-      ),
-    )
+  for (let i = 0; i < issues.length; i++) {
+    const issue = issues[i]
+    if (stopBefore?.()) {
+      remaining.push(...issues.slice(i))
+      failure ??= { issue, operation: `viewIssue`, error: `GitHub GraphQL rate limited` }
+      break
+    }
+    const read = await github.viewIssue(issue).catch((error) => messageOf(error))
+    if (typeof read === `string`) {
+      lines.push(`${issue} not closed out: ${read}`)
+      failure ??= { issue, operation: `viewIssue`, error: read }
+      remaining.push(issue)
+      if (stopBefore?.()) {
+        remaining.push(...issues.slice(i + 1))
+        break
+      }
+      continue
+    }
+    if (read.author.login !== owner) {
+      lines.push(`${issue} not closed out: outside author`)
+      continue
+    }
+    let incomplete = false
+    let stopped = false
+    if (read.labels.some(({ name }) => name === IN_PROGRESS)) {
+      const err = await github.removeLabel(issue, IN_PROGRESS).then(
+        () => null,
+        (error) => messageOf(error),
+      )
+      if (err === null) lines.push(`removed ${IN_PROGRESS} from ${issue}`)
+      else {
+        lines.push(`${issue} keeps ${IN_PROGRESS}: ${err}`)
+        failure ??= { issue, operation: `removeLabel`, error: err }
+        incomplete = true
+        if (stopBefore?.()) stopped = true
+      }
+    }
+    if (!stopped) {
+      const posted = read.comments.some((comment) =>
+        comment.author?.login === owner && firstLines(comment.body) === body
+      )
+      if (!posted) {
+        const err = await github.commentIssue(issue, body).then(
+          () => null,
+          (error) => messageOf(error),
+        )
+        if (err === null) lines.push(`commented the merge on ${issue}`)
+        else {
+          lines.push(`${issue} got no merge comment: ${err}`)
+          failure ??= { issue, operation: `commentIssue`, error: err }
+          incomplete = true
+          if (stopBefore?.()) stopped = true
+        }
+      }
+    }
+    if (incomplete) remaining.push(issue)
+    if (stopped) {
+      remaining.push(...issues.slice(i + 1))
+      break
+    }
   }
-  return lines
+  return { lines, remaining, failure }
 }
 
 /** A branch name git would read as an option, or that names no single branch. */
@@ -131,7 +190,7 @@ const ODD_BRANCH = /^-|\s|\.\./
  * keeps it ({@link dirtyWhy}); the branch only when no worktree is kept and its tip is `head`.
  * Every kept thing says why.
  */
-async function cleanCheckout(
+export async function cleanCheckout(
   ports: CheckoutPorts,
   pr: string,
   branch: string,
@@ -217,7 +276,7 @@ export interface MergedPull {
 }
 
 /**
- * Closes out `merged` just after its merge: each issue first ({@link closeIssue}), then the
+ * Closes out `merged` just after its merge: each issue first ({@link closeOutIssues}), then the
  * checkout ({@link cleanCheckout}) when `checkouts` is given; a host without it cleans none. One
  * failure never stops the rest. Never throws.
  */
@@ -226,8 +285,7 @@ export async function closeOut(
   checkouts: CheckoutPorts | null,
   merged: MergedPull,
 ): Promise<string[]> {
-  const lines: string[] = []
-  for (const issue of merged.issues) lines.push(...await closeIssue(github, merged.pr, issue))
+  const { lines } = await closeOutIssues(github, merged.pr, merged.issues)
   if (!checkouts) return lines
   const cleaned = await cleanCheckout(checkouts, merged.pr, merged.branch, merged.head).catch(
     (error) => [`no checkout cleaned: ${messageOf(error)}`],

@@ -5,8 +5,15 @@
  * @module
  */
 import type postgres from "postgres"
+import type { Provider } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
-import { QUOTA_POOL_ALL, QuotaSource, recordQuota, refillBlocks } from "./quota-history.ts"
+import {
+  latestQuotaLocked,
+  QUOTA_POOL_ALL,
+  QuotaSource,
+  recordQuota,
+  refillBlocks,
+} from "./quota-history.ts"
 
 /** One window of a reading: percent used, and when it resets, `null` when the source says not. */
 export interface UsageWindow {
@@ -104,9 +111,22 @@ export async function saveUsage(
   refillStartedAt?: Date,
   previous?: Date | null,
   dated = true,
+  clearSession = refillStartedAt !== undefined,
+  historyRefill = refillStartedAt !== undefined,
 ): Promise<boolean> {
   const write = (tx: postgres.TransactionSql) =>
-    writeUsage(tx, account, reading, at, source, refillStartedAt, previous, dated)
+    writeUsage(
+      tx,
+      account,
+      reading,
+      at,
+      source,
+      refillStartedAt,
+      previous,
+      dated,
+      clearSession,
+      historyRefill,
+    )
   return await (`savepoint` in sql ? sql.savepoint(write) : sql.begin(write)) as boolean
 }
 
@@ -120,6 +140,8 @@ async function writeUsage(
   refillStartedAt?: Date,
   previous?: Date | null,
   dated = true,
+  clearSession = refillStartedAt !== undefined,
+  historyRefill = refillStartedAt !== undefined,
 ): Promise<boolean> {
   if (!dated && source === QuotaSource.HostFiles) return false
   const { session, weekly } = reading
@@ -130,7 +152,7 @@ async function writeUsage(
     : dated && (source === QuotaSource.RunStream || source === QuotaSource.HostFiles)
     ? sql`u.read_at <= excluded.read_at`
     : sql`TRUE`
-  const keepSession = refillStartedAt && !session
+  const keepSession = clearSession && !session
     ? sql`FALSE`
     : sql`u.session_resets_at > excluded.read_at`
   const sessionPercent = sql`${session?.percent ?? null}::int4`
@@ -158,10 +180,14 @@ async function writeUsage(
       excluded.session_resets_at IS NOT NULL AND u.session_resets_at IS NOT NULL AND (
         u.session_resets_at > excluded.session_resets_at OR
         (u.session_resets_at = excluded.session_resets_at AND u.session > excluded.session))
-      OR excluded.weekly_resets_at IS NOT NULL AND u.weekly_resets_at IS NOT NULL AND (
-        u.weekly_resets_at > excluded.weekly_resets_at OR
-        (${!refillStartedAt} AND u.weekly_resets_at = excluded.weekly_resets_at
-          AND u.weekly > excluded.weekly)))`
+      OR u.weekly_resets_at IS NOT NULL AND (
+        excluded.weekly_resets_at IS NOT NULL AND (
+          u.weekly_resets_at > excluded.weekly_resets_at OR
+          (${!refillStartedAt} AND u.weekly_resets_at = excluded.weekly_resets_at
+            AND u.weekly > excluded.weekly))
+        OR (${!refillStartedAt} AND excluded.weekly_resets_at IS NULL
+          AND u.weekly_resets_at > excluded.read_at
+          AND ${weeklyPercent} IS NOT NULL AND u.weekly > excluded.weekly)))`
   // The history's lock comes after the usage row's, so aliases of one timeline cannot deadlock.
   if (saved.count === 1) {
     if (!dated && await refillBlocks(sql, account, QUOTA_POOL_ALL, weekly?.resetsAt ?? null)) {
@@ -176,7 +202,7 @@ async function writeUsage(
         resetsAt: weekly.resetsAt,
         at,
         source,
-        refill: refillStartedAt !== undefined,
+        refill: historyRefill,
       })
       if (!accepted) {
         await sql.rollback()
@@ -186,4 +212,123 @@ async function writeUsage(
   }
   await announceEngineChange(sql, saved.count)
   return saved.count === 1
+}
+
+/** Options for {@link saveProviderUsage}. */
+export interface ProviderUsageOptions {
+  /** The `read_at` timestamp observed before the request, for replacing clock-skewed future dates. */
+  previous?: Date | null
+  /** Expected provider of `account` (and any `sources`). */
+  provider: Provider
+  /** Subscription pinned before the read, when the caller already resolved it. */
+  subscription?: string
+  /** Additional accounts that must still share `provider` and `subscription`. */
+  sources?: readonly string[]
+  /** Whether a fresh lower weekly reading may be confirmed as a refill (default `true`). */
+  allowRefill?: boolean
+}
+
+/**
+ * Stores a fresh provider read (`Ping` or Codex `PlanRead`), confirming a lower weekly reading at
+ * the same future reset as one refill when no active hold blocks the subscription and no newer
+ * reading arrived. Preserves unexpired sessions and leaves missing sessions unknown. Unoffered
+ * accounts still save ordinary readings but never confirm a refill.
+ */
+export async function saveProviderUsage(
+  sql: postgres.Sql,
+  account: string,
+  reading: UsageReading,
+  at: Date,
+  source: QuotaSource,
+  options: ProviderUsageOptions,
+): Promise<boolean> {
+  return await sql.begin(async (tx) => {
+    let identity: { provider: number; subscription: string }
+    if (options.subscription !== undefined) {
+      const names = [...new Set([account, ...(options.sources ?? [])])]
+      const same = await tx`
+        SELECT account FROM engine_accounts
+        WHERE account IN ${tx(names)}
+          AND provider = ${options.provider}
+          AND COALESCE(quota_primary, account) = ${options.subscription}
+        FOR SHARE`
+      if (same.length !== names.length) return false
+      identity = { provider: options.provider, subscription: options.subscription }
+    } else {
+      const [row] = await tx<{ provider: number; subscription: string }[]>`
+        SELECT provider, COALESCE(quota_primary, account) AS subscription
+        FROM engine_accounts
+        WHERE account = ${account}
+        FOR SHARE`
+      if (!row) {
+        return await saveUsage(tx, account, reading, at, source, undefined, options.previous)
+      }
+      if (row.provider !== options.provider) return false
+      identity = row
+    }
+
+    // Lock engine_account_holds before ordinary saveUsage locks engine_usage, matching holdStore.lift.
+    const [held] = await tx`
+      SELECT 1 FROM engine_account_holds h
+      JOIN engine_accounts a ON a.account = h.account
+      WHERE a.provider = ${identity.provider}
+        AND COALESCE(a.quota_primary, a.account) = ${identity.subscription}
+        AND h.until > ${at}
+      FOR SHARE OF h
+      LIMIT 1`
+
+    if (await saveUsage(tx, account, reading, at, source, undefined, options.previous)) {
+      return true
+    }
+
+    if (options.allowRefill === false) return false
+    const weekly = reading.weekly
+    if (!weekly || weekly.resetsAt === null || weekly.resetsAt <= at) return false
+    if (held) return false
+
+    // Lock engine_usage before taking QUOTA_LOCK inside latestQuotaLocked / saveUsage.
+    const [current] = await tx<{
+      weekly: number
+      weeklyResetsAt: Date | null
+      readAt: Date
+    }[]>`
+      SELECT weekly, weekly_resets_at AS "weeklyResetsAt", read_at AS "readAt"
+      FROM engine_usage
+      WHERE account = ${account}
+      FOR UPDATE`
+    if (current && current.readAt.getTime() >= at.getTime()) return false
+
+    const latest = await latestQuotaLocked(
+      tx,
+      identity.provider,
+      identity.subscription,
+      QUOTA_POOL_ALL,
+    )
+    if (latest && latest.lastAt.getTime() >= at.getTime()) return false
+
+    const resetMs = weekly.resetsAt.getTime()
+    const usageDrop = current !== undefined &&
+      current.weeklyResetsAt !== null &&
+      current.weeklyResetsAt.getTime() === resetMs &&
+      current.weekly > weekly.percent
+    const sameHistoryReset = latest !== undefined &&
+      latest.resetsAt !== null &&
+      latest.resetsAt.getTime() === resetMs
+    const historyDrop = sameHistoryReset && latest.percent > weekly.percent
+    if (!usageDrop && !historyDrop) return false
+    const historyRefill = !(sameHistoryReset && latest.percent <= weekly.percent)
+
+    return await saveUsage(
+      tx,
+      account,
+      reading,
+      at,
+      source,
+      at,
+      undefined,
+      true,
+      false,
+      historyRefill,
+    )
+  })
 }
