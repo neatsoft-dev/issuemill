@@ -19,6 +19,7 @@ import { createPostgresAuthStore } from "@spy4x/server/auth/postgres"
 import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { migratedSchema } from "./migrated-schema.ts"
+import { waitForLockWaiters } from "./waits.ts"
 
 /**
  * The operator area's Jobs module against a real Postgres with every migration applied: the
@@ -253,7 +254,7 @@ Deno.test("jobs: two presses of run now on a stopped repeating job start one cha
       first = (await runNow(tx)).id
       // The second press looks for a waiting run while the first's is not committed yet.
       second = db.begin(runNow)
-      await new Promise((resolve) => setTimeout(resolve, 300))
+      await waitForLockWaiters(sql)
     })
 
     expect(await second).toEqual({ outcome: AdminJobActionOutcome.Done, id: first })
@@ -371,7 +372,7 @@ Deno.test("jobs: a second run again while the first is uncommitted waits, then f
       expect(await tx.adminJobs.retry(id, op, null)).toBe(AdminJobActionOutcome.Done)
       // The second press reads the row while the first has not committed yet.
       second = db.begin((other) => other.adminJobs.retry(id, op, null))
-      await new Promise((resolve) => setTimeout(resolve, 300))
+      await waitForLockWaiters(sql)
     })
 
     expect(await second).toBe(AdminJobActionOutcome.NotFound)

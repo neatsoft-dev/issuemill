@@ -91,6 +91,7 @@ async function signedIn(
 
 test.describe("realtime when the app returns", () => {
   test("reconnects and pulls missed changes as soon as the page is shown again", async ({ page, request }) => {
+    await page.clock.install()
     const { cleanup, dropSockets } = await signedIn(
       { page, request },
       "e2e_resume_pull@example.com",
@@ -110,7 +111,7 @@ test.describe("realtime when the app returns", () => {
         data: { id: uuidV7(), name: "Made while away" },
       })
       expect(behindItsBack.status()).toBe(201)
-      await page.waitForTimeout(12_000)
+      await page.clock.runFor(12_000)
       await expect(names.filter({ hasText: "Made while away" })).toHaveCount(0)
 
       await page.context().setOffline(false)
@@ -125,6 +126,7 @@ test.describe("realtime when the app returns", () => {
   })
 
   test("shows no warning after a short trip to the background, but shows a later real drop", async ({ page, request }) => {
+    await page.clock.install()
     const { cleanup, dropSockets } = await signedIn(
       { page, request },
       "e2e_resume_quiet@example.com",
@@ -134,11 +136,18 @@ test.describe("realtime when the app returns", () => {
       await setVisibility(page, "hidden")
       await dropThenGoOffline(page, dropSockets)
 
+      // "Online" also shows during the quiet period, so wait for a frame on a new socket before the
+      // clock moves. Any new socket: the app may close the first one and open another when the page
+      // is shown. Listened for before the network returns, which already reconnects.
+      const reconnected = new Promise<void>((resolve) =>
+        page.on("websocket", (socket) => socket.on("framereceived", () => resolve()))
+      )
       await page.context().setOffline(false)
       await recordStatusTexts(page)
       await setVisibility(page, "visible")
+      await reconnected
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
-      await page.waitForTimeout(2_500) // longer than the quiet period
+      await page.clock.runFor(2_500) // longer than the quiet period
 
       const texts = await statusTexts(page)
       expect(texts.filter((text) => text !== "Online")).toEqual([])
@@ -157,6 +166,7 @@ test.describe("realtime when the app returns", () => {
   })
 
   test("says Reconnecting only when the reconnect takes longer than ten seconds", async ({ page, request }) => {
+    await page.clock.install()
     // Showing the page reconnects it at once when it already knows its socket closed. Refusing every
     // new socket makes the reconnect slow whether the page learns that before or after it is shown.
     let refuseSockets = false
@@ -177,7 +187,7 @@ test.describe("realtime when the app returns", () => {
       // Shown again with the network still up and no new socket: quiet for 10 s, then honest.
       await setVisibility(page, "visible")
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
-      await page.waitForTimeout(9_000)
+      await page.clock.runFor(9_000)
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Reconnecting…", {
         timeout: 3_000,
