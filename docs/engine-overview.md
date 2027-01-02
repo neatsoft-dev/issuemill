@@ -88,8 +88,9 @@ every app language; durations stay English until #539):
    the lead checks the queue every 30 minutes, or offers **Open projects** to enable Automation
    when it is off for every visible project.
 6. **Needs you**, hidden when empty: the open asks ([engine-asks.md](engine-asks.md): the new
-   engine's own GitHub asks, `engine:ask` asks and injection reports, not the old engine's frozen
-   ones) and blocked queue items (a live project's from the new engine's queue, any other's from the
+   engine's own GitHub asks and `engine:ask` asks, not the old engine's frozen ones or injection
+   reports) and blocked queue items (a live project's from the new engine's queue, any other's from
+   the
    old one's, as engine-asks.md says), oldest first, one line
    each with its kind (an outlined badge, or for a blocked item the queue's "Blocked" status mark),
    project, age and "Pushed 14:02", the time of the run's first `ask` push at or after the row's

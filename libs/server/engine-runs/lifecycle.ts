@@ -1150,7 +1150,6 @@ export async function finish(
     await step(ClosingStep.SignInNotice)
     await step(ClosingStep.OverAlert)
     await step(ClosingStep.AlertPush)
-    await step(ClosingStep.InjectionPush)
     await step(ClosingStep.GoodPush)
     askError = stored.askError
     asks.push(...stored.asks.map((ask) => ask.id))
