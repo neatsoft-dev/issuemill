@@ -57,6 +57,8 @@ const PLANNED_JOBS = [
   { job: `integration`, output: `integration` },
   { job: `video`, output: `video` },
 ] as const
+/** Private repositories pay for runner minutes, and Woodpecker already tests their pull requests. */
+const PUBLIC_ONLY = `!github.event.repository.private`
 const UPSTREAM_JOBS = [...REQUIRED_JOBS, ...PLANNED_JOBS.map(({ job }) => job)]
 
 /** Extracts the `path` list from the first pull_request `when` rule of a Woodpecker step. */
@@ -256,8 +258,13 @@ Deno.test(`summary ci job needs every upstream job and gates skipped on needs.ch
   expect(Object.keys(github.jobs)).toEqual([...UPSTREAM_JOBS, `ci`])
   const ciJob = github.jobs.ci
   expect(ciJob.needs).toEqual(UPSTREAM_JOBS)
-  expect(ciJob.if).toBe(`always()`)
+  expect(ciJob.if, `a private repository skips the summary; a public one always runs it`)
+    .toBe(`\${{ always() && ${PUBLIC_ONLY} }}`)
 
+  for (const job of REQUIRED_JOBS) {
+    expect(github.jobs[job].if, `${job} must run on every pull request of a public repository`)
+      .toBe(`\${{ ${PUBLIC_ONLY} }}`)
+  }
   for (const { job, output } of PLANNED_JOBS) {
     expect(github.jobs[job].needs).toBe(`changes`)
     expect(github.jobs[job].if).toBe(`needs.changes.outputs.${output} == 'true'`)

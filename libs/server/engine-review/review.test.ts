@@ -244,7 +244,12 @@ Deno.test(`a review's brief names every gh read its allow list has, and asks wha
   )
   expect(reads).toContain(`gh api repos/acme/seed/milestones`)
   for (const read of reads) expect(brief).toContain(`\`${read}`)
+  expect(brief).toContain(`- These notes win over the brief above whenever the two differ.`)
   expect(brief).toContain(`\`gitleaks stdin --redact <<'EOF'\``)
+  expect(brief).toContain(
+    `Any command these notes do not name is refused: do not try variants of it.`,
+  )
+  expect(brief).not.toContain(`Any other command is refused`)
   expect(brief).toContain(`Could not read:`)
 })
 

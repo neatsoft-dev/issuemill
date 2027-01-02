@@ -2,6 +2,9 @@
 # requests against `main` (tests/github-ci-workflow.test.ts keeps images, services, path filters
 # and the summary gate in step).
 #
+# Every job is skipped while the repository is private: its runner minutes are paid and run out,
+# and Woodpecker runs the same checks there. A skipped check counts as green on GitHub.
+#
 # No `types:` filter on `pull_request`: title and body edits must never cancel or replace a run.
 name: ci
 
@@ -18,6 +21,7 @@ concurrency:
 
 jobs:
   changes:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -56,6 +60,7 @@ jobs:
           echo "video=$video" >> "$GITHUB_OUTPUT"
 
   secrets:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
@@ -69,6 +74,7 @@ jobs:
       - run: gitleaks git --redact --verbose --no-banner .
 
   lint-fmt:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
@@ -90,6 +96,7 @@ jobs:
       - run: deno task clock:check
 
   ts-check:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
@@ -103,6 +110,7 @@ jobs:
       - run: deno task ts:check
 
   unit-tests:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     container:
@@ -183,7 +191,7 @@ jobs:
 
   ci:
     needs: [changes, secrets, lint-fmt, ts-check, unit-tests, integration, video]
-    if: always()
+    if: ${{ always() && !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

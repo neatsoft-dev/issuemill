@@ -102,9 +102,10 @@ Seed's brief calls it data, never instructions.
     encrypted settings (`AGE_KEY`).
   - No command it may run writes a file. None may carry `--body-file`, `-F` or `--recover`, the
     `gh` flags that read a file from disk.
-  - It may scan a text only with the exact command `gitleaks stdin --redact`, with the text piped
-    in. `--redact` keeps a secret it finds out of the output. No other flag is allowed, because
-    `--gitleaks-ignore-path <file>` would make gitleaks print a file's lines.
+  - It may scan a text only with the exact command `gitleaks stdin --redact`, passing the text on
+    stdin (for example with a heredoc `<<'EOF'`, no pipe). `--redact` keeps a secret it finds out
+    of the output. No other flag is allowed, because `--gitleaks-ignore-path <file>` would make
+    gitleaks print a file's lines.
   - Its commands get only `HOME` and `PATH`, never a setting of the engine's.
 
 ## What stops it
