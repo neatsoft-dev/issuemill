@@ -152,7 +152,7 @@ Measured on 2026-12-02.
 | Checks                     | one command; a passing test run prints one line; one file runs alone                                 |
 | CI                         | a green pull request pipeline takes 9 minutes (median of 78), 16 at the 90th percentile              |
 | Large files                | 67 TypeScript files over 800 lines outside the translations, 28 of them not tests                    |
-| Hub files                  | `deno.jsonc` changed in 189 of 644 commits since 2026-10-01; `schema.sql` 89, `apps/api/index.ts` 83 |
+| Hub files                  | `deno.jsonc` changed in 189 of 644 commits since 2026-10-01; the removed schema snapshot 89, `apps/api/index.ts` 83 |
 | API errors                 | one closed body with a code and a sentence (tested) and a request id                                 |
 | Logs                       | the API logger writes JSON lines with the request id; `console` is refused in server code           |
 | Guard tests                | a failure names the rule, its doc and the fix, then the offending list (since 2026-12-08)            |

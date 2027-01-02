@@ -89,7 +89,7 @@ Deno.test("system: reads the last backup the backup service recorded", async () 
   })
 })
 
-/** The `migrations` table as the migration runner makes it, which `schema.sql` shows. */
+/** The `migrations` table as the migration runner makes it. */
 async function createMigrations(sql: postgres.Sql): Promise<void> {
   await sql`
     CREATE TABLE migrations (

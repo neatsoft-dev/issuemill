@@ -31,13 +31,12 @@ deno test --no-prompt --allow-read=. libs/domain/projects tests/dockerfile-base.
 
 ## 2. The table
 
-1. Copy `CREATE TABLE notes` and its indexes from `libs/server/db/schema.sql` into a
+1. Run `deno task db:schema notes` to read `CREATE TABLE notes` and its indexes, then write a
    [new migration](aggregates.md#2-database-libsserverdb) in `libs/server/db/migrations/`, named
    `YYYY_MM_DD_HHMMSS_<words>.sql` by the UTC time you write it. Rename them for projects. Keep both
    author columns nullable with `ON DELETE SET NULL` so a project stays in a surviving group when
    its creator or last editor deletes their account.
-2. Append the same table and indexes to `libs/server/db/schema.sql`.
-3. Restart the stack, which applies the migration:
+2. Restart the stack, which applies the migration:
 
    ```sh
    deno task dev

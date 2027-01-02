@@ -7,7 +7,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { createTestDatabase, dropTestDatabase } from "./test-database.ts"
 
 /**
- * The selected group against a real Postgres built from schema.sql. Needs `DB_HOST`, `DB_USER`,
+ * The selected group against a real Postgres built from the migrations. Needs `DB_HOST`, `DB_USER`,
  * `DB_PASS` and `DB_NAME` (`test:integration:throwaway`); it fails when they are missing.
  */
 
@@ -27,7 +27,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     onnotice: () => {},
   })
   try {
-    await createTestDatabase(admin, schema, "schema.sql")
+    await createTestDatabase(admin, schema)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })

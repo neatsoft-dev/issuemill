@@ -200,6 +200,7 @@ libs/server/db/migrations/2027_01_28_0004_api_token_oauth_client_name.sql
 libs/server/db/migrations/2027_02_08_0001_subscriber_send_recipients.sql
 libs/server/db/migrations/2027_02_08_0003_erase_deleted_push_credentials.sql
 libs/server/db/migrations/2027_02_09_0002_subscriber_send_failures.sql
+libs/server/db/schema.sql
 libs/ui/brand.ts
 tests/backup-and-e2e-scripts.test.ts
 tests/check-types.test.ts
@@ -211,6 +212,7 @@ tests/ci-stage-install.test.ts
 tests/ci-stage-install.ts
 tests/file-size.test.ts
 tests/github-browser-workflow.test.ts
+tests/integration/schema-snapshot.integration.test.ts
 tests/migration-names.test.ts
 tests/nightly-workflows.test.ts
 tests/pre-push-hook-fixture.ts
@@ -219,5 +221,6 @@ tests/pre-push-hook-rules.test.ts
 tests/pre-push-hook-types.test.ts
 tests/reclaim-run-scripts.test.ts
 tests/release-images.test.ts
+tests/restore-access.test.ts
 tests/run-throwaway.test.ts
 tests/woodpecker-when.ts

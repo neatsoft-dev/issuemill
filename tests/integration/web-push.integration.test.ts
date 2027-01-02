@@ -22,7 +22,6 @@ interface CountRow extends postgres.Row {
 
 const MIGRATIONS = "libs/server/db/migrations"
 const PUSH_MIGRATION = "2026_09_30_0001_push_token_one_per_device.sql"
-const SNAPSHOT = "libs/server/db/schema.sql"
 
 type LimitedField = keyof typeof PUSH_SUBSCRIPTION_LIMITS
 const LIMITED_FIELDS = Object.keys(PUSH_SUBSCRIPTION_LIMITS) as LimitedField[]
@@ -94,7 +93,6 @@ Deno.test({
     const connection = buildPostgresOptions(requireDbConnection())
     const admin = postgres({ ...connection, max: 1 })
     const schema = `web_push_test_${uuidV7().replace(/-/g, "")}`
-    const snapshotSchema = `${schema}_snapshot`
     const open = (searchPath = schema) =>
       postgres({
         ...connection,
@@ -299,54 +297,49 @@ Deno.test({
         expect(rows.map((row) => row.bytes)).toEqual([PUSH_SUBSCRIPTION_LIMITS.endpoint * 3])
       })
 
-      await admin`CREATE SCHEMA ${admin(snapshotSchema)}`
-      const snapshotSql = connect(snapshotSchema)
-      await snapshotSql.unsafe(await Deno.readTextFile(SNAPSHOT))
-      const snapshotUser = await insertUser(snapshotSql)
-      const databases = [
-        { name: "the migrated database", client: sql, user: userA },
-        { name: "schema.sql", client: snapshotSql, user: snapshotUser },
-      ]
-      for (const { name, client, user } of databases) {
-        await t.step(`${name} erases the endpoint and keys on unsubscribe`, async () => {
-          const { service } = await serviceOver(client)
+      await t.step(
+        "the migrated database erases the endpoint and keys on unsubscribe",
+        async () => {
+          const { service } = await serviceOver(sql)
           await service.subscribe(
             { endpoint: "https://push.example/remove", keys: KEYS, expirationTime: null },
             "remove",
-            user,
+            userA,
             SESSION,
           )
-          await service.unsubscribe("remove", user)
-          await service.unsubscribe("remove", user)
-          const rows = await client`
-            SELECT endpoint = '' AND auth = '' AND p256dh = '' AS erased
-            FROM user_push_tokens
-            WHERE user_id = ${user} AND device_id = 'remove' AND deleted_at IS NOT NULL`
+          await service.unsubscribe("remove", userA)
+          await service.unsubscribe("remove", userA)
+          const rows = await sql`
+          SELECT endpoint = '' AND auth = '' AND p256dh = '' AS erased
+          FROM user_push_tokens
+          WHERE user_id = ${userA} AND device_id = 'remove' AND deleted_at IS NOT NULL`
           expect([...rows]).toEqual([{ erased: true }])
-        })
-        for (const field of LIMITED_FIELDS) {
-          const limit = PUSH_SUBSCRIPTION_LIMITS[field]
-          await t.step(
-            `${name} holds ${limit} characters in ${field} and refuses ${limit + 1}`,
-            async () => {
-              expect(await holds(client, user, field, limit)).toBe(true)
-              expect(await holds(client, user, field, limit + 1)).toBe(false)
-            },
-          )
-        }
-        await t.step(`${name} holds a 100-character device name and refuses 101`, async () => {
+        },
+      )
+      for (const field of LIMITED_FIELDS) {
+        const limit = PUSH_SUBSCRIPTION_LIMITS[field]
+        await t.step(
+          `the migrated database holds ${limit} characters in ${field} and refuses ${limit + 1}`,
+          async () => {
+            expect(await holds(sql, userA, field, limit)).toBe(true)
+            expect(await holds(sql, userA, field, limit + 1)).toBe(false)
+          },
+        )
+      }
+      await t.step(
+        "the migrated database holds a 100-character device name and refuses 101",
+        async () => {
           const named = (length: number) =>
-            client`
+            sql`
               INSERT INTO user_push_tokens (user_id, device_id, endpoint, auth, p256dh, device_name)
-              VALUES (${user}, ${`name-${length}`}, ${"https://push.example/name"}, ${KEYS.auth},
+              VALUES (${userA}, ${`name-${length}`}, ${"https://push.example/name"}, ${KEYS.auth},
                 ${KEYS.p256dh}, ${"n".repeat(length)})`
           await named(100)
           await expect(named(101)).rejects.toThrow(/device_name/)
-        })
-      }
+        },
+      )
     } finally {
       try {
-        await admin`DROP SCHEMA IF EXISTS ${admin(snapshotSchema)} CASCADE`
         await admin`DROP SCHEMA IF EXISTS ${admin(schema)} CASCADE`
       } finally {
         for (const client of opened) await client.end()

@@ -18,7 +18,7 @@ import { insertUser, withSchema } from "./group-team.ts"
 
 /**
  * The image a person attaches to a chat question (docs/engine-runs.md, "Chat questions") on a real
- * Postgres built from schema.sql: who reads and deletes it, the cap on waiting images and its lock,
+ * Postgres built from the migrations: who reads and deletes it, the cap on waiting images and its lock,
  * the expiry sweep, and the cascade when a person is deleted. Needs `DB_HOST`, `DB_USER`, `DB_PASS`
  * and `DB_NAME` (recipe in docs/handoff.md); it fails when they are missing rather than skipping.
  */
