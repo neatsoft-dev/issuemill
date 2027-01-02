@@ -65,7 +65,9 @@ export function githubOutage(deps: {
       const learned = kept?.guessed && seen.usedUp && !seen.guessed
       // A used-up allowance ends at its own reset, not at a low mark's.
       const own = learned || (seen.usedUp && !kept?.usedUp)
-      if (!kept || own || reset > kept.reset) {
+      // A low mark must not stretch a guessed outage to its own reset.
+      const later = reset > (kept?.reset ?? 0) && (seen.usedUp || !kept?.guessed)
+      if (!kept || own || later) {
         await save({
           reset: own ? reset : Math.max(reset, kept?.reset ?? 0),
           usedUp: seen.usedUp || (kept?.usedUp ?? false),

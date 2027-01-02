@@ -161,7 +161,7 @@ function wired() {
       time.tick(60_000)
     }
   }
-  return { allowance, pushes, minutes }
+  return { allowance, pushes, poll, minutes }
 }
 
 Deno.test(`a long outage without headers tells the owner once and names no time`, async () => {
@@ -210,4 +210,18 @@ Deno.test(`a reset from headers sooner than the guessed row's end still gets the
   expect(pushes.map(({ title }) => title)).toEqual([
     `Engine: GitHub requests used up until ${until}`,
   ])
+})
+
+Deno.test(`a low allowance before refusals without headers does not delay the notice`, async () => {
+  using time = new FakeTime(START)
+  const { allowance, pushes, poll, minutes } = wired()
+  allowance.saw(
+    new Headers({ "x-ratelimit-remaining": `500`, "x-ratelimit-reset": `${RESET / 1000}` }),
+  )
+  for (let minute = 0; minute < 8; minute++) {
+    await minutes(time, 1, true)
+    // A pause can be over at a poll that comes before the next refusal.
+    await poll()
+  }
+  expect(pushes.map(({ title }) => title)).toEqual([`Engine: GitHub requests used up`])
 })
