@@ -238,6 +238,33 @@ export { dryTick, STALE_NOTE, START_CAP, tick, type TickDeps, type TickResult } 
 export { hostTickOutage } from "./tick-outage.ts"
 export { hostTroubleDeps, type PushMarks, sqlMarks } from "./trouble-pushes.ts"
 export {
+  landOnTrunk,
+  MAX_LAND_ATTEMPTS,
+  parseTrunkLandArgs,
+  TRUNK_CHECK_MS,
+  trunkLandCli,
+  type TrunkLandCliOutcome,
+  type TrunkLandDeps,
+  type TrunkLandInput,
+  type TrunkLandResult,
+} from "./trunk-land.ts"
+export {
+  COMMIT_SHA,
+  findActiveLanding,
+  formatLandingMessage,
+  type LandingMessageInput,
+  readTrunkLandings,
+  TRUNK_BRANCH_TRAILER,
+  TRUNK_ISSUE_TRAILER,
+  TRUNK_REFS_ONLY_TRAILER,
+  TRUNK_REVERTS_TRAILER,
+  TRUNK_REVIEWED_TRAILER,
+  type TrunkCommit,
+  type TrunkLanding,
+  type TrunkLandingsResult,
+  validateCommitTitle,
+} from "./trunk-landings.ts"
+export {
   type AccountExec,
   accountsRecorder,
   saveAccounts,

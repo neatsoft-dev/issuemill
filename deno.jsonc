@@ -292,6 +292,10 @@
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -W=/tmp --allow-run=gh,gitleaks ./infra/scripts/engine-agent-run.ts",
       "description": "What a lead of the new engine calls agent-run: note <text>, link <owner/repo#n> --blocked-by <owner/repo#n>, push [--urgent] <title> <body>, lesson <args> (docs/engine-runs.md)"
     },
+    "engine:land": {
+      "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -N=$DB_HOST:$DB_PORT -R=/tmp,$HOME/.local/state/issuemill/pins -W=/tmp,$HOME/.local/state/issuemill/pins --allow-run=gh,git,timeout,gitleaks ./infra/scripts/engine-land.ts",
+      "description": "Lands a reviewed branch onto a project's trunk branch as one squashed commit with Issuemill-* trailers after scanning for secrets and running the project's trunk_check (docs/queue-trunk.md)"
+    },
     "engine:experiment": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -R=$(test -n \"$TMPDIR\" && echo $TMPDIR || echo /tmp) -W=$(test -n \"$TMPDIR\" && echo $TMPDIR || echo /tmp) --allow-run=git,gh,gitleaks,$(test -n \"$PR_IS_MINE_SH\" && echo $PR_IS_MINE_SH || echo $HOME/sync/code/dotfiles/tools/pr-is-mine.sh) ./infra/scripts/engine-experiment.ts",
       "description": "Lands one row that passes gitleaks in the background lead's experiment log in the memory checkout's repository (ENGINE_MEMORY_DIR) by pull request, from a temporary worktree of origin/main on the PR's branch, proven by pr-is-mine.sh (PR_IS_MINE_SH) before the merge; exits 1 with not logged: <reason> (docs/engine-lessons.md)"
