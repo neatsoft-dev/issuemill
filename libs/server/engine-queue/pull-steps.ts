@@ -166,6 +166,7 @@ class Notes {
   staleTip = false
   needsBase = false
   redBase: boolean | null = null
+  heldForMain?: boolean
   issues: Issues | null = null
   lead: LeadState | null = null
   acts = new Set<RedAct>()
