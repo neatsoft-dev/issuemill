@@ -33,23 +33,24 @@ Deno.test(`the registry survives mirror removal without changing local limits, a
     await sql`DELETE FROM engine_project_limits`
     await sql`INSERT INTO engine_projects VALUES ('stale', 'acme/stale', now(), 0)`
     await sql`INSERT INTO engine_project_limits VALUES ('stale', 1, now())`
+    // The duplicate name keeps the local repo and its (empty) position, not the mirror's 3.
+    expect(await sql`SELECT repo, position FROM projects_added WHERE name = 'local'`).toEqual([
+      { repo: `other/local`, position: null },
+    ])
+    expect(await sql`SELECT * FROM project_accounts`).toEqual(accounts)
+    expect(await sql`SELECT * FROM queue_projects ORDER BY project`).toEqual(queue)
+    expect(await sql`SELECT reason FROM project_stops WHERE project = 'old'`).toEqual([
+      { reason: `stop` },
+    ])
+    await applyMigrations(sql, migrationNames().filter((name) => name > migration[0]))
     expect(await checkProject(sql, `stale`)).toBe(`no_checkout`)
     expect(await readOwnProjects(sql)).toEqual([
       { name: `second`, repo: `acme/second`, leads: 0 },
       { name: `old`, repo: `acme/old`, leads: 3 },
       { name: `local`, repo: `other/local`, leads: 0 },
     ])
-    // The duplicate name keeps the local repo and its (empty) position, not the mirror's 3.
-    expect(await sql`SELECT repo, position FROM projects_added WHERE name = 'local'`).toEqual([
-      { repo: `other/local`, position: null },
-    ])
     expect(await checkProject(sql, `old`)).toBe(`exists`)
     expect(await readProjectNames(sql)).toEqual([`history`, `local`, `old`, `second`])
     expect(await registeredProjects(sql)).toEqual(new Set([`old`, `second`, `local`, `shadow`]))
-    expect(await sql`SELECT * FROM project_accounts`).toEqual(accounts)
-    expect(await sql`SELECT * FROM queue_projects ORDER BY project`).toEqual(queue)
-    expect(await sql`SELECT reason FROM project_stops WHERE project = 'old'`).toEqual([
-      { reason: `stop` },
-    ])
   }, migrationNames().filter((name) => name < migration[0]))
 })
