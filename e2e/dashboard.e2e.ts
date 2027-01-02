@@ -392,14 +392,14 @@ test.describe("the operator's Now", () => {
       const shortId = await addSeedRun(request, {
         project: `s`,
         activity: `e2e`,
-        issue: `spy4x/s#${issueNumber++}`,
+        issue: `acme/s#${issueNumber++}`,
         title: `Short ${tag}`,
         costMicros: 420_000,
       })
       const longId = await addSeedRun(request, {
         project: `very-long-repository-name-that-overflows`,
         activity: `e2e`,
-        issue: `spy4x/very-long-repository-name-that-overflows#${issueNumber++}`,
+        issue: `acme/very-long-repository-name-that-overflows#${issueNumber++}`,
         title: `Long ${tag}`,
         costMicros: 12_340_000,
       })

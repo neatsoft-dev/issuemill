@@ -32,7 +32,7 @@ export const RUNNING_GRID_NO_PROJECT =
   `grid grid-cols-[max-content_1fr_max-content] gap-x-2 sm:grid-cols-[max-content_minmax(0,1fr)_max-content_max-content] sm:gap-x-3`
 
 const RUNNING_ROW =
-  `col-span-full grid grid-cols-subgrid items-center gap-y-1 px-4 py-3 sm:px-6 sm:py-1.5 min-h-14 sm:min-h-9 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus hover:bg-hover`
+  `col-span-full grid grid-cols-subgrid items-center gap-y-1 px-4 py-3 sm:px-6 sm:py-1 min-h-14 sm:min-h-9 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus hover:bg-hover`
 
 const MINUTE = 60 * 1000
 
@@ -96,7 +96,7 @@ function NoteLine(
     setTick(Date.now())
     const timer = setInterval(() => setTick(Date.now()), MINUTE)
     return () => clearInterval(timer)
-  }, [live])
+  }, [live, noteAt])
   const parsed = Date.parse(noteAt)
   const parts = !live || Number.isNaN(parsed)
     ? t.parts(`Now.noteAt`, { time: dayAwareTime(format, noteAt, new Date(now)), note })
