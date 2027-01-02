@@ -23,6 +23,7 @@ import {
   setProjectStop,
   setWorkstationCpu,
 } from "@server/engine-settings/+lib.ts"
+import { answerWeeklyIdea, undoWeeklyIdea } from "@server/engine-weekly/answers.ts"
 import type { EngineHandlerDependencies } from "../features/engine/handlers.ts"
 import { sql } from "../services/db.ts"
 
@@ -34,6 +35,8 @@ import { sql } from "../services/db.ts"
 export const engineDependencies: EngineHandlerDependencies = {
   addProject: (name, account, actor, scope) => addProject(sql, name, account, actor, scope),
   answer: (input, actor, scope) => answerRow(sql, input, actor, scope),
+  answerWeeklyIdea: (id, decision, actor, scope, at) =>
+    answerWeeklyIdea(sql, id, decision, actor, scope, at),
   messageRun: (id, text, actor, scope, at) => sendMessage(sql, id, text, actor, scope, at),
   projectGroupOf: async (name) => (await readProjectGroups(sql)).get(name)?.group.id ?? null,
   requestTestPush: (actor, at) => requestTestPush(sql, actor, at),
@@ -67,4 +70,5 @@ export const engineDependencies: EngineHandlerDependencies = {
   setWorkstationCpu: (value, expected, actor) => setWorkstationCpu(sql, value, expected, actor),
   stopRun: (id, now, actor, scope, at) => askStop(sql, id, now, actor, scope, at),
   undoAnswer: (id, actor, scope) => undoAnswer(sql, id, actor, scope),
+  undoWeeklyIdea: (id, actor, scope) => undoWeeklyIdea(sql, id, actor, scope),
 }

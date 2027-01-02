@@ -233,6 +233,28 @@ describe(`the dock's header`, () => {
     await press(`k`, question()!)
     expect(question()!.textContent).toBe(`First`)
   })
+
+  for (
+    const [single, keys, shown] of [
+      [true, [`J Alt+ArrowDown`, `K Alt+ArrowUp`], [`J or Alt+↓`, `K or Alt+↑`]],
+      [false, [`Alt+ArrowDown`, `Alt+ArrowUp`], [`Alt+↓`, `Alt+↑`]],
+    ] as const
+  ) {
+    it(`names Next's and Previous's keys in a tooltip, not in the button, single keys ${single ? `on` : `off`}`, async () => {
+      await mount({ rows: [ask({ title: `First` }), ask({ title: `Second` })], singleKeys: single })
+      for (const [index, name] of [`next`, `previous`].entries()) {
+        const button = one(`decision-dock-${name}`)!
+        const label = name === `next` ? `Next` : `Previous`
+        expect(button.getAttribute(`aria-label`)).toBe(label)
+        expect(button.getAttribute(`aria-keyshortcuts`)).toBe(keys[index])
+        expect(button.textContent).toBe(``)
+        expect(button.hasAttribute(`title`)).toBe(false)
+        const tip = document.getElementById(button.getAttribute(`aria-describedby`)!)!
+        expect(tip.getAttribute(`role`)).toBe(`tooltip`)
+        expect(tip.textContent).toBe(`${label} (${shown[index]})`)
+      }
+    })
+  }
 })
 
 describe(`the kind filter and wrapping`, () => {

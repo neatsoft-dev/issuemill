@@ -10,7 +10,7 @@ own Linux machine, and a realtime panel shows what runs, what waits on you and w
 person signs in: sign-up is closed by `SIGN_UP=invite` ([docs/homelab.md](docs/homelab.md#the-operator)). The old instance in [spy4x/ringmaster-prototype](https://github.com/spy4x/ringmaster-prototype) is
 off: this instance's engine starts the runs.
 
-The SPA shows Issuemill's pages only (Now, Projects, Runs, Spend, Limits, Chat, All groups, Priorities and the daily digests). Seed's groups pages open from the
+The SPA shows Issuemill's pages only (Now, Projects, Runs, Spend, Limits, Chat, All groups, Priorities, the daily digests and the weekly messages). Seed's groups pages open from the
 group picker's links only, so the owner can list, create and edit groups. Seed's notes, tags,
 invitations, guest accounts, newsletter, billing and benchmark keep their code, routes, API and
 tests, without a rail entry, palette command or link ([docs/design/ui-layout.md](docs/design/ui-layout.md)).

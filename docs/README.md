@@ -71,7 +71,7 @@ Pick the guide that fits. New here? Start with [Get started](get-started.md). Th
 - [Engine report](engine-report.md): the daily report from the mirror's tables, printed, stored and
   pushed each morning, and `engine:report`.
 - [Weekly message](weekly-message.md): the Monday notice of what shipped and up to ten ideas to
-  approve, how the ideas are picked, and `engine:weekly`.
+  approve, how the ideas are picked, its pages and answers, and `engine:weekly`.
 - [Engine asks](engine-asks.md): what waits on the owner, from an ended run's answer and
   `engine:ask`, and the push a new decision sends.
 - [Engine lessons](engine-lessons.md): lessons from `engine:lesson` and a run's denied commands,

@@ -756,8 +756,7 @@ opened stays open until a pull request closes it.
 
 A systemd user timer sends the [weekly message](weekly-message.md) every Monday at 09:30 local
 time: what shipped last week and up to ten ideas to approve. It pushes one notice, which links to
-the message's page in the app, so enable the timer once the app has that page
-([#3462](https://github.com/spy4x/issuemill/issues/3462)). It needs `gh` signed in
+the message's page in the app ([the pages](weekly-message.md#the-pages)). It needs `gh` signed in
 ([GitHub sign-in after a reboot](#github-sign-in-after-a-reboot)). The unit allows a run 15
 minutes.
 

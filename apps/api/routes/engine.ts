@@ -38,6 +38,9 @@ import {
   SPEND_RANGE_DAYS_MAX,
   SpendQuery,
   spendRange,
+  WeeklyListQuery,
+  type WeeklyMessageList,
+  type WeeklyMessagePage,
 } from "@domain/engine"
 import { canOpenAdmin, canSteerEngine, type Language, type UserRole } from "@domain/identity"
 import type { RunListCursor } from "@server/engine-overview/run-list-cursor.ts"
@@ -87,6 +90,13 @@ export const DIGEST_NOT_FOUND = `Digest not found`
 
 /** The answer to a digest list query whose `before` is no UUID or names no digest. */
 export const DIGESTS_QUERY_INVALID = `Ask for digests before the id of a digest that exists.`
+
+/** The answer to a weekly message's id that is no UUID, or that names no message. */
+export const WEEKLY_NOT_FOUND = `Weekly message not found`
+
+/** The answer to a weekly list query whose `before` is no UUID or names no message. */
+export const WEEKLY_QUERY_INVALID =
+  `Ask for weekly messages before the id of a message that exists.`
 
 /** The answer to a chat id that is no UUID, or that names no chat. */
 export const CHAT_NOT_FOUND = ENGINE_ERROR_MESSAGES.CHAT_NOT_FOUND
@@ -226,6 +236,13 @@ export interface EngineRouteDependencies {
    * does not see every group.
    */
   digest(id: string, viewer: EngineViewer): Promise<DigestPage | null>
+  /**
+   * Reads one page of the weekly messages, newest first, after the message `before` (`null`: from
+   * the newest), as {@link digests} does (docs/weekly-message.md, "Who may read and answer").
+   */
+  weeklyList(before: string | null, viewer: EngineViewer): Promise<WeeklyMessageList | null>
+  /** Reads one weekly message with its neighbours, as {@link digest} does. */
+  weekly(id: string, viewer: EngineViewer): Promise<WeeklyMessagePage | null>
   now?: () => Date
 }
 
@@ -319,6 +336,12 @@ export interface EngineRouteDependencies {
  *   read, and so does a digest that does not exist or that the viewer may not read. The text is
  *   agent text that never went through the push's secret scan: these two paths are the only ones
  *   that answer it.
+ * - `GET /weekly?before=<id>` answers a {@link WeeklyMessageList}: 30 stored weekly messages, newest
+ *   first, each with its counts only, and `next`, as `/digests` pages and for the same viewers. A
+ *   `before` that is no UUID or names no message is 400 `WEEKLY_QUERY_INVALID`.
+ * - `GET /weekly/:id` answers the {@link WeeklyMessagePage}: what shipped, the ideas with their
+ *   answers, and the neighbours. An id that is no UUID answers 404 `WEEKLY_NOT_FOUND` without a
+ *   read, and so does a message that does not exist or that the viewer may not read.
  *
  * A failed read is the API's 500.
  */
@@ -450,6 +473,20 @@ export function createEngineRoute(dependencies: EngineRouteDependencies): Hono<A
       const id = runId(c.req.param(`id`))
       const digest = id === null ? null : await dependencies.digest(id, viewerOf(c))
       return digest ? c.json(digest) : errorResponse(c, `not_found`, { message: DIGEST_NOT_FOUND })
+    })
+    .get(`/weekly`, async (c) => {
+      const query = WeeklyListQuery(c.req.query())
+      const list = query instanceof type.errors
+        ? null
+        : await dependencies.weeklyList(query.before ?? null, viewerOf(c))
+      return list
+        ? c.json(list)
+        : errorResponse(c, `bad_request`, { message: WEEKLY_QUERY_INVALID })
+    })
+    .get(`/weekly/:id`, async (c) => {
+      const id = runId(c.req.param(`id`))
+      const page = id === null ? null : await dependencies.weekly(id, viewerOf(c))
+      return page ? c.json(page) : errorResponse(c, `not_found`, { message: WEEKLY_NOT_FOUND })
     })
     .get(`/chats`, async (c) => {
       const query = ChatsQuery(c.req.query())
