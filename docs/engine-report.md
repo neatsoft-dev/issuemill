@@ -58,13 +58,15 @@ whose module doc lists the exceptions.
 ```sh
 deno task engine:report
 deno task engine:report --since 6h
+deno task engine:report --date 2026-12-15 --store
 deno task engine:report --store
 ```
 
-| Flag                 | What it does                                             | Default   |
-| -------------------- | -------------------------------------------------------- | --------- |
-| `--since <duration>` | The window, ending now: `90`, `90s`, `30m`, `2h` or `1d` | see below |
-| `--store`            | Stores the report as a `digests` row                     | off       |
+| Flag                  | What it does                                                                              | Default   |
+| --------------------- | ----------------------------------------------------------------------------------------- | --------- |
+| `--since <duration>`  | The window, ending now: `90`, `90s`, `30m`, `2h` or `1d`                                  | see below |
+| `--date <YYYY-MM-DD>` | Regenerates structured `daily_digests` calendar-day records for that date (with `--store`) | off       |
+| `--store`             | Stores the report as a `digests` row (no AI summary) and upserts `daily_digests` records  | off       |
 
 Without `--since`, a `--store` run's window starts where the last stored report ended (the newest
 `at` in `digests`), however long ago, so the report after a failed one covers its hours too. With
@@ -227,27 +229,11 @@ the report's own line.
 
 ## The summary
 
-Before it stores the digest, a `--store` run asks a cheap model for three to five plain sentences:
-what was merged and spent, every listed item waiting on the owner by its issue (or exactly "Nothing
-waits on you."), the failures and blocked items, and the biggest bottleneck. The model reads the
-digest's facts without the run list, each list capped at 10 items
-(5 for lessons and slow steps) with a count
-of the rest, and each agent text cut to 300 characters (`libs/server/engine-report/summary.ts`).
-What waits on the owner is listed with agents' questions first, then blocked issues, other asks and
-his own GitHub chores, the oldest first in each.
-
-The call is a read run named `digest-summary` on Haiku, started through the run lifecycle as the
-retro is, so it shows on the Runs page with its cost. Its own page opens only for those who may read
-the digest ([Who may open a run](engine-run-page.md#who-may-open-a-run)).
-It gets no tools at all (`--tools ""`), not
-even the read tools, so text injected into the facts cannot make it read a file from the engine's
-checkout into the stored summary. It has a 90-second deadline and $0.25 budget,
-and the report waits at most 2 minutes for it. A run that cannot start, ends other than done, still
-runs after the wait, names an issue the facts do not, says in any words that nothing waits while
-something does, or leaves out the issue of a listed item waiting on the owner or of a listed failed
-run gives no summary: the digest is stored without one, and standard error says
-`digest summary skipped: <why>`. A summary is cut at a sentence end to 1200 characters, and an
-issue named only past the cut counts as left out.
+`engine:report --store` no longer calls an AI model to write a summary: legacy `digests` rows are
+stored with `summary = NULL`, and group-scoped calendar-day records are computed deterministically
+into `daily_digests` (catching up missed dates through yesterday, and rerunning yesterday
+idempotently). Historical `digest-summary` rows remain readable for those who may read the digest
+([Who may open a run](engine-run-page.md#who-may-open-a-run)).
 
 ## The push
 

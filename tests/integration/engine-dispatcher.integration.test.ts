@@ -3,7 +3,7 @@ import { expect } from "@std/expect"
 import { FakeTime } from "@std/testing/time"
 import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
-import { limitHold, Provider, REPO, RunMode } from "@domain/engine"
+import { limitHold, Provider, REPO, RunMode, RunPlace } from "@domain/engine"
 import { UserRole } from "@domain/identity"
 import {
   accountHeld,
@@ -4445,6 +4445,40 @@ for (const family of [`parked`, `one-time`]) {
         await reconcileLaunches()
         const [run] = await sql`SELECT status FROM runs WHERE id = ${id}`
         expect(run.status).toBe(RunStatus.Running)
+        const pending = await sql`
+          SELECT pending_run_id FROM tick_parked_events WHERE pending_run_id IS NOT NULL
+          UNION ALL SELECT pending_run_id FROM recovery_claims WHERE pending_run_id IS NOT NULL`
+        expect(pending).toEqual(dispatched ? [] : [{ pending_run_id: id }])
+      })
+    })
+  }
+
+  for (const dispatched of [false, true]) {
+    const name = dispatched
+      ? `settles a cloud ${family} launch that has a start event`
+      : `leaves a cloud ${family} launch pending with no start event`
+    Deno.test(`reconcile ${name}`, async () => {
+      await withSchema(async (sql) => {
+        const runner = fakeRunner()
+        const asked: string[] = []
+        const origStatus = runner.status
+        runner.status = (id) => {
+          asked.push(id)
+          return origStatus(id)
+        }
+        const { launchClaim, reconcileLaunches } = launchClaims(sql, sql, runner)
+        const target = family === `parked` ? { parked: uuidV7() } : { key: uuidV7() }
+        const id = uuidV7()
+        await launchClaim(target, id, NOW, async () => {
+          await runRow(sql, id, RunStatus.Running)
+          await sql`UPDATE runs SET place = ${RunPlace.Cloud} WHERE id = ${id}`
+          if (dispatched) await addEvent(sql, id, RunEventKind.Start, `lead`, NOW)
+          return undefined
+        })
+        await reconcileLaunches()
+        const [run] = await sql`SELECT status FROM runs WHERE id = ${id}`
+        expect(run.status).toBe(RunStatus.Running)
+        expect(asked).toEqual([])
         const pending = await sql`
           SELECT pending_run_id FROM tick_parked_events WHERE pending_run_id IS NOT NULL
           UNION ALL SELECT pending_run_id FROM recovery_claims WHERE pending_run_id IS NOT NULL`

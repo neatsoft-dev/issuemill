@@ -17,7 +17,7 @@ import {
   type EngineChatList,
 } from "@domain/engine"
 import { RealtimeRequestError } from "@spy4x/realtime"
-import { ReadRefused } from "@spy4x/realtime/read-cache"
+import { createReadLifetime, ReadRefused } from "@spy4x/realtime/read-cache"
 import { callCommand, type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
 import { createDataAge } from "./data-age.ts"
@@ -209,16 +209,14 @@ export function createEngineChatStore(
   /** Counts sign-outs: what was started before the last one changes nothing. */
   let session = 0
   let target: ChatTarget | null = null
-  let opened = 0
-  const isOpen = () => opened > 0
-  let reads = 0
+  const lifetime = createReadLifetime()
+  const isOpen = () => lifetime.isOpen
 
   async function refresh(): Promise<void> {
     const open = target
     if (!isOpen() || open === null) return
-    const read = ++reads
+    const current = lifetime.begin()
     const startedAt = Date.now()
-    const current = () => read === reads && opened > 0 && target === open
     refreshing.value = true
     try {
       if (`chat` in open) {
@@ -322,7 +320,7 @@ export function createEngineChatStore(
         keep(retryErrors, left, null)
       }
       // Another page: drop what the last one showed, so it never stands in for this one.
-      reads++
+      lifetime.invalidate()
       refreshing.value = false
       chat.value = null
       list.value = null
@@ -335,14 +333,9 @@ export function createEngineChatStore(
       current.value = key
     }
     unseen = false
-    opened++
+    const close = lifetime.open()
     void refresh()
-    let closed = false
-    return () => {
-      if (closed) return
-      closed = true
-      opened--
-    }
+    return close
   }
 
   /**
@@ -353,7 +346,7 @@ export function createEngineChatStore(
     const open = target
     if (open === null || !(`chat` in open)) return
     const result = await dependencies.readChats(null)
-    if (opened === 0 || target !== open) return
+    if (!isOpen() || target !== open) return
     if (result.ok) list.value = result.list
     else error.value = result.error
   }
@@ -523,7 +516,7 @@ export function createEngineChatStore(
     image.value = null
     imageError.value = null
     draft.value = ``
-    reads++
+    lifetime.invalidate()
     refreshing.value = false
     target = null
     chat.value = null

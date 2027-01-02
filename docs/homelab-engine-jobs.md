@@ -28,7 +28,8 @@ each question the owner asks; the dispatcher starts runs only for a project off 
 - `/usr/bin/cat`, which the dispatcher runs to read the CPU pressure;
 - `claude-as` and `claude` in `~/.local/bin`, for the lead runs the
   dispatcher starts, its usage reading, the
-  retro run and the review runs.
+  retro run and the review runs;
+- Bun 1.5.0 in `~/.bun/bin` (checked with `bun --version`), for Bun repositories.
 
 Each job's units sit next to the mirror's in `infra/systemd/`. `deno task deploy` reloads the
 linked units, restarts the dispatcher and the chat starter when each runs, and starts either one
