@@ -537,6 +537,32 @@ Deno.test(`closes names what a pull request closes, nothing for an issue, and th
   await expect(github.closes(`acme/seed#2`)).rejects.toThrow(`failed`)
 })
 
+Deno.test(`closes asks about a known issue once, in any letter case`, async () => {
+  const { fake, github } = setup()
+  fake.views.set(`Acme/seed#1`, fake.view(issue(1)))
+  expect(await github.closes(`Acme/seed#1`)).toEqual([])
+  expect(await github.closes(`acme/SEED#1`)).toEqual([])
+  expect(fake.calls).toHaveLength(1)
+})
+
+Deno.test(`closes reads a pull request's closing references every time`, async () => {
+  const { fake, github } = setup()
+  const owner = { login: `acme` }
+  const closed = (number: number) => [{ number, repository: { name: `seed`, owner } }]
+  fake.closing.set(`acme/seed#2`, closed(1))
+  expect(await github.closes(`acme/seed#2`)).toEqual([`acme/seed#1`])
+  fake.closing.set(`acme/seed#2`, closed(3))
+  expect(await github.closes(`acme/seed#2`)).toEqual([`acme/seed#3`])
+})
+
+Deno.test(`closes does not remember a failed read`, async () => {
+  const { fake, github } = setup()
+  await expect(github.closes(`acme/seed#1`)).rejects.toThrow(`gh issue view failed`)
+  fake.views.set(`acme/seed#1`, fake.view(issue(1)))
+  expect(await github.closes(`acme/seed#1`)).toEqual([])
+  expect(fake.calls).toHaveLength(2)
+})
+
 Deno.test(`issueState reads open or closed, calls a 404 or 410 gone, and throws on another failure`, async () => {
   const { fake, github } = setup()
   const rest = (number: number, state: string) =>

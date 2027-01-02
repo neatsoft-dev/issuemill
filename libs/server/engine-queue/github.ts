@@ -1704,6 +1704,9 @@ class GraphQLLimit extends DiagnosticError {}
 /** The {@link GitHub.overlaps} answers one client keeps before it starts over. */
 export const MAX_OVERLAPS = 500
 
+/** The refs one client remembers as issues before it starts over. */
+const MAX_KNOWN_ISSUES = 500
+
 /**
  * {@link GitHub} over `gh`, with a shared reset time for calls using the same account. `rest` is the
  * account's REST allowance, which `githubHttp` keeps from the answers' headers.
@@ -1715,6 +1718,8 @@ export function ghCli(
   rest = restAllowance(),
 ): GitHub {
   const overlapping = new Map<string, Promise<boolean>>()
+  // A number never turns from an issue into a pull request.
+  const issues = new Set<string>()
   let retryAt = 0
   let probe: Promise<void> | undefined
   const restCall = pausedRest(execute, rest)
@@ -2249,10 +2254,16 @@ export function ghCli(
       }),
     async closes(ref) {
       const [repo, n] = parts(ref)
+      const key = ref.toLowerCase()
+      if (issues.has(key)) return []
       // `gh pr view` fails on an issue's number, so the URL tells the kind first: `gh issue view`
       // answers for both.
       const { url } = await gh(view(ref, `url`), IssueUrl)
-      if (!url.includes(`/pull/`)) return []
+      if (!url.includes(`/pull/`)) {
+        if (issues.size >= MAX_KNOWN_ISSUES) issues.clear()
+        issues.add(key)
+        return []
+      }
       const pr = await gh(
         [`pr`, `view`, n, `-R`, repo, `--json`, `closingIssuesReferences`],
         Closing,
