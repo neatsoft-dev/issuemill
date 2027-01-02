@@ -1900,6 +1900,111 @@ Deno.test(`main gives duplicate fact names distinct output filenames even with d
   expect(saved).toEqual([`dup.log`, `dup-2.log`])
 })
 
+Deno.test(`main avoids filename collisions between duplicate names and suffixed names`, async () => {
+  const saved: string[] = []
+  const w = world({
+    facts: `a: echo one\na: echo two\na-2: echo three`,
+    facts_out: {
+      [`echo one`]: ran(`one`),
+      [`echo two`]: ran(`two`),
+      [`echo three`]: ran(`three`),
+    },
+  })
+  w.deps.saveOutput = (fileName) => {
+    saved.push(fileName)
+    return Promise.resolve(`/tmp/notes/facts-output/${fileName}`)
+  }
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(saved).toHaveLength(3)
+  expect(new Set(saved).size).toBe(3)
+  expect(saved).toEqual([`a.log`, `a-2.log`, `a-2-2.log`])
+})
+
+Deno.test(`killed and did-not-start facts in runFact keep 40-line long form`, async () => {
+  const output = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join(`\n`) + `\n`
+  const [fact] = parseFacts(`check: grep -c x a.ts`)
+
+  const killed = world({
+    facts_out: {
+      [`grep -c x a.ts`]: {
+        success: false,
+        code: 137,
+        signal: `SIGKILL`,
+        stdout: output,
+        stderr: ``,
+      },
+    },
+  })
+  const killedRes = await runFact(fact, TREE, killed.deps)
+  expect(killedRes.status).toBe(`killed by SIGKILL`)
+  expect(killedRes.output).toContain(
+    `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n`,
+  )
+  expect(killedRes.output).toContain(`line 11\n`)
+  expect(killedRes.output).toContain(`line 50`)
+
+  const notStarted = world({
+    facts_out: {
+      [`grep -c x a.ts`]: {
+        success: false,
+        code: 127,
+        error: `ENOENT`,
+        stdout: output,
+        stderr: ``,
+      },
+    },
+  })
+  const notStartedRes = await runFact(fact, TREE, notStarted.deps)
+  expect(notStartedRes.status).toBe(`did not start: ENOENT`)
+  expect(notStartedRes.output).toContain(
+    `… cut to the last ${MAX_LINES} lines or ${MAX_CHARS} characters\n`,
+  )
+  expect(notStartedRes.output).toContain(`line 11\n`)
+  expect(notStartedRes.output).toContain(`line 50`)
+})
+
+Deno.test(`main succeeds without a saved-path log line when saveOutput returns null or rejects`, async () => {
+  for (const mode of [`null`, `reject`] as const) {
+    const logs: string[] = []
+    const w = world({
+      facts: `unit: ${unit}`,
+      body: `## Checks\n- passed (at ${SHORT}) (fact: unit)`,
+      facts_out: { [unit]: ran(`ok | 1 passed\n`) },
+    })
+    w.deps.saveOutput = () =>
+      mode === `null` ? Promise.resolve(null) : Promise.reject(new Error(`disk full`))
+    w.deps.log = (line) => logs.push(line)
+    expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+    expect(w.written).toHaveLength(1)
+    expect(logs.some((line) => line.includes(`full output at`))).toBe(false)
+  }
+})
+
+Deno.test(`stderr-only passed output is shortened and saved, while silent deno check skips saveOutput`, async () => {
+  const stderr = Array.from({ length: 10 }, (_, i) => `warn ${i + 1}`).join(`\n`) + `\n`
+  const saved: { fileName: string; text: string }[] = []
+  const w = world({
+    facts: `warn: grep -c x a.ts\ntypes: deno check a.ts`,
+    body: `## Checks\n- passed (at ${SHORT}) (fact: types)`,
+    facts_out: {
+      [`grep -c x a.ts`]: ran(``, 0, stderr),
+      [`deno check a.ts`]: ran(``),
+    },
+  })
+  w.deps.saveOutput = (fileName, text) => {
+    saved.push({ fileName, text })
+    return Promise.resolve(`/private/notes/facts-output/${fileName}`)
+  }
+  expect((await main([`7`, FILE], w.deps)).code).toBe(0)
+  expect(saved).toHaveLength(1)
+  expect(saved[0].fileName).toBe(`warn.log`)
+  expect(saved[0].text).toContain(`stderr:\nwarn 1`)
+  expect(w.written[0]).toContain(
+    `… cut to the last ${PASS_MAX_LINES} lines or ${PASS_MAX_CHARS} characters (10 lines total)`,
+  )
+  expect(w.written[0]).toContain(`exit 0, no output`)
+})
+
 Deno.test(`retry cache version bump rejects v6 proof and reuses v7 short-form proof`, async () => {
   const output = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join(`\n`) + `\n`
   const facts = `unit: ${unit}`

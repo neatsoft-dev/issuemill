@@ -871,7 +871,7 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
     const flagged: string[] = []
     const empty: string[] = []
     const occurrences = new Map<string, number>()
-    const outputCounts = new Map<string, number>()
+    const usedOutputs = new Set<string>()
     let timedOut = false
     for (const fact of facts) {
       if (deps.signal?.aborted) break
@@ -901,11 +901,12 @@ export async function main(args: string[], deps: FactsDeps): Promise<FactsOutcom
         }
         deps.log?.(`fact ${fact.name}: ${result.status}`)
         if (result.fullOutput && deps.saveOutput) {
-          const base = factOutputFileName(fact.name, 0)
-          const count = outputCounts.get(base) ?? 0
-          outputCounts.set(base, count + 1)
+          let suffix = 0
+          let fileName = factOutputFileName(fact.name, suffix)
+          while (usedOutputs.has(fileName)) fileName = factOutputFileName(fact.name, ++suffix)
+          usedOutputs.add(fileName)
           const savedPath = await deps.saveOutput(
-            factOutputFileName(fact.name, count),
+            fileName,
             result.fullOutput,
           ).catch(() => null)
           if (savedPath) deps.log?.(`fact ${fact.name}: full output at ${savedPath}`)

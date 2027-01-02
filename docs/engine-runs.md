@@ -627,8 +627,8 @@ colours. Passed checks keep the ends of stdout and stderr within 3 lines and 300
 total, and add the total line count to the truncation notice when cut. Failed, timed-out, killed
 or did-not-start checks (including `!` expected-failure commands exiting non-zero) keep up to
 40 lines and 3,000 characters in total. When `AGENT_RUN_NOTES` is an absolute path, each executed
-fact's full escape-stripped output is saved under `$AGENT_RUN_NOTES/facts-output/` (mode `0600`)
-and its path is logged to stderr, never written into the PR body.
+fact's full escape-stripped output is saved under `$AGENT_RUN_NOTES/facts-output/` (directory mode
+`0700`, saved files mode `0600`) and its path is logged to stderr, never written into the PR body.
 Each stream can use space the other leaves free. The ends of up to four preceding non-blank lines
 help mask secrets split across the cut. Discarded lines stay out even when masking combines lines.
 If a stream's last line exceeds its share of the limit, the block shows the end of the
