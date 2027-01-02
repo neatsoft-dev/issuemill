@@ -113,6 +113,8 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
   const offer = signal<UndoOffer | null>(null)
   const answeredHere = signal<ReadonlySet<string>>(new Set())
   const undoing = signal<ReadonlySet<string>>(new Set())
+  // Every saved answer that can still be undone by its id (so any row on /needs-you can undo).
+  const undoable = new Map<string, UndoOffer>()
   // The card owns the live text. Only a remount needs to read the draft.
   const drafts = new Map<string, string>()
   const notes = {
@@ -164,9 +166,11 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
         track(key, null)
         mark(key, true)
         dependencies.patch(key, result.data)
+        const entry: UndoOffer = { id: result.data.id, key, done: result.data.kind === `done` }
+        undoable.set(entry.id, entry)
         if (offer.peek() !== null && order < offered) return
         offered = order
-        offer.value = { id: result.data.id, key, done: result.data.kind === `done` }
+        offer.value = entry
       })
       return { kind: `saved`, answer: result.data }
     }
@@ -183,20 +187,24 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
   }
 
   /**
-   * Takes the offered answer back; its row waits again. The offer stays during the call and after
-   * a failure that can be tried again. A second call for the same answer meanwhile does nothing.
+   * Takes back the answer `id` (or the offered most-recent answer when omitted); its row waits
+   * again. The offer stays during the call and after a failure that can be tried again. A second
+   * call for the same answer meanwhile does nothing.
    */
-  async function undo(): Promise<UndoOutcome> {
-    const current = offer.peek()
+  async function undo(id?: string): Promise<UndoOutcome> {
+    const current = id !== undefined
+      ? undoable.get(id) ?? (offer.peek()?.id === id ? offer.peek() : null)
+      : offer.peek()
     if (current === null || undoing.peek().has(current.id)) return { kind: `none` }
     undoing.value = new Set([...undoing.peek(), current.id])
     const result = await dependencies.remove(current.id).catch(() => null)
     if (!undoing.peek().has(current.id)) return { kind: `none` }
     const retry = !result || (!result.ok && !FINAL.has(result.code ?? ``))
     batch(() => {
-      undoing.value = new Set([...undoing.peek()].filter((id) => id !== current.id))
+      undoing.value = new Set([...undoing.peek()].filter((each) => each !== current.id))
       if (!retry) dismiss(current.id)
       if (!result?.ok) return
+      undoable.delete(current.id)
       mark(current.key, false)
       dependencies.patch(current.key, null)
     })
@@ -207,11 +215,13 @@ export function createEngineAnswers(dependencies: EngineAnswersDependencies = en
 
   /** Ends the Undo offer of answer `id`, once its time is up or its toast is gone. */
   function dismiss(id: string): void {
+    undoable.delete(id)
     if (offer.peek()?.id === id) offer.value = null
   }
 
   function reset() {
     drafts.clear()
+    undoable.clear()
     answering.value = new Map()
     answeredHere.value = new Set()
     undoing.value = new Set()

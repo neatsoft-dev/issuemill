@@ -45,13 +45,23 @@ function rows(onOverview = false) {
 }
 
 describe("SPA keyboard shortcuts", () => {
-  it("goes to Now, Projects, Runs, Spend, Limits, Chat and the profile with g n, g p, g r, g s, g l, g c and g ,", () => {
+  it("goes to Now, Needs you, Projects, Runs, Spend, Limits, Chat and the profile with g n, g a, g p, g r, g s, g l, g c and g ,", () => {
     const { list, seen } = rows()
     const goTo = list.filter((row) => row.group === SHORTCUT_GROUPS.goTo)
-    expect(goTo.map((row) => row.keys)).toEqual(["g n", "g p", "g r", "g s", "g l", "g c", "g ,"])
+    expect(goTo.map((row) => row.keys)).toEqual([
+      "g n",
+      "g a",
+      "g p",
+      "g r",
+      "g s",
+      "g l",
+      "g c",
+      "g ,",
+    ])
     for (const row of goTo) row.run!()
     expect(seen.navigated).toEqual([
       RINGMASTER_PATHS.now,
+      RINGMASTER_PATHS.needsYou,
       RINGMASTER_PATHS.projects,
       RINGMASTER_PATHS.runs,
       RINGMASTER_PATHS.spend,
@@ -83,7 +93,7 @@ describe("SPA keyboard shortcuts", () => {
     for (const row of list) row.run?.()
     expect(seen.navigated.filter(isHiddenPath)).toEqual([])
     const keys = list.map((row) => row.keys)
-    for (const gone of ["g o", "g t", "g a", "g g", "g i", "n", "mod+z"]) {
+    for (const gone of ["g o", "g t", "g g", "g i", "n", "mod+z"]) {
       expect(keys).not.toContain(gone)
     }
   })
@@ -151,9 +161,13 @@ describe("SPA keyboard shortcuts", () => {
     expect(list.map((row) => row.keys)).not.toContain("c")
   })
 
-  it("lists Now's answer keys under This page while Now is open, binding none of them", () => {
-    const now = spaShortcutRows({ navigate: () => {}, openShortcuts: () => {}, nowPage: true })
-    const page = now.filter((row) => row.group === SHORTCUT_GROUPS.page)
+  it("lists Needs you's answer keys under This page while Needs you is open, binding none of them", () => {
+    const needsYou = spaShortcutRows({
+      navigate: () => {},
+      openShortcuts: () => {},
+      needsYouPage: true,
+    })
+    const page = needsYou.filter((row) => row.group === SHORTCUT_GROUPS.page)
     expect(page.map((row) => [row.keys, row.description])).toEqual([
       ["1", `Shortcuts.chooseOption`],
       ["e", `Shortcuts.markDone`],

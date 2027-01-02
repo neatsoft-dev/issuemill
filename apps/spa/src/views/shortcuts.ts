@@ -25,12 +25,12 @@ export interface SpaShortcutPorts {
    * `addProject` is `null` while the server refuses the projects, so `c` is neither bound nor listed.
    */
   projectsPage?: { addProject: (() => void) | null } | null
-  /** Whether Now is open, whose answer keys its screen binds and this list only names. */
+  /** Whether Now is open, whose answer keys moved to the Needs you page. */
   nowPage?: boolean
+  /** Whether the Needs you page is open, whose answer keys its screen binds and this list only names. */
+  needsYouPage?: boolean
   /**
-   * What `a` (Answer next) does on a page with the decision dock: it expands the dock and focuses
-   * the question. `null` or left out while the dock holds nothing, and on Now, whose screen binds
-   * `a` itself.
+   * What `a` (Answer next) does on any page: navigates to `/needs-you` when unanswered items exist.
    */
   answerNext?: (() => void) | null
   /** Whether Runs is open, whose keys its screen binds and this list only names. */
@@ -47,11 +47,11 @@ export interface SpaShortcutPorts {
 }
 
 /**
- * Now's answer keys, listed only: the decision dock binds `j`, `k`, Alt with an arrow (`MOVE_KEYS`,
- * which also work while typing a note) and its card's `1` to `9`, `e` and `n` (`1` stands for all
- * nine) and the undo keys. Answer next (`a`) is a General key, on Now and the dock.
+ * The Needs you page's answer keys, listed only: `NeedsYouScreen` binds `j`, `k`, Alt with an
+ * arrow (`MOVE_KEYS`, which also work while typing a note) and `DecisionCard`'s `1` to `9`, `e`
+ * and `n` (`1` stands for all nine) and the undo keys. Answer next (`a`) is a General key.
  */
-const NOW_ROWS = [
+const NEEDS_YOU_ROWS = [
   { keys: "1", description: `Shortcuts.chooseOption` },
   { keys: "e", description: `Shortcuts.markDone` },
   { keys: "n", description: `Shortcuts.addNote` },
@@ -131,7 +131,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
     show,
     { keys: "mod+k", description: `Shortcuts.palette`, group: general },
     { keys: "/", description: `Shortcuts.palette`, group: general },
-    // Now's Answer next binds `a` on Now; on any other page it opens the decision dock's question.
+    // Now's Answer next binds `a` on Now; on any other page it opens the Needs you page.
     ...(ports.nowPage
       ? [{ keys: "a", description: `Palette.answerNext`, group: general }]
       : ports.answerNext
@@ -139,6 +139,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
       : []),
     close,
     go(GO_TO_KEYS.now, `Frame.now`, RINGMASTER_PATHS.now),
+    go(GO_TO_KEYS.needsYou, `Frame.needsYou`, RINGMASTER_PATHS.needsYou),
     go(GO_TO_KEYS.projects, `Frame.projects`, RINGMASTER_PATHS.projects),
     go(GO_TO_KEYS.runs, `Frame.runs`, RINGMASTER_PATHS.runs),
     go(GO_TO_KEYS.spend, `Frame.spend`, RINGMASTER_PATHS.spend),
@@ -176,7 +177,7 @@ export function spaShortcutRows(ports: SpaShortcutPorts): ShortcutRow[] {
         { keys: "c", description: `Shortcuts.copyResults`, group: page },
       ]
       : []),
-    ...(ports.nowPage ? NOW_ROWS.map((row) => ({ ...row, group: page })) : []),
+    ...(ports.needsYouPage ? NEEDS_YOU_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.runsPage ? RUNS_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.spendPage ? SPEND_ROWS.map((row) => ({ ...row, group: page })) : []),
     ...(ports.projectPage ? PROJECT_ROWS.map((row) => ({ ...row, group: page })) : []),

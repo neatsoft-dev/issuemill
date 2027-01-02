@@ -90,6 +90,11 @@ const PAGES = [
     aliases: [`home`, `live`, `dashboard`],
   },
   {
+    key: `Palette.needsYou`,
+    href: RINGMASTER_PATHS.needsYou,
+    aliases: [`needs you`, `answer`, `decisions`, `questions`, `queue`, `ответить`, `вопросы`],
+  },
+  {
     key: `Palette.projects`,
     href: RINGMASTER_PATHS.projects,
     aliases: [`repos`, `repositories`],

@@ -27,7 +27,7 @@ import { emailStore } from "../state/email.ts"
 import { signOut } from "../state/auth.ts"
 import { groupsStore } from "../state/groups.ts"
 import { importsStore } from "../state/imports.ts"
-import { needsYouCount, waitingKey } from "@domain/engine"
+import { doFirstCount, nowAlarmCount, unansweredCount, waitingKey } from "@domain/engine"
 import { needsYouStore } from "../state/engine-overview.ts"
 import { engineProjectsStore } from "../state/engine-projects.ts"
 import { selectionStore } from "../state/selection.ts"
@@ -78,7 +78,6 @@ import { noteEditorPageActions } from "./NoteEditorView.tsx"
 import { tagEditorPageActions } from "./TagEditorView.tsx"
 import { groupEditorPageActions } from "./GroupEditorView.tsx"
 import { nowPageActions } from "./NowView.tsx"
-import { DecisionDockView, dockActions } from "./DecisionDockView.tsx"
 import { projectPageActions } from "./ProjectView.tsx"
 import { runsPageActions } from "./RunsView.tsx"
 import { runPageActions } from "./RunView.tsx"
@@ -328,7 +327,11 @@ export function AppShell(
       }
       : null,
     nowPage: Boolean(nowPageActions.value),
-    answerNext: dockActions.value?.answerNext ?? null,
+    needsYouPage: location === RINGMASTER_PATHS.needsYou,
+    answerNext: operator &&
+        unansweredCount(needsYouStore.overview.value?.waiting.rows ?? []) > 0
+      ? () => leaveTo(RINGMASTER_PATHS.needsYou)
+      : null,
     runsPage: Boolean(runsPageActions.value),
     spendPage: location === RINGMASTER_PATHS.spend,
     projectPage: Boolean(projectPageActions.value),
@@ -415,7 +418,8 @@ export function AppShell(
         ? undefined
         : <EmailBanner status={emailStore.status.value} navigate={navigate} />}
       connection={wsStatus}
-      needsYou={operator ? needsYouCount(needsYouStore.overview.value) : 0}
+      needsYou={operator ? doFirstCount(needsYouStore.overview.value?.waiting.rows ?? []) : 0}
+      nowAlarms={operator ? nowAlarmCount(needsYouStore.overview.value) : 0}
       currentPath={routed ? location : undefined}
       wide={review || location === RINGMASTER_PATHS.runs || location === RINGMASTER_PATHS.projects}
       navigate={navigate}
@@ -432,7 +436,6 @@ export function AppShell(
         />
       )}
       {notes && <NewNoteLayer navigate={navigate} />}
-      {operator && <DecisionDockView />}
     </AppFrame>
   )
 }

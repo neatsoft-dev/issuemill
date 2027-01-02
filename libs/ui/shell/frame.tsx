@@ -4,6 +4,7 @@ import {
   IconAdjustmentsHorizontal,
   IconChatBubble,
   IconDollar,
+  IconFlag,
   IconFolder,
   IconPlayCircle,
   IconSearch,
@@ -41,6 +42,7 @@ import { useAppText } from "./i18n.ts"
  */
 export const GO_TO_KEYS = {
   now: "g n",
+  needsYou: "g a",
   projects: "g p",
   runs: "g r",
   spend: "g s",
@@ -49,19 +51,30 @@ export const GO_TO_KEYS = {
 } as const
 
 /**
- * Issuemill's six pages, in the order the rail shows them: Now, Projects, Runs, Spend, Limits and
- * Chat. The phone tab bar takes the first four and keeps its last slot for the Account sheet, which
- * lists Limits and Chat (the library's `AppShell` sends every item past four there). Labels come from
- * `t`, the app's translator. `needsYou`, how many things wait for the owner, is Now's badge; `0`
- * draws none.
+ * Issuemill's seven pages, in the order the rail shows them: Now, Needs you, Projects, Runs,
+ * Spend, Limits and Chat. The phone tab bar takes the first four and keeps its last slot for the
+ * Account sheet, which lists Spend, Limits and Chat (the library's `AppShell` sends every item past
+ * four there). Labels come from `t`, the app's translator. `needsYou` is the Do first count
+ * (Needs you's badge) and `nowAlarms` is sign-ins plus held groups (Now's badge); `0` draws none.
  */
-export function navItems(t: Translator<string>, needsYou = 0): AppShellItem[] {
+export function navItems(
+  t: Translator<string>,
+  needsYou = 0,
+  nowAlarms = 0,
+): AppShellItem[] {
   return [
     {
       key: "now",
       label: t.t("Frame.now"),
       href: RINGMASTER_PATHS.now,
       Icon: IconZap,
+      counter: nowAlarms,
+    },
+    {
+      key: "needsYou",
+      label: t.t("Frame.needsYou"),
+      href: RINGMASTER_PATHS.needsYou,
+      Icon: IconFlag,
       counter: needsYou,
     },
     {
@@ -250,6 +263,7 @@ export function AppFrame(
     groupPicker,
     banner,
     needsYou = 0,
+    nowAlarms = 0,
     palette,
     shortcuts,
     language,
@@ -265,8 +279,10 @@ export function AppFrame(
     /** The person's groups and the selected one, for the switcher. Left out, the rail has none. */
     groupPicker?: GroupPickerData
     banner?: ComponentChildren
-    /** How many things only the owner can move: Now's badge. `0` draws none. */
+    /** How many Do first items wait for the owner: Needs you's badge. `0` draws none. */
     needsYou?: number
+    /** How many alarms (sign-ins + held groups) wait on Now: Now's badge. `0` draws none. */
+    nowAlarms?: number
     /** The command palette, drawn once. Left out, the frame has none. */
     palette?: ComponentChildren
     /** The app's keyboard shortcuts and their dialog. Left out, the frame binds none. */
@@ -288,7 +304,7 @@ export function AppFrame(
       class={currentPath === RINGMASTER_PATHS.priorities || currentPath === RINGMASTER_PATHS.limits
         ? "max-md:h-dvh max-md:[&>main]:overflow-y-auto max-md:[&>main]:scroll-py-2"
         : undefined}
-      items={navItems(t, needsYou)}
+      items={navItems(t, needsYou, nowAlarms)}
       currentPath={currentPath}
       navigate={navigate}
       labels={{ counter: (count) => t.t("Frame.needsYouCount", { count }) }}

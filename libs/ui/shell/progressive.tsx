@@ -244,6 +244,7 @@ export function afterSignIn(next: string | null): string {
  */
 export const RINGMASTER_PATHS = {
   now: "/",
+  needsYou: "/needs-you",
   projects: "/projects",
   runs: "/runs",
   spend: "/spend",
@@ -253,6 +254,12 @@ export const RINGMASTER_PATHS = {
   digests: "/digests",
   weekly: "/weekly",
 } as const
+
+/** The Needs you page, optionally opening the item identified by `waitingKey(row)`. */
+export const needsYouPath = (itemKey?: string): string =>
+  itemKey
+    ? `${RINGMASTER_PATHS.needsYou}?item=${encodeURIComponent(itemKey)}`
+    : RINGMASTER_PATHS.needsYou
 
 /** One daily digest's page. */
 export const DIGEST_PATH = "/digests/:id"

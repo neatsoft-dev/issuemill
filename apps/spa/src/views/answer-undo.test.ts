@@ -13,7 +13,6 @@ import { Window } from "happy-dom"
 import { h, render } from "preact"
 import { act } from "preact/test-utils"
 import type { WaitingAnswer, WaitingRow } from "@domain/engine"
-import { dockVisible } from "@ui/decision-dock.tsx"
 import { createEngineAnswers } from "../state/engine-answers.ts"
 import { ANSWER_UNDO_MS, ANSWER_UNDO_TOAST, createAnswerUndo } from "./answer-undo.ts"
 
@@ -173,7 +172,7 @@ describe(`the answer and Undo controller`, () => {
     const shown: boolean[] = []
     let was = false
     const stop = effect(() => {
-      const open = dockVisible(rows.value, true, undo.lineStatus(), undo.lineSaving())
+      const open = rows.value.length > 0 || undo.lineSaving() || undo.lineStatus()?.undo === true
       shown.push(open)
       if (open === was) return
       was = open

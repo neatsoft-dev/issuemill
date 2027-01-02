@@ -79,7 +79,7 @@ export const TIERS: Record<string, string[]> = {
     `admin-engine.e2e.ts`,
     `all-groups.e2e.ts`,
     `chat.e2e.ts`,
-    `decision-dock.e2e.ts`,
+    `needs-you.e2e.ts`,
     `digests.e2e.ts`,
     `engine-copies.e2e.ts`,
     `engine-run.e2e.ts`,
