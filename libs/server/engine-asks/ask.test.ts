@@ -28,6 +28,7 @@ Deno.test(`an ask is a known kind with a short visible question; only a decision
   expect(invalid({ ...ASK, kind: `decision` })).toBe(true)
   expect(invalid({ ...ASK, options: [OPTION] })).toBe(true)
   expect(invalid({ ...ASK, kind: `manual` })).toBe(true)
+  expect(invalid({ ...ASK, kind: `injection` })).toBe(true)
   expect(invalid({ ...ASK, question: ` ` })).toBe(true)
   expect(invalid({ ...ASK, question: `x`.repeat(QUESTION_MAX) })).toBe(false)
   expect(invalid({ ...ASK, question: `x`.repeat(QUESTION_MAX + 1) })).toBe(true)
@@ -70,5 +71,11 @@ Deno.test(`a sent push whose ask cannot be marked still answers sent`, async () 
   }) as unknown as postgres.Sql
   const sent = { sent: true, detail: `sent to ENGINE_NTFY_TOPIC` }
   const ask = { id: `01990000-0000-7000-8000-000000000001`, project: `seed`, question: `Ship?` }
-  expect(await pushAsk(sql, () => Promise.resolve(sent), ask, `link`, null)).toEqual(sent)
+  const calls: unknown[][] = []
+  const push = (...args: unknown[]) => {
+    calls.push(args)
+    return Promise.resolve(sent)
+  }
+  expect(await pushAsk(sql, push, ask, `link`, null)).toEqual(sent)
+  expect(calls).toEqual([[askPush(`seed`, `Ship?`, `link`), null, ask.id]])
 })

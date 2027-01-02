@@ -16,7 +16,6 @@ How the loop works: [docs/self-improving.md](../../docs/self-improving.md).
 - **Every issue and every comment starts with `<!-- agent -->`** on its first line.
 - **Every issue body and every comment goes through `gitleaks stdin --redact` first.** When it
   reports anything, take that text out and run it again; never post a text it flags.
-  Pipe the text into exactly `gitleaks stdin --redact`, with no other flag.
 - **Never use `--body-file` or `-F`; pass each body with `--body`.** A file on disk is never posted.
 - Name the signal that prompted each issue: the number, its period and the one before; for missing
   work, the code or page that lacks it instead.
@@ -68,7 +67,8 @@ The owner may give a direction: a goal, targets in priority order and what not t
    Use the repository's priority labels when it has them.
 6. Write each issue: **In short** (what is wrong and what a person notices), **Why it matters**,
    **What I suggest**, **Done when** (at most five checkboxes), and the numbers under
-   **Evidence**. Run the body through `gitleaks stdin --redact`, then `gh issue create --body`.
+   **Evidence**. Run the body through `gitleaks stdin --redact`, then `gh issue create --body` with
+   `--label origin-review` (if GitHub refuses that label, file without it).
 7. A choice between two directions is yours: pick one, write both and your pick on the issue, and
    tell the owner, unless whoever started you names another command:
 

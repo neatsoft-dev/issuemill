@@ -32,8 +32,8 @@ Ich fange mit den Argumenten fürs Selbermachen an, denn es sind gute Argumente.
 ## Warum sollten Sie die Agenten selbst betreiben?
 
 Es kostet nichts außer Ihrer Zeit. {product} ist kostenlos unter der Lizenz AGPL-3.0, mit jeder
-Funktion. Nichts ist für einen Bezahltarif zurückgehalten, und Sie können es selbst betreiben,
-sobald der Quellcode offen ist. Ihre Rechnung besteht aus Ihrem Claude-Abo und einer Maschine. Was
+Funktion. Nichts ist für einen Bezahltarif zurückgehalten, und Sie können es schon heute
+selbst betreiben. Ihre Rechnung besteht aus Ihrem Claude-Abo und einer Maschine. Was
 das zusammen kostet, steht in
 [Was kostet Softwareentwicklung mit KI-Agenten?](/de/blog/was-kostet-softwareentwicklung-mit-ki-agenten).
 

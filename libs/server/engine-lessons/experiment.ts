@@ -103,15 +103,15 @@ async function step(deps: ExperimentDeps, argv: string[]): Promise<string> {
   return out.stdout.trim()
 }
 
-/** A failed merge of a pull request not known closed: it may have merged, so no attempt follows. */
-class MayHaveMerged extends Error {}
+/** A guard refusal or a merge that may already have landed. */
+class StopRetrying extends Error {}
 
 /**
  * One attempt: fetch `origin/main`, cut a worktree from it on a new `experiment/<id>` branch in a
  * new temporary folder, append the row, commit only the log, push the branch, open its pull
  * request, prove it ours with `pr-is-mine.sh` and merge it. A pull request that is refused or does
  * not merge is closed with its branch, and its state is then read: `MERGED` answers like a merge,
- * `CLOSED` throws the step's error, anything else throws {@link MayHaveMerged}. The worktree and
+ * `CLOSED` throws the step's error, anything else throws {@link StopRetrying}. The worktree and
  * the folder are then removed, stale worktree entries pruned and the local branch deleted; a
  * clean-up step that fails is ignored. Answers the merged pull request's URL; a failed step throws.
  */
@@ -158,10 +158,15 @@ async function land(deps: ExperimentDeps, row: string): Promise<string> {
       // Read after the close: a pull request closed by now can no longer merge.
       const state = await gh(`pr`, `view`, url, `--json`, `state`, `--jq`, `.state`)
         .catch(() => ``)
-      if (state === `CLOSED`) throw error
       if (state !== `MERGED`) {
         const reason = (error as Error).message
-        throw new MayHaveMerged(`${reason}; ${url} may have merged, so it was not tried again`)
+        if (state === `CLOSED`) {
+          if (reason.startsWith(`gh pr merge failed: gh: Issuemill `)) {
+            throw new StopRetrying(reason)
+          }
+          throw error
+        }
+        throw new StopRetrying(`${reason}; ${url} may have merged, so it was not tried again`)
       }
     }
     return url
@@ -181,7 +186,7 @@ async function land(deps: ExperimentDeps, row: string): Promise<string> {
  * `logged: <pull request URL>`; a row that did not land exits 1 with `not logged: <reason>`, the
  * last attempt's; an empty row exits 2 and runs nothing. A row the secret scan refuses exits 1
  * before any attempt, without naming the row, and is not tried again. Nor is a row whose pull
- * request may have merged ({@link MayHaveMerged}); its reason names that pull request.
+ * request may have merged or whose merge the engine guard refused.
  */
 export async function main(
   args: readonly string[],
@@ -200,7 +205,7 @@ export async function main(
       return { code: 0, text: `logged: ${await land(deps, row)}` }
     } catch (error) {
       reason = (error as Error).message
-      if (error instanceof MayHaveMerged) break
+      if (error instanceof StopRetrying) break
     }
   }
   return { code: 1, text: `not logged: ${reason}` }

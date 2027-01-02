@@ -27,14 +27,12 @@ import {
   chatPass,
   chatReads,
   INSTALL_DIR,
-  runTarget,
   start,
 } from "../../libs/server/engine-runs/+lib.ts"
 import { deployMarkerPath, deployRefusalAt } from "../../libs/server/engine-queue/deploy-marker.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
-import { RunMode } from "../../libs/domain/engine/run-mode.ts"
 
 /** The `engine:chat` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [
@@ -94,9 +92,6 @@ export async function main(
     const deps = {
       ...chatReads(sql, () => new Date()),
       start: (input: Parameters<typeof start>[1]) => start(engine, input),
-      // Where `start` would place a chat run now: a read run in `cwd`.
-      target: async () =>
-        (await runTarget(sql, { mode: RunMode.Read, cwd: INSTALL_DIR }, new Date())).target,
       templates: {
         first: await template(CHAT_TEMPLATE),
         followUp: await template(CHAT_FOLLOW_UP_TEMPLATE),

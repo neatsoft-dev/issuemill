@@ -90,10 +90,12 @@ interface World {
   run?: AccountExec
   failSave?: boolean
   failLive?: boolean
+  /** Whether the accounts are Antigravity logins, each due a read. */
+  agy?: boolean
 }
 
 /** A refresher on an in-memory store of readings by account, with a clock the test moves. */
-function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive }: World = {}) {
+function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive, agy }: World = {}) {
   const state = {
     now: NOW,
     accounts,
@@ -108,6 +110,13 @@ function world({ accounts = [PERSONAL], rows = {}, run, failSave, failLive }: Wo
       return run ? run(account, argv, options) : Promise.resolve(ran(PING_OUTPUT))
     },
     store: {
+      agyFresh: () => {
+        if (agy) return Promise.resolve(false)
+        throw new Error(`unexpected Antigravity read`)
+      },
+      saveAgy: () => {
+        throw new Error(`unexpected Antigravity write`)
+      },
       accounts: () => failLive ? Promise.reject(secret()) : Promise.resolve(state.accounts),
       readAt: (account) => Promise.resolve(state.rows[account]?.readAt ?? null),
       save: (account, reading, readAt, previous) => {
@@ -582,6 +591,33 @@ Deno.test(`a failed account recording is logged and the usage refresh still runs
   expect(log).toEqual([`dispatcher: accounts not recorded: unexpected error`])
   expect(refreshed).toBe(1)
 })
+
+const AGY_FAILED_READS: [string, AccountExec, string][] = [
+  [
+    `could not start`,
+    () => Promise.resolve({ ...ran(``, -1), error: PRIVATE }),
+    `agy could not start`,
+  ],
+  [
+    `exits non-zero`,
+    () => Promise.resolve(ran(PRIVATE, 2, PRIVATE)),
+    `agy failed with exit code 2`,
+  ],
+  [
+    `has no sign-in`,
+    () => Promise.reject(new DiagnosticError(`no sign-in: invalid Antigravity login`)),
+    `no sign-in: invalid Antigravity login`,
+  ],
+  [`throws`, () => Promise.reject(secret()), `unexpected error`],
+]
+
+for (const [name, run, reason] of AGY_FAILED_READS) {
+  Deno.test(`an Antigravity read that ${name} is logged with its own fixed reason`, async () => {
+    const team: UsageAccount = { account: `team`, command: null, agyPrimary: `team` }
+    const { refresh } = world({ accounts: [team], agy: true, run })
+    expect((await poll(refresh)).log).toEqual([`${NOT_READ} team: ${reason}`])
+  })
+}
 
 Deno.test(`a recorded poll records the accounts, then refreshes the usage, logging nothing`, async () => {
   const calls: string[] = []

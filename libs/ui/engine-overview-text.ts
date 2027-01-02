@@ -245,8 +245,6 @@ const QUEUE_SOURCES: Record<string, string> = {
   "p1-tooling": `QueueSource.p1Tooling`,
   tooling: `QueueSource.tooling`,
   backlog: `QueueSource.backlog`,
-  "backlog:p4-low": `QueueSource.backlogLow`,
-  "backlog:p5-someday": `QueueSource.backlogSomeday`,
 }
 
 /**

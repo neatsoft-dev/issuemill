@@ -123,14 +123,14 @@ While any project is live, the dispatcher and the tick use the same view.
 
 ## Set the account
 
-Each project has one primary account ([group fallback](engine-providers.md#group-pools)): a profile
-name such as `personal`, `neatsoft` or a client's,
-lowercase letters, digits and dashes, up to 40. A Claude Code account's sign-in is the token file
-`~/.config/claude-<name>/token` on the engine's host, which `claude-as <name> --setup` writes
-(dotfiles `docs/claude-accounts.md`), or instead an Anthropic API key in
+Each project has one account of its own, and its group's other accounts share its new runs
+([group pools](engine-providers.md#group-pools)). An account is a profile name such as `personal`,
+`neatsoft` or a client's, lowercase letters, digits and dashes, up to 40. A Claude Code account's
+sign-in is the token file `~/.config/claude-<name>/token` on the engine's host, which `claude-as
+<name> --setup` writes (dotfiles `docs/claude-accounts.md`), or instead an Anthropic API key in
 `~/.config/claude-<name>/api-key` ([engine-runs.md](engine-runs.md#accounts)). Only the name is
-stored, in `project_accounts`, with the project's group ([Groups](#groups)); a project without a
-row belongs to no group and runs nothing, never on another account. How a run uses the token:
+stored, in `project_accounts`, with the project's group ([Groups](#groups)); a project without a row
+belongs to no group and runs nothing, never on another account. How a run uses the token:
 [engine-runs.md](engine-runs.md#accounts).
 
 The accounts on offer are the ones of the project's group whose sign-in the dispatcher last
@@ -147,8 +147,9 @@ not be read; once they arrive after Try again, focus goes to the checked chip or
 refusal for the account goes as soon as a chip is picked. Projects shows each
 project's account. If the host lacks a sign-in, Projects tells admins to sign in on the host
 or switch accounts on the project page. Readers see a prompt to ask an admin to switch accounts.
-The project page also warns that runs cannot start. Limits shows each account's usage, and its
-runs, merged PRs and spend today and in 7 days ([limits-page.md](limits-page.md)).
+The project page also warns about that
+account, though the group's other accounts may still run the project. Limits shows each account's
+usage, and its runs, merged PRs and spend today and in 7 days ([limits-page.md](limits-page.md)).
 
 The command `engine.project.account` with `{ "name": "shop", "value": "neatsoft", "expected":
 "personal" }` sets it, with an idempotency key, the administrator role and the second factor,
@@ -178,22 +179,20 @@ A group owns its accounts and its projects, so a client's work runs only on that
 accounts (spy4x/ringmaster#375). An account belongs to at most one group, in
 `account_groups`; the dispatcher never writes there, so an account it finds with no row belongs to
 no group, is offered to no project, and shows "No group" on Limits with an "Assign to group" menu.
-There is no default group. A project belongs to the group of its account: its `project_accounts`
-row holds the account and the group, and the database ties that pair to `account_groups`, so no
-write can put a project on another group's account. So an account of a live group cannot change
-group from the app while a project runs on it. The supervisor checks the pair again before a run
-starts
-([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose account sits in
-another group, runs nothing, and its page says why; the other projects keep running. When a group
-is deleted, runs in progress finish. Each project's new runs, merges and queued releases wait
-until the group is restored or an administrator moves the project to an active group. A release
-whose tag was already pushed continues. The project counts as one of no group, so only an
-administrator
-sees it, and its page names the deleted group and offers to move it to a live one. Its account
-cannot change until it moves (`PROJECT_NO_GROUP`); restoring the group runs it again as it was. An
-account of a
-deleted group shows "No group" on Limits too, and when an administrator assigns it to a live group
-there, every project on it moves with it. A group's hard
+There is no default group. A project belongs to a group: its `project_accounts` row
+holds the group and may name an account of it. The database ties that pair to `account_groups`,
+so no write can put a project on another group's account, and runs take the group's accounts
+whether or not one is named. So an account of a live group cannot change
+group from the app while a project runs on it. The supervisor places a run only on an account of the
+project's group ([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose
+group has no account that can take a run, runs nothing, and its page says why; the other projects
+keep running. When a group is deleted, runs in progress finish. Each project's new runs, merges and
+queued releases wait until the group is restored or an administrator moves the project to an active
+group. A release whose tag was already pushed continues. The project counts as one of no group, so
+only an administrator sees it, and its page names the deleted group and offers to move it to a live
+one. Its account cannot change until it moves (`PROJECT_NO_GROUP`); restoring the group runs it
+again as it was. An account of a deleted group shows "No group" on Limits too, and when an
+administrator assigns it to a live group there, every project on it moves with it. A group's hard
 delete takes its accounts and its projects' rows with it, so those projects then run nothing.
 
 A person sees and changes only the accounts and projects of their own groups (`group_members`);
@@ -238,7 +237,8 @@ Each account's membership stores a whole weight from 0 to 10. Existing and new m
 start at 1. Moving the account to another group resets it to 1. Assigning the same group again
 keeps the weight. Only a live administrator who belongs to the group can change it. A change
 writes an `account.weight_set` audit event with `{ account, group, old, new }` and sends one
-engine change notification. The dispatcher does not use these weights yet.
+engine change notification. The weights share the group's
+new runs over its accounts ([group pools](engine-providers.md#group-pools)).
 
 Two commands move them, each with an idempotency key, the administrator role and the second
 factor, like the lead limit. Limits uses the first to assign an account of no group, or of a
@@ -328,6 +328,17 @@ To leave all merges to a person while keeping work and review running, use
 `deno task engine:settings` and look for `checks.manualOnly` on the project. It appears only
 when enabled. Use `off` to resume the existing merge settings. Other edits preserve this choice.
 
+To restart a failed push build on the default branch once on a known passing fault before filing a
+fix issue, use `deno task engine:settings set restart-main on --project <name>`. It is off by
+default and appears as `checks.restartMain` in `deno task engine:settings` only when enabled. Use
+`off` to disable it. Other edits preserve this choice.
+
+Some repositories have a check that stays red until a named person approves the pull request. Name
+it with `deno task engine:settings set approval-checks <names> --project <name>`, comma-separated,
+so the engine [waits for the approval](queue-red.md#an-approval-check) instead of repairing a
+pipeline that is not broken. It appears as `checks.approvals` in `deno task engine:settings` only
+when set. Use `off` to clear the list. Other edits preserve it.
+
 Merge on green merges a PR only when its head's checks pass the project's rule
 ([queue-checks.md](queue-checks.md#required-checks)): the checks that must be green by name, and
 whether a head with no checks at all may merge because the project has no CI. It also holds the
@@ -407,6 +418,9 @@ must have Seed's self-improving feature (the brief `infra/agents/self-improve.md
 with
 `deno task engine:settings set review on --project seed`
 ([settings](homelab-engine-jobs.md#read-and-change-the-settings)).
+After turning it on, run `deno task engine:review --check-briefs` to verify checkout and
+`infra/agents/self-improve.md` availability before the next scheduled run. It checks brief
+availability only ([engine-review.md](engine-review.md#enginereview)).
 
 The "Daily review" section on the project's page shows whether the review is on, with one button:
 "Turn on" when it is off, "Turn off" when it is on. Neither asks for confirmation, because both are
@@ -425,9 +439,12 @@ check. The answers, in order:
 | 200    |                          | `{ name, on, previous }`: the state now and the one before.                       |
 
 A review already in the asked state answers 200 with `previous` equal to `on` and writes nothing.
-A change writes, in one transaction under a lock per project, the project's `project_reviews` row
-(turning on adds it with who did it; turning off deletes it), an `audit_events` row of kind
-`project.review_set` with `{ project, old, new }` in `details`, and an engine change notification.
+Names sharing a verified repository ID share one switch. Only the sole live name, or the last
+one paused when all are paused, can change it. Other names return 404. Turning on adds a
+`project_reviews` row with who did it. Turning off deletes every enabled name for that repository.
+One transaction locks the registrations, writes an `audit_events` row of kind `project.review_set`
+with `{ project, old, new }` in `details` for each changed row and sends one engine change
+notification.
 
 ## Set the lead ceiling
 

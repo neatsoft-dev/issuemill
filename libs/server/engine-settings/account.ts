@@ -30,19 +30,19 @@ export type SetAccountOutcome =
 /** The first key of the per-project lock; the second is the hash of the project's name. */
 const ACCOUNT_LOCK = 4_900_358
 
-/** Every `project_accounts` row, project to account. */
+/** The account stored on each project that stores one, project to account. */
 export async function readProjectAccounts(sql: postgres.Sql): Promise<Map<string, string>> {
   const rows = await sql<{ project: string; account: string }[]>`
-    SELECT project, account FROM project_accounts`
+    SELECT project, account FROM project_accounts WHERE account IS NOT NULL`
   return new Map(rows.map((row) => [row.project, row.account]))
 }
 
-/** The account `project` runs on: its `project_accounts` row, else `null`, which runs nothing. */
+/** The account stored on `project` (`project_accounts`), or `null` when it stores none. */
 export async function readProjectAccount(
   sql: postgres.Sql,
   project: string,
 ): Promise<string | null> {
-  const [row] = await sql<{ account: string }[]>`
+  const [row] = await sql<{ account: string | null }[]>`
     SELECT account FROM project_accounts WHERE project = ${project}`
   return row?.account ?? null
 }
@@ -62,7 +62,10 @@ export async function readAccountProviders(sql: postgres.Sql): Promise<Map<strin
 }
 
 /** The coding agent `account` signs in to: its offered row's, else Claude Code. */
-export async function readAccountProvider(sql: postgres.Sql, account: string): Promise<Provider> {
+export async function readAccountProvider(
+  sql: postgres.Sql | postgres.TransactionSql,
+  account: string,
+): Promise<Provider> {
   const [row] = await sql<{ provider: number }[]>`
     SELECT provider FROM engine_accounts WHERE account = ${account}`
   return (row?.provider ?? Provider.Claude) as Provider

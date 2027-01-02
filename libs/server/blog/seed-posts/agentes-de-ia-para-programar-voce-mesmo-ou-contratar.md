@@ -32,8 +32,7 @@ primeiro a opção de fazer você mesmo, porque ela tem bons argumentos.
 ## Por que rodar os agentes você mesmo?
 
 Não custa nada além do seu tempo. O {product} é gratuito sob a licença AGPL-3.0, com todos os
-recursos e nada guardado para um plano pago, e você vai poder rodá-lo por conta própria quando o
-código-fonte for aberto. A sua conta é a assinatura do Claude e uma máquina. Quanto isso dá, eu
+recursos e nada guardado para um plano pago, e você já pode rodá-lo por conta própria. A sua conta é a assinatura do Claude e uma máquina. Quanto isso dá, eu
 conto em
 [Quanto custa desenvolver software com agentes de IA](/pt-BR/blog/quanto-custa-desenvolver-software-com-agentes-de-ia).
 

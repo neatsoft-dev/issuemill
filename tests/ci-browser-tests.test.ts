@@ -6,7 +6,8 @@
 import { expect } from "@std/expect"
 import { fromFileUrl, globToRegExp } from "@std/path"
 import { parse } from "@std/yaml"
-import { SMOKE_FLAG, SMOKE_SPECS } from "../infra/scripts/e2e-local-plan.ts"
+import { CI_STEPS } from "../infra/scripts/affected.ts"
+import { SMOKE_FLAG, SMOKE_SPECS, TIERS } from "../infra/scripts/e2e-local-plan.ts"
 
 const ROOT = new URL("../", import.meta.url)
 const read = (path: string) => Deno.readTextFile(fromFileUrl(new URL(path, ROOT)))
@@ -26,7 +27,8 @@ const NIGHTLY = ".woodpecker/e2e-nightly.yml"
 const SUITE = "deno task e2e:local --max-failures=10"
 // The nightly run's form: Woodpecker writes each matrix value into `${SHARD}`.
 const SHARDED_SUITE = `${SUITE} --shard=\${SHARD}`
-const MANUAL_SHARDED_SUITE = `${SUITE} --retries=1 --shard=\${SHARD}`
+const MANUAL_SHARDED_SUITE =
+  `${SUITE} --retries=1 --shard=\${SHARD} $\${AFFECTED_TIERS:+--tier=$\${AFFECTED_TIERS}}`
 const HOURLY_SHARDED_SUITE =
   `if [ "$\${CI_PIPELINE_EVENT}" = manual ]; then ${MANUAL_SHARDED_SUITE}; else ${SHARDED_SUITE}; fi`
 const manualOnly = (command: string, retried: string) =>
@@ -94,6 +96,7 @@ export function runsFor(
   event: string,
   branch: string,
   changed: string[] = [],
+  scopes = ``,
 ): boolean {
   const conditions = list(step.when)
   if (conditions.length === 0) return true
@@ -103,7 +106,10 @@ export function runsFor(
     const pathCounts = [`pull_request`, `pull_request_metadata`, `push`].includes(event)
     return (events.length === 0 || events.includes(event)) &&
       (branches.length === 0 || branches.includes(branch)) &&
-      (!pathCounts || pathHolds(condition.path, changed))
+      (!pathCounts || pathHolds(condition.path, changed)) &&
+      // The other expressions are about pull requests, which their own test interprets.
+      (!condition.evaluate?.startsWith(`AFFECTED_SCOPES`) ||
+        evaluates(condition.evaluate, { AFFECTED_SCOPES: scopes }))
   })
 }
 
@@ -140,9 +146,10 @@ export function stages(
   event: string,
   branch: string,
   changed: string[] = [],
+  scopes = ``,
 ): string[][] {
   const steps = Object.entries(workflow.steps ?? {}).filter(([, step]) =>
-    runsFor(step, event, branch, changed)
+    runsFor(step, event, branch, changed, scopes)
   )
   const names = new Set(steps.map(([name]) => name))
   const levels = new Map<string, number>()
@@ -490,12 +497,42 @@ Deno.test("the nightly shards together run every test of the suite exactly once"
   expect(runs((await nightlyWorkflow()).steps![`e2e-full`], HOURLY_SHARDED_SUITE)).toBe(true)
 })
 
+Deno.test(`#3409 only a manual run that names tiers runs fewer specs than all`, async () => {
+  const command = list((await nightlyWorkflow()).steps![`e2e-full`].commands).at(-1)!
+  // As Woodpecker hands it to the shell: the matrix value written in, `$$` unescaped.
+  const shell = command.replace(/(?<!\$)\$\{SHARD\}/g, `1/2`).replaceAll(`$$`, `$`)
+  const asked = async (env: Record<string, string>) => {
+    const { stdout } = await new Deno.Command(`bash`, {
+      args: [`-c`, `deno() { printf '%s\n' "$@"; }\n${shell}`],
+      env: { AFFECTED_TIERS: ``, ...env },
+    }).output()
+    return new TextDecoder().decode(stdout).trim().split(`\n`).slice(2)
+  }
+  const AFFECTED_TIERS = `issuemill,core`
+  const hourly = [`--max-failures=10`, `--retries=1`, `--shard=1/2`]
+  expect(await asked({ CI_PIPELINE_EVENT: `manual`, AFFECTED_TIERS }))
+    .toEqual([...hourly, `--tier=issuemill,core`])
+  expect(await asked({ CI_PIPELINE_EVENT: `manual` })).toEqual(hourly)
+  for (const event of [`cron`, `tag`]) {
+    expect(await asked({ CI_PIPELINE_EVENT: event, AFFECTED_TIERS }))
+      .toEqual([`--max-failures=10`, `--shard=1/2`])
+  }
+})
+
+Deno.test("the nightly shards run every spec on the built SPA", async () => {
+  // On a busy CI host the dev server is too slow for the suite's limits.
+  const { environment } = (await nightlyWorkflow()).steps![`e2e-full`]
+  expect(environment?.E2E_SPA).toBe(`built`)
+})
+
 Deno.test("the nightly suite starts after ci-browser has ended, also when it is red", async () => {
   // Lighthouse in ci-browser measures with no suite beside it, and a red step there must not
   // cost the night its whole-suite result.
   const nightly = await nightlyWorkflow()
   expect(list(nightly.depends_on)).toEqual([`ci-browser`])
+  // One condition for the cron run and one for a manual run.
   expect(list(nightly.when).map(({ status }) => [...list(status)].sort())).toEqual([
+    [`failure`, `success`],
     [`failure`, `success`],
   ])
 })
@@ -513,6 +550,13 @@ Deno.test("e2e-nightly.yml runs the suite in ci-browser's image, services and ag
   const { postgres, valkey } = browser.services
   expect(nightly.services).toEqual({ postgres, valkey })
   expect(nightly.labels).toEqual(browser.labels)
+})
+
+Deno.test("the browser steps run only on agents labelled fast (#3326)", async () => {
+  for (const path of [BROWSER, NIGHTLY]) {
+    const { labels } = parse(await read(path)) as { labels: Record<string, string> }
+    expect({ path, speed: labels.speed }).toEqual({ path, speed: `fast` })
+  }
 })
 
 Deno.test("a push to main runs only check, secrets and the four deployed images, whatever it changes", async () => {
@@ -609,6 +653,11 @@ Deno.test(`a ready title edit runs the same steps as a pull request`, async () =
 
 /** Interpret only the conjunctions, negations and comparisons used by the metadata filters. */
 function evaluates(expression: string, env: Record<string, string>): boolean {
+  const scoped = /^AFFECTED_SCOPES in \["", nil\] \|\| "([\w-]+)" in split\(AFFECTED_SCOPES, ","\)$/
+    .exec(expression.trim())
+  if (scoped) {
+    return !env.AFFECTED_SCOPES || env.AFFECTED_SCOPES.split(`,`).includes(scoped[1])
+  }
   let rest = expression.trim()
   function take(pattern: RegExp) {
     const match = rest.match(pattern)
@@ -705,15 +754,15 @@ Deno.test(`wip.yml shares CI setup and secrets and checks directly after the cla
     check: {
       ...ci.check,
       depends_on: undefined,
-      commands: [expect.any(String), ...ci.check.commands!.slice(0, -2), `deno task check`],
+      commands: [expect.any(String), ...ci.check.commands!.slice(0, -3), `deno task check`],
     },
     secrets: ci.secrets,
   })
 })
 
 Deno.test("ci.yml and wip.yml clone the whole history and the target branch with the trusted clone image", async () => {
-  // Only Woodpecker's own clone image gets the private repository's login, so no later step can
-  // fetch: `secrets` needs the whole history, and `check` and `integration` diff a pull request
+  // In a private copy of this repository only Woodpecker's own clone image gets the login, so no
+  // later step fetches: `secrets` needs the whole history, and `check` and `integration` diff a pull request
   // against `refs/remotes/origin/<target>`, which `fetch_target_branch` fetches on a pull request.
   // Either one missing fails its step with "could not read Username" or a bad revision.
   const clone = async (path: string) =>
@@ -721,7 +770,7 @@ Deno.test("ci.yml and wip.yml clone the whole history and the target branch with
   const ci = await clone(CI)
   expect(ci).toEqual({
     git: {
-      // A digest makes Woodpecker distrust the image, so it gets no login.
+      // A digest makes Woodpecker distrust the image, so a private copy's clone gets no login.
       image: expect.stringMatching(/^docker\.io\/woodpeckerci\/plugin-git:[\d.]+$/),
       settings: { depth: 0, partial: false, fetch_target_branch: true },
     },
@@ -828,4 +877,139 @@ Deno.test(`a manual main run tests integration, runtimes and deployed images wit
     expect(stages(ci, `manual`, `main`, changed).flat().sort(), rule)
       .toEqual([`check`, `integration`, `runtimes`, `secrets`, ...Object.keys(DEPLOYED)].sort())
   }
+})
+
+Deno.test("every spec in e2e/ is in exactly one tier, and every tier names files there", async () => {
+  const specs: string[] = []
+  for await (const entry of Deno.readDir(fromFileUrl(new URL(`e2e`, ROOT)))) {
+    if (entry.isFile && entry.name.endsWith(`.e2e.ts`)) specs.push(entry.name)
+  }
+  const tiered = Object.values(TIERS).flat()
+  const notInOne = specs.map((name) => ({ name, tiers: tiered.filter((t) => t === name).length }))
+    .filter(({ tiers }) => tiers !== 1)
+  expect({ notInOne }).toEqual({ notInOne: [] })
+  expect({ noSuchFile: tiered.filter((name) => !specs.includes(name)) })
+    .toEqual({ noSuchFile: [] })
+})
+
+/** The workflows of a run on main that the updater can limit. */
+const HOURLY = [CI, BROWSER, NIGHTLY]
+const FILTERED = [
+  `runtimes`,
+  `image-api`,
+  `image-spa-prod`,
+  `image-admin-prod`,
+  `image-mpa-prod`,
+  `ready`,
+  `browser`,
+  `lighthouse`,
+  `e2e-full`,
+]
+/** What a manual run without scopes starts. */
+const WHOLE = [`check`, `secrets`, `integration`, ...FILTERED].sort()
+
+/** The steps a run of `event` on main starts when it carries `scopes`. */
+async function startedSteps(event: string, scopes = ``) {
+  const started: string[] = []
+  for (const path of HOURLY) {
+    const ci = await workflow(path)
+    if (!runsFor(ci, event, `main`, [], scopes)) continue
+    started.push(...stages(ci, event, `main`, [], scopes).flat())
+  }
+  return started.sort()
+}
+
+Deno.test(`the steps CI_STEPS names are the ones a manual run filters, each by its own name`, async () => {
+  const filtered: string[] = []
+  for (const path of HOURLY) {
+    for (const [name, step] of Object.entries((await workflow(path)).steps ?? {})) {
+      const conditions = list(step.when).filter(({ evaluate }) => evaluate?.includes(`AFFECTED`))
+      if (!conditions.length) continue
+      filtered.push(name)
+      expect(conditions.map(({ event, evaluate }) => ({ event, evaluate }))).toEqual([{
+        event: `manual`,
+        evaluate: `AFFECTED_SCOPES in ["", nil] || "${name}" in split(AFFECTED_SCOPES, ",")`,
+      }])
+    }
+  }
+  const always = [`check`, `secrets`, `integration`]
+  expect(filtered.sort()).toEqual(
+    Object.keys(CI_STEPS).filter((name) => !always.includes(name)).sort(),
+  )
+  expect(filtered).toEqual([...FILTERED].sort())
+})
+
+Deno.test(`cron, tag and plain manual runs start every step they did before`, async () => {
+  expect(await startedSteps(`manual`)).toEqual(WHOLE)
+  for (const event of [`cron`, `tag`]) {
+    expect(await startedSteps(event, `check`)).toEqual(await startedSteps(event))
+  }
+  expect(await startedSteps(`cron`)).toContain(`e2e-full`)
+  expect(await startedSteps(`tag`)).toContain(`lighthouse`)
+})
+
+Deno.test(`a scoped manual run starts only the three unfiltered steps when nothing else is needed`, async () => {
+  expect(await startedSteps(`manual`, `check,secrets,integration`)).toEqual(
+    [`check`, `integration`, `secrets`],
+  )
+  for (const path of [BROWSER, NIGHTLY]) {
+    const ci = await workflow(path)
+    expect(runsFor(ci, `manual`, `main`, [], `check,secrets,integration`)).toBe(false)
+  }
+})
+
+for (const step of FILTERED) {
+  Deno.test(`a manual run's scopes decide whether ${step} starts, and nothing else`, async () => {
+    // Every browser step needs `ready`, which the updater names whenever it names one of them.
+    const out = step === `ready` ? [`ready`, `browser`, `lighthouse`, `e2e-full`] : [step]
+    const without = WHOLE.filter((name) => !out.includes(name))
+    expect(await startedSteps(`manual`, without.join(`,`))).toEqual(without)
+    expect(await startedSteps(`manual`, WHOLE.join(`,`))).toEqual(WHOLE)
+  })
+}
+
+Deno.test(`Lighthouse still runs after \`ready\` when the browser step is filtered out`, async () => {
+  const ci = await browserWorkflow()
+  expect(stages(ci, `manual`, `main`, [], `ready,lighthouse`)).toEqual([[`ready`], [`lighthouse`]])
+})
+
+Deno.test(`\`check\` refuses scopes that miss a needed step before it runs the tests`, async () => {
+  const commands = list((await workflow()).steps?.check.commands).map((line) => line.trim())
+  expect(commands.at(-2)).toBe(`deno task affected --check-scopes`)
+})
+
+Deno.test(`playwright.config.ts and e2e-local.sh match on navigation and spec timeouts`, async () => {
+  const readTimeout = (source: string, pattern: RegExp, label: string) => {
+    const match = pattern.exec(source)
+    if (!match) throw new Error(`missing ${label}`)
+    return Number(match[1].replaceAll(`_`, ``))
+  }
+  const files = [`playwright.config.ts`, `infra/scripts/e2e-local.sh`]
+  const configs = await Promise.all(
+    files.map(async (file) => {
+      const source = await read(file)
+      return {
+        file,
+        navigationTimeout: readTimeout(
+          source,
+          /\bnavigationTimeout:\s*([\d_]+)/,
+          `${file} navigationTimeout`,
+        ),
+        timeout: readTimeout(source, /^ {2}timeout:\s*([\d_]+)/m, `${file} timeout`),
+      }
+    }),
+  )
+  for (const config of configs) {
+    expect({ file: config.file, navigationTimeout: config.navigationTimeout }).toEqual({
+      file: config.file,
+      navigationTimeout: 90_000,
+    })
+    expect({ file: config.file, timeout: config.timeout }).toEqual({
+      file: config.file,
+      timeout: 120_000,
+    })
+    expect(config.timeout).toBeGreaterThan(config.navigationTimeout)
+  }
+  expect(configs[0].navigationTimeout).toBe(configs[1].navigationTimeout)
+  expect(configs[0].timeout).toBe(configs[1].timeout)
 })

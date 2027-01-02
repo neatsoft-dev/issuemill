@@ -6,8 +6,8 @@
  * @module
  */
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
-import { main as lessonCli } from "../../libs/server/engine-lessons/cli.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { lessonCli } from "../../libs/server/engine-lessons/+lib.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 
 /** The `engine:lesson` task's permissions; `tests` in this folder hold the task to them. */
 export const PERMISSIONS = [`--no-prompt`, `-E`, `-N=$DB_HOST:$DB_PORT`] as const

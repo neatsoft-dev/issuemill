@@ -41,7 +41,9 @@ export async function stubSlack(page: Page, connected: boolean, count = 33): Pro
     if (stub.disconnectStatus !== 200) {
       return route.fulfill({
         status: stub.disconnectStatus,
-        json: { error: { code: `internal`, message: `No` } },
+        json: {
+          error: { code: stub.disconnectStatus === 409 ? `conflict` : `internal`, message: `No` },
+        },
       })
     }
     stub.installs = stub.installs.filter((install) => install.id !== id)

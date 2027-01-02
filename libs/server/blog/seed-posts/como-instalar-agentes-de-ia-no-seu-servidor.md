@@ -166,7 +166,7 @@ rodou.
 
 Você também pode fazer cada passo sozinho. O {product} é gratuito e de código aberto sob a licença
 AGPL-3.0 (você pode usar e modificar, e as mudanças que você compartilhar continuam abertas), com
-todos os recursos, quando o código-fonte for aberto. Se preferir que eu continue cuidando dele
+todos os recursos. Se preferir que eu continue cuidando dele
 depois da primeira semana, isso é o serviço gerenciado, e
 [como ele funciona semana a semana](/pt-BR/blog/desenvolvimento-de-software-terceirizado-com-ia) tem
 um texto próprio. Se você quer a instalação, [me fale dos seus repositórios](/pt-BR/contact).

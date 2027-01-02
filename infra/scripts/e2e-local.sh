@@ -8,6 +8,10 @@
 #   deno task e2e:local -g "signing another"     tests whose title matches
 #   deno task e2e:local --smoke                  the smoke set: the specs CI runs on a pull request
 #                                                (`SMOKE_SPECS` of `e2e-local-plan.ts`)
+#   deno task e2e:local --tier=issuemill,core    the specs of those tiers (`TIERS` of
+#                                                `e2e-local-plan.ts`), with no spec or `--smoke`
+#                                                beside it; `--shard=1/2` takes a part of them,
+#                                                and a shard that gets none passes and runs nothing
 #
 # Website specs (`e2e/mpa/*.mpa.ts`) run instead when one is named, with every argument, through
 # `e2e/mpa/run.sh`: this script gives it Postgres and Valkey (containers, or `E2E_SERVICES` below)
@@ -15,8 +19,8 @@
 #   deno task e2e:local e2e/mpa/site.mpa.ts          one website spec; `:42` and `-g` work too
 #
 # What it starts, each on a spare loopback port, and removes again when it ends or is stopped:
-#   - Postgres and Valkey containers named `template-e2e-…`, with `CONTAINER_PROVIDER` (`podman`
-#     by default here; `deno task compose` runs Docker by default), their data in memory;
+#   - Postgres and Valkey containers named `template-e2e-…`, with `CONTAINER_PROVIDER` (by
+#     default the one that is installed, and Podman when both are), their data in memory;
 #   - the API, the worker and the Vite dev server of this checkout (`E2E_SPA=built` puts the
 #     built SPA there instead, see below);
 #   - a file store in memory for the API (`e2e-local-files.ts`), so a spec can upload a file;
@@ -76,8 +80,9 @@
 #     and an installed nginx, and it does not prove the `COPY` lines of the Dockerfile. The
 #     default, `container`, builds and runs the image.
 #
-# Needs: Deno, a container tool, `curl`, `openssl`, and the Chromium of the pinned Playwright
-# (`deno task e2e:browser`). `E2E_CHROMIUM` names another Chromium
+# Needs: Deno, a container tool, `curl`, `openssl`, the Chromium of the pinned Playwright
+# (`deno task e2e:browser`), and, except for website specs, a system that resolves `app.localhost`
+# (docs/browser-tests.md). `E2E_CHROMIUM` names another Chromium
 # binary to use instead. `E2E_LOCAL_TIMEOUT` is the deadline of one Playwright pass in seconds
 # (1500 by default).
 #
@@ -98,7 +103,15 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT"
 
-CONTAINER=${CONTAINER_PROVIDER:-podman}
+CONTAINER=${CONTAINER_PROVIDER:-}
+if [ -z "$CONTAINER" ]; then
+  for tool in podman docker; do
+    if command -v "$tool" >/dev/null; then
+      CONTAINER=$tool
+      break
+    fi
+  done
+fi
 SERVICES=${E2E_SERVICES:-containers}
 BUILT_SERVER=${E2E_BUILT:-container}
 case "$SERVICES" in containers | environment) ;; *)
@@ -129,6 +142,11 @@ while IFS= read -r line; do
       PASS_ARGS+=("")
       ;;
     "arg "*) PASS_ARGS[-1]+="${line#arg }"$'\n' ;;
+    # Nothing is started yet, so there is nothing to clean up.
+    "empty "*)
+      echo "[e2e:local] shard ${line#empty } got no spec of the chosen tiers: nothing to run"
+      exit 0
+      ;;
   esac
 done <<<"$PLAN"
 [ ${#PASS_SERVER[@]} -gt 0 ] || { echo "e2e-local-plan.ts gave no pass"; exit 1; }
@@ -151,8 +169,16 @@ elif [[ " ${PASS_SERVER[*]} " == *" built "* ]]; then
   [ "$BUILT_SERVER" = nginx ] && TOOLS+=(nginx) || TOOLS+=("$CONTAINER")
 fi
 for tool in "${TOOLS[@]}"; do
-  command -v "$tool" >/dev/null || { echo "e2e:local needs $tool"; exit 1; }
+  command -v "$tool" >/dev/null || { echo "e2e:local needs ${tool:-podman or docker}"; exit 1; }
 done
+
+# Chromium resolves *.localhost itself; the requests a spec makes outside the browser ask the system
+# resolver. Website specs use 127.0.0.1.
+if [[ " ${PASS_SERVER[*]} " != *" site "* ]] && ! getent hosts app.localhost >/dev/null 2>&1; then
+  echo "e2e:local needs app.localhost to resolve on this machine. Add this line to /etc/hosts:"
+  echo "127.0.0.1 app.localhost"
+  exit 1
+fi
 
 log() { echo "[e2e:local] $*"; }
 
@@ -553,10 +579,6 @@ start admin-proxy env FRONT_PORT="$ADMIN_FRONT_PORT" API_PORT="$API_PORT" SPA_PO
   infra/scripts/e2e-local-proxy.ts
 wait_for admin-proxy "${PIDS[-1]}" 30 answers "http://127.0.0.1:$ADMIN_FRONT_PORT/"
 
-# Chromium resolves *.localhost itself; Playwright's own requests ask the system resolver.
-getent hosts app.localhost >/dev/null 2>&1 ||
-  log "warning: app.localhost does not resolve here; requests the specs make outside the browser will fail"
-
 if [ -n "${E2E_COMMAND:-}" ]; then
   # In the background, so a signal reaches the traps above while it runs.
   log "running E2E_COMMAND at http://app.localhost:$FRONT_PORT"
@@ -588,7 +610,8 @@ export default defineConfig({
     chromium: devices["Desktop Chrome"],
     use: {
       actionTimeout: 30_000,
-      navigationTimeout: 30_000,
+      // The admin app's first load on a cold dev server is slow on a busy host.
+      navigationTimeout: 90_000,
       trace: Deno.env.get("CI") ? "off" : "retain-on-failure",
       $LAUNCH
     },
@@ -597,8 +620,8 @@ export default defineConfig({
   testDir: "$COPY_DIR",
   outputDir: "$COPY_DIR/results",
   // The same limits as the root playwright.config.ts: a loaded machine fails healthy specs at the
-  // base 30 s per test, 5 s per assertion and 10 s per action or navigation (\`use\` above).
-  timeout: 60_000,
+  // base 30 s per test, 5 s per assertion and 10 s per action or navigation (raised in \`use\` above).
+  timeout: 120_000,
   expect: { timeout: 10_000 },
   reporter: [["$ROOT/e2e/fixtures/reporter.ts", { fromDir: "$COPY_DIR", toDir: "$ROOT/e2e" }], ["html", { open: "never" }], ["list"]],
 })

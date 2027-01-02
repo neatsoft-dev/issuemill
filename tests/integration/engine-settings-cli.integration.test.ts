@@ -1,5 +1,6 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type postgres from "postgres"
 import { UserRole } from "@domain/identity"
 import { CEILING_SET_EVENT } from "@domain/engine"
@@ -119,6 +120,7 @@ Deno.test(`engine:settings group create makes a group the owner owns once, and t
       projects: [],
       limitUsd: 0,
       todayUsd: 0,
+      pause: null,
     }])
   })
 })
@@ -268,6 +270,35 @@ Deno.test(`engine:settings set account-pause pauses one account, the read lists 
   })
 })
 
+Deno.test(`engine:settings set group-pause pauses one group, the read lists only pauses in force, and off resumes it`, async () => {
+  await withSchema(async (sql) => {
+    const owner = await account(sql, UserRole.ADMIN)
+    const alpha = uuidV7()
+    const beta = uuidV7()
+    await sql`INSERT INTO groups (id, name, owner_user_id) VALUES (${alpha}, 'Alpha', ${owner}), (${beta}, 'Beta', ${owner})`
+    await sql`
+      INSERT INTO engine_group_pauses (group_id, reason, until, updated_by)
+      VALUES (${beta}, 'ended', ${NOW}, ${owner})`
+    const line = `set group-pause evening break --group Alpha --until 2026-11-28T08:00:00Z`
+    const change = output(await run(sql, line))
+    output(await run(sql, line))
+    const until = `2026-11-28T08:00:00.000Z`
+    expect(change).toEqual({ reason: `evening break`, previous: null, until })
+    expect(await count(sql, `group.pause_set`)).toBe(1)
+    const groups = async () =>
+      output<{ groups: { id: string; pause: unknown }[] }>(await run(sql, ``)).groups
+    expect((await groups()).find((g) => g.id === alpha)?.pause).toEqual({
+      reason: `evening break`,
+      until,
+    })
+    expect((await groups()).find((g) => g.id === beta)?.pause).toBe(null)
+
+    output(await run(sql, `set group-pause off --group Alpha`))
+    expect((await groups()).find((g) => g.id === alpha)?.pause).toBe(null)
+    expect(await count(sql, `group.pause_set`)).toBe(2)
+  })
+})
+
 Deno.test(`engine:settings set review writes one row and one audit row, the read shows it, and off deletes it`, async () => {
   await withSchema(async (sql) => {
     const owner = await account(sql, UserRole.ADMIN)
@@ -376,5 +407,21 @@ Deno.test(`#2571 merge-all is off by default and survives other settings until s
     output(await run(sql, `set merge-all off --project one`))
     expect(await enabled(`one`)).toBe(false)
     expect((await checkRules(sql)).get(`one`)).toMatchObject({ required: [`test`], merging: true })
+  })
+})
+
+Deno.test(`#3271 approval-checks survives other edits until it is cleared`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('one', 'acme/one')`
+    const stored = async () => (await checkRules(sql)).get(`one`)
+    output(await run(sql, `set approval-checks change-approval,change-approval --project one`))
+    expect(await stored()).toMatchObject({ approvals: [`change-approval`] })
+    output(await run(sql, `set approval-checks legal --project one`))
+    output(await run(sql, `set merge-on-green on --project one`))
+    const rule = { required: [], withoutCi: false, merging: true }
+    expect(await stored()).toEqual({ ...rule, approvals: [`legal`] })
+    output(await run(sql, `set approval-checks off --project one`))
+    expect(await stored()).toEqual(rule)
   })
 })

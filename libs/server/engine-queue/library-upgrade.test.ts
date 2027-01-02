@@ -122,6 +122,7 @@ Deno.test(`an app a major behind gets an issue for that major, with its labels a
   expect(create.filter((_, i) => create[i - 1] === `--label`)).toEqual([
     `enhancement`,
     `p1-tooling`,
+    `origin-agent`,
   ])
   const body = after(create, `--body`)
   expect(body.split(`\n`).slice(0, 4)).toEqual([

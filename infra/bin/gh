@@ -109,14 +109,20 @@ if [ "${ENGINE_RUN_ID+x}${AGENT_RUN_ID+x}" ]; then
       github.com/*) repo=${repo#github.com/} ;;
     esac
     case $repo in *[!a-zA-Z0-9_./-]*|*/*/*|-*) exit 1 ;; esac
-    if ! (
+    if ! result=$(
+      exec </dev/null 2>/dev/null
       shim=$(readlink -f "$0") && cd "${shim%/infra/bin/gh}" &&
         [ -n "$run" ] && [ -n "$ENGINE_DB_HOST" ] && [ -n "$ENGINE_DB_PORT" ] &&
         /usr/bin/env -i PATH="$PATH" HOME="$HOME" ENGINE_RUN_ID="$run" \
           DB_HOST="$ENGINE_DB_HOST" DB_PORT="$ENGINE_DB_PORT" \
           /usr/bin/timeout 30 deno task engine:agent-run check-merge ${repo:+"$repo"}
-    ) </dev/null >/dev/null 2>&1; then
-      echo "gh: Issuemill requires a manual merge or could not verify merge permission" >&2
+    ); then
+      case $result in
+        '{"success":false,"error":"manual merge required"}') reason='manual merge required' ;;
+        '{"success":false,"error":"no such project"}') reason='no such project' ;;
+        *) reason='could not verify merge permission' ;;
+      esac
+      echo "gh: Issuemill $reason" >&2
       exit 1
     fi
   fi

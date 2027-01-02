@@ -12,7 +12,7 @@ export {
   sqliteText,
 } from "./columns.ts"
 export type { TranscriptFiles } from "./files.ts"
-export { IMPORT_LOCK, type ImportOptions, importTranscripts } from "./import.ts"
+export { expireMessages, IMPORT_LOCK, type ImportOptions, importTranscripts } from "./import.ts"
 export { MAIN_CI_WINDOW_MS, NO_CI_AFTER_MS, refreshMainCi } from "./main-ci.ts"
 export { type Gh, refreshPrStats } from "./pr-stats.ts"
 export { EngineRowError, type MappedRow, recordShape } from "./row.ts"

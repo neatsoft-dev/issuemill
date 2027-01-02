@@ -10,6 +10,14 @@ A main push runs `check`, `secrets` and the four deployed images. Other pushes r
 nightly. Hourly and nightly runs add the whole suite in `e2e-nightly.yml`. Each workflow has
 its own checkout and services. Workflows run together unless ordered by `depends_on`.
 
+A manual run may set `AFFECTED_SCOPES`, a comma list of step names, and `AFFECTED_BASE`, the
+commit the changes start at; the hourly check does
+([the engine update](homelab-engine-jobs.md#the-engine-update)). Only the named steps start,
+besides `check`, `secrets` and `integration`, which always do. `check` fails a list that misses
+a step the changes need. `ready` is named whenever a browser step is. `AFFECTED_TIERS`, a comma
+list of [browser test tiers](browser-tests.md#tiers), limits `e2e-full` the same way. Without them,
+as for a manual run you start yourself, every step and spec runs. Cron and tag runs ignore both.
+
 A pull request whose title starts with `[WIP]` runs `.woodpecker/wip.yml` instead: `check` and
 `secrets` only, reported as `ci/woodpecker/pr/wip`. It shares `ci.yml`'s setup and secrets scan
 and skips dependency installation and `deno task check` only when Git proves the PR head is a
@@ -61,8 +69,8 @@ the host with it.
 - `check` runs `deno task check`: format, lint, type check and unit tests. On a pull request, the
   unit tests and `integration` run only the test files whose imports reach a file the pull request
   changes, against the tip of its target branch, and the log says how many ran and how many were
-  skipped. The clone step fetches that tip (`fetch_target_branch` in `clone:`), because only it
-  holds this private repository's GitHub login; when git cannot list the changes, the step fails.
+  skipped. The clone step fetches that tip (`fetch_target_branch` in `clone:`), because no later
+  step fetches; when git cannot list the changes, the step fails.
   A change the imports cannot show (`deno.lock`, a `deno.json`, `.woodpecker/`, the migrations,
   `schema.sql`, fixtures, the test scripts: `RUN_ALL` in `infra/scripts/test.ts`) runs them all,
   as does an edit with missing or invalid file data. Edits use Woodpecker’s `CI_PIPELINE_FILES`
@@ -72,8 +80,8 @@ the host with it.
   CI has no `heavy.sh` limiter, so `check` runs at once ([development.md](development.md)).
 - `secrets` scans commits for secrets with gitleaks, beside `check`, on every event `check` runs
   on. Every event scans the whole history of the commit, so a key added and then removed still
-  fails it. The workflow clones the whole history for it (`clone:` in ci.yml), because only the
-  clone step holds this private repository's GitHub login. The log shows each finding with its
+  fails it. The workflow clones the whole history for it (`clone:` in ci.yml), because no later
+  step fetches. The log shows each finding with its
   value redacted. Run it locally with `gitleaks git . --redact` (every branch) or
   `gitleaks git . --redact --log-opts=origin/main..HEAD` (only your branch's commits). A fake
   secret in a test file (`*.test.ts`, `*.test.tsx`) passes when its value contains `fake` (any
@@ -122,8 +130,10 @@ the host with it.
   `run.sh` measures just those pages again, the same way, up to three rounds in all; a page that
   misses in every round fails the step. Each round logs the host's load and every run's metrics.
   Lighthouse waits for the first stage (`ready`, `browser` and `e2e-smoke`, skipping any that do not
-  run). It measures alone before the nightly `e2e-full` shards start. There are no path skips.
-- Pushes and manual runs on `main` build the four deployed images. `image-api`, `image-spa-prod`,
+  run). It measures alone before the nightly `e2e-full` shards start. No page is skipped by path;
+  only a manual run's `AFFECTED_SCOPES` can leave the whole step out.
+- Pushes and manual runs on `main` build the four deployed images (a manual run with
+  `AFFECTED_SCOPES` builds the named ones). `image-api`, `image-spa-prod`,
   `image-admin-prod` and `image-mpa-prod` each join `Dockerfile.base` to the app's Dockerfile
   so the build needs no published base. The nightly run builds the Node and Bun versions of the
   API and website (`image-node`, `image-bun`, `image-mpa-node` and `image-mpa-bun`). A tag
@@ -138,12 +148,15 @@ the host with it.
   browser fails here.
 - `e2e-full`, in `e2e-nightly.yml`, runs every `e2e/*.e2e.ts` hourly and nightly: `deno task
   e2e:local --max-failures=10 --shard=<n>/2`, one workflow per shard (the `matrix` list; it must
-  hold every shard of the total), with the built SPA in the container's own nginx for the offline
-  specs (`OFFLINE_SPECS`; `E2E_BUILT=nginx`). The suite is split because one workflow cannot hold it
+  hold every shard of the total), all in one pass on the built SPA in the container's own nginx
+  (`E2E_SPA=built`, `E2E_BUILT=nginx`): on a busy host the dev server, which sends every module on
+  its own, is too slow for the limits. The suite is split because one workflow cannot hold it
   within the server's 90-minute limit. The workflow waits for `ci-browser.yml`, so Lighthouse
   measures with no suite beside it, and runs when that one is red too. It is not part of the
   pull-request check, so it blocks no pull request by its checks; a red nightly run says a merge
   broke a screen outside the smoke set.
+- Both files carry `speed: fast`, so only the machines with that label run them. On a busier one the
+  browser tests and Lighthouse missed their limits.
 - The browser steps of both files run in Seed's CI image ("The CI image" below), built on
   `mcr.microsoft.com/playwright`, which ships Chromium and its system libraries, with the pinned
   Deno release in it. Playwright's own browser download, run through Deno in the plain Deno image,
@@ -152,7 +165,7 @@ the host with it.
   `valkey-smoke`, so it cannot take jobs from `browser` or lose its own jobs to that worker.
   The website and SPA scripts in `browser` still share the checkout's key file and `valkey`,
   so they run in sequence. Each stack has its own database on the same Postgres service.
-- Both browser-test steps stop after that many failed tests (`e2e-full` counts them per pass).
+- Both browser-test steps stop after that many failed tests.
   With sign-in broken every test fails, each after 30 s, and a step would otherwise run into its
   limit for one pass: 25 minutes for `e2e-smoke`, 55 for `e2e-full`.
 - Pull requests, tags, nightly cron runs and local runs do not retry failed tests: one failure
@@ -204,12 +217,14 @@ as `@daily`, with no seconds field, in the cron's time zone, UTC unless set.
 [The engine update](homelab-engine-jobs.md#the-engine-update) tests changed main hourly,
 then deploys the newest verified commit. Its Woodpecker account needs
 permission to request manual pipelines. A hotfix uses the same checks immediately.
-The manual pipeline includes integration, runtime checks, all four deployed image builds,
-MPA, SPA, quick Lighthouse and both end-to-end shards. The updater reports failures, and tests
-that passed only on a retry, separately from merge checks, and blocks deployment if any retry log
-is missing, unreadable, empty or incomplete. If the push ends in `ERROR` with
+The manual pipeline includes integration and, as far as the changes need them, runtime checks,
+the four deployed image builds, MPA, SPA, quick Lighthouse and both end-to-end shards. The updater
+reports failures, and tests that passed only on a retry, separately from merge checks, and blocks
+deployment if any retry log is missing, unreadable, empty or incomplete. If the push ends in
+`ERROR` with
 `Pipeline was canceled`, the updater can still deploy that SHA when the suite proves all four
-image builds passed and every other check succeeded. It checks the exact SHA again before
+image builds passed, or were proven at an earlier commit and unchanged, and every other check
+succeeded. It checks the exact SHA again before
 deployment, even after the commit leaves the 20 most recent main commits.
 
 ### Seven-day switch and undo

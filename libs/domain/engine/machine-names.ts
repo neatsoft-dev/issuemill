@@ -13,19 +13,23 @@ export const REPO = `spy4x/issuemill`
 /** The slug before the rename to Issuemill; GitHub redirects it to {@link REPO}. */
 export const OLD_REPO = `spy4x/ringmaster`
 
-/** Whether `slug` names this repository under either name, in any case, as GitHub matches it. */
-export function isRepo(slug: string): boolean {
+/** The public repository's slug on GitHub for Stage 2 development. */
+export const PUBLIC_REPO = `neatsoft-dev/issuemill`
+
+/** Whether `slug` names this repository under {@link REPO}, {@link OLD_REPO} or `activeRepo`. */
+export function isRepo(slug: string, activeRepo = REPO): boolean {
   const lower = slug.toLowerCase()
-  return lower === REPO || lower === OLD_REPO
+  return lower === activeRepo.toLowerCase() || lower === REPO || lower === OLD_REPO
 }
 
-/** What `git remote get-url origin` may print for this repository, over SSH or HTTPS. */
-const ORIGIN_URL =
-  /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)(?:spy4x\/ringmaster|spy4x\/issuemill)(?:\.git)?$/
+/** What `git remote get-url origin` may print for a GitHub repository, over SSH or HTTPS. */
+const ORIGIN_PATH =
+  /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+?)(?:\.git)?$/
 
-/** Whether `url`, as `git remote get-url origin` prints it, is this repository under either name. */
-export function isRepoOrigin(url: string): boolean {
-  return ORIGIN_URL.test(url)
+/** Whether `url`, as `git remote get-url origin` prints it, is this repository. */
+export function isRepoOrigin(url: string, activeRepo = REPO): boolean {
+  const match = ORIGIN_PATH.exec(url)
+  return match !== null && isRepo(match[1], activeRepo)
 }
 
 /** The deployed engine's folder in `~/apps`. */

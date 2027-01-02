@@ -12,6 +12,7 @@ import {
   pipelinesEntry,
   projectOf,
   refsIn,
+  replacedBy,
   startDateArrived,
   startDateHold,
   startDateReason,
@@ -528,4 +529,84 @@ Deno.test(`a later step names its first step in a "Step of" or "Step 2 of" line`
 Deno.test(`a "Step of" line inside fenced code, mid-sentence or naming itself counts for nothing`, () => {
   const body = "```\nStep of #5\n```\nThis is no Step of #6.\nStep of #3"
   expect(stepOf(body, OWN)).toEqual([])
+})
+
+const ownerComment = (body: string) => ({ author: { login: `acme` }, body })
+
+Deno.test(`replacedBy reads an agent-prefixed "Superseded by" issue URL`, () => {
+  const comments = [
+    ownerComment(
+      `<!-- agent -->\nSuperseded by https://github.com/acme/shop/issues/3340, see notes.`,
+    ),
+  ]
+  expect(replacedBy(comments, OWN)).toBe(`acme/shop#3340`)
+})
+
+Deno.test(`replacedBy normalizes replaced by, duplicate of and moved to with markdown prefixes`, () => {
+  const cases = [
+    `**Replaced by:** #3340`,
+    `> - duplicate of shop#3340`,
+    `1. __MOVED TO__ acme/shop#3340`,
+    `Done. Superseded by: #3340`,
+    `__Superseded by__: **#3340**`,
+  ]
+  for (const body of cases) {
+    expect(replacedBy([ownerComment(body)], OWN), body).toBe(`acme/shop#3340`)
+  }
+})
+
+Deno.test(`replacedBy ignores non-owner comments and deleted authors`, () => {
+  const comments = [
+    { author: { login: `stranger` }, body: `Superseded by #3340` },
+    { author: null, body: `Replaced by #3341` },
+  ]
+  expect(replacedBy(comments, OWN)).toBeNull()
+})
+
+Deno.test(`replacedBy returns the newest owner replacement comment`, () => {
+  const comments = [
+    ownerComment(`Superseded by #100`),
+    ownerComment(`Actually, not a replacement.`),
+    ownerComment(`Replaced by #200`),
+    { author: { login: `stranger` }, body: `Moved to #300` },
+  ]
+  expect(replacedBy(comments, OWN)).toBe(`acme/shop#200`)
+})
+
+Deno.test(`replacedBy ignores self-references`, () => {
+  expect(replacedBy([ownerComment(`Superseded by #3`)], OWN)).toBeNull()
+  expect(replacedBy([ownerComment(`Duplicate of acme/shop#3`)], OWN)).toBeNull()
+})
+
+Deno.test(`replacedBy ignores pull request URLs`, () => {
+  const comments = [ownerComment(`Superseded by https://github.com/acme/shop/pull/3340`)]
+  expect(replacedBy(comments, OWN)).toBeNull()
+})
+
+Deno.test(`replacedBy ignores fenced code blocks, HTML comments and indented code`, () => {
+  const cases = [
+    "```\nSuperseded by #3340\n```",
+    `<!-- Superseded by #3340 -->`,
+    `context\n\n    Superseded by #3340`,
+  ]
+  for (const body of cases) {
+    expect(replacedBy([ownerComment(body)], OWN), body).toBeNull()
+  }
+})
+
+Deno.test(`replacedBy ignores mid-sentence mentions and normal close notes`, () => {
+  const cases = [
+    `This was not superseded by #3340`,
+    `Fixed in #3340`,
+    `Closed because it is already replaced by #3340`,
+  ]
+  for (const body of cases) {
+    expect(replacedBy([ownerComment(body)], OWN), body).toBeNull()
+  }
+})
+
+Deno.test(`replacedBy scans worst-case untrusted input without backtracking`, () => {
+  const bad = `${` `.repeat(20_000)}${`_`.repeat(20_000)}${`#`.repeat(25_536)}`
+  const comments = Array.from({ length: COMMENTS_MAX }, () => ownerComment(bad))
+  expect(replacedBy(comments, OWN)).toBeNull()
 })

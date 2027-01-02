@@ -234,6 +234,26 @@ Deno.test(`a save to a release that left the stage it read changes nothing`, asy
   })
 })
 
+Deno.test(`repository scope merges and tags only the selected release`, async () => {
+  await withSchema(async (sql) => {
+    const bump = await release(sql, `bump-pr`, { source: `acme/other#1` })
+    const checks = await release(sql, `checks`, { source: `acme/another#2`, mergeCommit: SQUASH })
+    await sql`UPDATE queue_releases SET repo = split_part(source, '#', 1)`
+    const target = await release(sql, `bump-pr`)
+    const gh = fakeGh()
+    greenPr(gh)
+    const h = host(gh)
+    const pass = releaseTagger(sql, h.ports, () => NOW)
+    expect(await pass(``)).toEqual([])
+    expect(gh.calls).toEqual([])
+    expect(h.calls).toEqual([])
+    expect(await pass(UI)).toHaveLength(2)
+    expect((await row(sql, target)).stage).toBe(`tag-build`)
+    expect((await row(sql, bump)).stage).toBe(`bump-pr`)
+    expect((await row(sql, checks)).stage).toBe(`checks`)
+  })
+})
+
 Deno.test(`a release of a project in shadow mode stays untouched, with no command or gh call`, async () => {
   await withSchema(async (sql) => {
     const merging = await release(sql, `bump-pr`, { issue: `spy4x/seed#4` })

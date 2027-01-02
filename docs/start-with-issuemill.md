@@ -1,35 +1,34 @@
 # Start with Issuemill
 
-Issuemill's source is not public yet and only I sign in, so today you can watch it, follow it, or
-have me set it up or run it for you.
+Issuemill's source is public, so you can run it on your own Linux machine, or have me set it up or
+run it for you.
 
 Issuemill runs AI coding agents (Claude Code) on GitHub issues. Each run takes one issue, a second
 agent reviews every change against written rules before it merges, and a daily limit per Claude
-account caps the spend. It runs on my own machine, on my own Claude Code subscription.
+account caps the spend.
 
-**You need:** a browser. To follow the build by email, an email address.
+## Run it yourself
+
+The source is on [GitHub](../README.md) under AGPL-3.0, free to run on your
+own server with every feature. It is a job for a developer: [the install guide](install.md) starts
+from a clean Linux machine, and the other Self-host guides cover a domain and backups.
 
 ## Watch it work
 
-The [home page](/#demo) is where a short video of it goes: one issue, from the queue to the merge.
+The [home page](/#watch) shows a short video of one issue going from the queue to a merged pull
+request.
 
 ## Follow the build
 
 - [The blog](/blog): what I build into Issuemill and what I learn on the way, failures included.
-- [The newsletter](/subscribe): a short email when Issuemill changes, and one when its source
-  opens. Confirm once by email, unsubscribe in one click.
+- [The newsletter](/subscribe): a short email when Issuemill changes. Confirm once by
+  email, unsubscribe in one click.
 
 ## Have it set up or run for you
 
 Issuemill is how I work every day: agents follow written rules, a second agent checks every change
 before it merges, and a daily limit you set caps the spend. I set it up on your servers, run it for
 you every month, or set up the same workflow for your team.
-
-## When the source opens
-
-The source will open under AGPL-3.0, free to run on your own server with every feature; the
-Self-host guides in these docs are for that day. It has no date yet, and the newsletter tells you
-when.
 
 ## Next
 

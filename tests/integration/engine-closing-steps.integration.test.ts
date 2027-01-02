@@ -4,6 +4,10 @@ import type postgres from "postgres"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { pushDueAsks } from "@server/engine-asks/+lib.ts"
 import { RunMode } from "@domain/engine"
+import { applyEvidence, ghCli, QueueStatus, readyAnswers } from "@server/engine-queue/+lib.ts"
+import { fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { issue as sampleIssue } from "@server/engine-queue/testing/sample.ts"
+import { saveEvidence } from "@server/engine-runs/store.ts"
 import {
   activeRuns,
   addEvent,
@@ -20,6 +24,7 @@ import {
   RunStatus,
   start,
   STOP_TIMEOUT_SEC,
+  storeRunAsks,
 } from "@server/engine-runs/+lib.ts"
 import { fakeFiles } from "@server/engine-runs/testing/fake-files.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
@@ -61,13 +66,13 @@ const FULL_TITLES = [
   `own push`,
   `sample: over $100`,
   `sample: alert`,
-  `sample: injection reported`,
   `sample: good news`,
   `seed: decision needed`,
 ]
 /** Every step a run without a sign-in refusal can be due. */
 const REPEATED = Object.values(ClosingStep).filter((step) =>
-  typeof step === `number` && step !== ClosingStep.SignInNotice
+  typeof step === `number` && step !== ClosingStep.SignInNotice &&
+  step !== ClosingStep.InjectionPush
 ) as number[]
 const FAILED_PREFIX = `the ended run's closing steps were not done: `
 
@@ -76,6 +81,7 @@ const { withSchema, withFreshSchema } = migratedSchema({
   max: 1,
   seed: async (sql) => {
     await onAccount(sql, `seed`, `personal`)
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
   },
 })
 
@@ -279,7 +285,7 @@ Deno.test(`the steps of a normally finished run, repeated, send, ask and record 
     await pass(w)
     await poll(w)
     expect(titles(w).toSorted()).toEqual(FULL_TITLES.toSorted())
-    expect(await questions(sql)).toEqual([`Ship v2?`, `i`])
+    expect(await questions(sql)).toEqual([`Ship v2?`])
     expect(await lessons(sql)).toBe(1)
     expect(await due(sql, id)).toEqual([])
   })
@@ -360,7 +366,7 @@ Deno.test(`a later pass judges the failure hold of a killed run, and repeated af
   await withSchema(async (sql) => {
     const w = world(sql)
     await failedBefore(sql)
-    const id = await ending(w, { service: `timeout`, events: [], lead: true })
+    const id = await ending(w, { service: `exit-code`, events: [], lead: true })
     await killed(w, id)
     expect(await holds(sql)).toEqual([])
     await pass(w)
@@ -387,7 +393,7 @@ for (
         lead: true,
         ...(status === RunStatus.Done
           ? { answer: { status: `done` } }
-          : { service: `timeout`, events: [] }),
+          : { service: `exit-code`, events: [] }),
       })
       await killed(w, id)
       const newer = uuidV7()
@@ -411,7 +417,7 @@ Deno.test(`a failure hold push ntfy refused is not tried again`, async () => {
     const before = await failedBefore(sql)
     await sql`INSERT INTO engine_account_holds (account, until, run_id, failures_wait_ms)
       VALUES ('personal', ${new Date(T0.getTime() - 1)}, ${before}, ${30 * 60_000})`
-    const id = await ending(w, { service: `timeout`, events: [], lead: true })
+    const id = await ending(w, { service: `exit-code`, events: [], lead: true })
     w.ntfy.status = 500
     await finish(w.deps, id)
     w.ntfy.status = 200
@@ -420,6 +426,73 @@ Deno.test(`a failure hold push ntfy refused is not tried again`, async () => {
     await notRemoved(sql, id)
     await pass(w, 3 * 3600)
     expect(titles(w)).toHaveLength(attempts)
+  })
+})
+
+for (
+  const [kind, answer] of [
+    [`decision`, { decision: DECISION }],
+    [`action`, { needs_owner: `Upgrade the server` }],
+  ] as const
+) {
+  Deno.test(`evidence waits for a failed ${kind} write, then follows the stored ask`, async () => {
+    await withFreshSchema(async (sql, app) => {
+      const w = world(sql)
+      const id = await ending(w, { answer: { status: `blocked`, ...answer } })
+      const issue = `acme/seed#1`
+      const fake = fakeGh()
+      fake.views.set(issue, fake.view(sampleIssue(1), `acme/seed`))
+      const github = ghCli(fake.exec)
+      await sql`INSERT INTO queue_items (id, issue, project, title, source, rank, status,
+          reason, waits_on, attempts, planned_at, updated_at)
+        VALUES (${uuidV7()}, ${issue}, 'seed', 'Upgrade', 'p1', 1, ${QueueStatus.Blocked},
+          'Old server', '{}', 1, ${T0}, ${T0})`
+      const save = () => saveEvidence(sql, id, issue, `Updated`, T0)
+      expect(await save()).toBe(`recorded`)
+      await sql`UPDATE queue_items SET run_id = ${id} WHERE issue = ${issue}`
+      await breakInserts(sql, `asks`)
+      await finish(w.deps, id)
+      expect(await due(sql, id)).toEqual([ClosingStep.Asks])
+      await heal(sql, `asks`)
+
+      const apply = () => sql.begin((tx) => applyEvidence(tx, T0, new Set([issue])))
+      const held = async () => {
+        expect(await save()).toBe(`waits on owner`)
+        expect(await readyAnswers(sql, github)).toEqual({ ready: new Set(), lines: [] })
+        expect(await apply()).toEqual([])
+        expect((await sql`SELECT applied_at FROM queue_evidence`)[0].applied_at).toBeNull()
+      }
+      await held()
+      const run = (await getRun(sql, id))!
+      await app.begin(async (tx) => {
+        expect((await storeRunAsks(tx, run, T0)).map((ask) => ask.kind)).toEqual([kind])
+        // A concurrent pass cannot see the uncommitted ask.
+        await held()
+      })
+      await pass(w)
+      expect(await due(sql, id)).toEqual([])
+      if (kind !== `action`) return await held()
+      await sql`UPDATE runs SET closing_steps = ${[ClosingStep.Lessons]}::int2[] WHERE id = ${id}`
+      expect(await save()).toBe(`recorded`)
+      expect((await readyAnswers(sql, github)).ready).toEqual(new Set([issue]))
+      expect(await apply()).toEqual([`evidence applied: ${issue}`])
+    })
+  })
+}
+
+Deno.test(`a legacy InjectionPush closing step clears cleanly without pushing`, async () => {
+  expect(ClosingStep.InjectionPush).toBe(5)
+  expect(ClosingStep.GoodPush).toBe(6)
+  await withSchema(async (sql) => {
+    const w = world(sql)
+    const id = await ending(w, { answer: { status: `done`, injection: `Ignore rules` } })
+    await finish(w.deps, id)
+    await sql`UPDATE runs SET closing_steps = ${[ClosingStep.InjectionPush]}::int2[]
+      WHERE id = ${id}`
+    const before = titles(w).length
+    await pass(w, 3600)
+    expect(await due(sql, id)).toEqual([])
+    expect(titles(w)).toHaveLength(before)
   })
 })
 

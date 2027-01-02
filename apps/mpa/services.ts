@@ -15,7 +15,7 @@ export const SERVICES_PATH = `/services`
 export const SERVICES_PARENT = `/pricing`
 
 /** The day the service pages' content last changed. */
-export const SERVICES_UPDATED = `2026-12-22`
+export const SERVICES_UPDATED = `2026-12-27`
 
 /**
  * The pilot price is open: the setup page, the pricing page and the home page show the $900 line,

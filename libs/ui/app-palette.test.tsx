@@ -51,7 +51,7 @@ afterEach(async () => {
 })
 
 describe("paletteOptions", () => {
-  it("lists the seven pages, the daily digests, the chat, the profile, Add project, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
+  it("lists the seven pages, the daily digests, the weekly messages, the chat, the profile, Add project, Keyboard shortcuts and Sign out, each with the spec's aliases", () => {
     expect(paletteOptions(EN, {}).map((option) => [option.label, option.aliases, option.kbd]))
       .toEqual([
         [`Go to Now`, [`Go to Now`, `home`, `live`, `dashboard`], undefined],
@@ -89,6 +89,11 @@ describe("paletteOptions", () => {
           [`Go to daily digests`, `digest`, `report`, `nightly`, `daily report`],
           undefined,
         ],
+        [
+          `Go to weekly messages`,
+          [`Go to weekly messages`, `week`, `ideas`, `shipped`, `approve`, `skip`, `идеи`],
+          undefined,
+        ],
         [`Go to chat`, [`Go to chat`, `ask`, `question`, `chat`, `чат`, `вопрос`], undefined],
         [`Go to profile`, [`Go to profile`, `settings`, `account`], undefined],
         [`Add project`, [`Add project`, `register`, `new project`, `repo`], undefined],
@@ -107,6 +112,7 @@ describe("paletteOptions", () => {
       { kind: `page`, href: RINGMASTER_PATHS.priorities },
       { kind: `page`, href: RINGMASTER_PATHS.allGroups },
       { kind: `page`, href: RINGMASTER_PATHS.digests },
+      { kind: `page`, href: RINGMASTER_PATHS.weekly },
       { kind: `page`, href: CHAT_PATH },
       { kind: `page`, href: SCREEN_PATHS.profile },
       { kind: `page`, href: PROJECT_NEW_PATH },

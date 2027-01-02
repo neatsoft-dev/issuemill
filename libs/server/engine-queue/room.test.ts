@@ -7,6 +7,24 @@ import { item, running } from "./testing/inputs.ts"
 const limits = new Map([[`seed`, 2]])
 const run = (issue: string | null, lead = true) => running({ issue, project: `seed`, lead })
 
+Deno.test(`a missing lead limit skips only ordinary work and differs from zero (#3257)`, () => {
+  const plain = item(`spy4x/seed#1`)
+  const inputs = { ceiling: null, limits: new Map<string, number>(), running: [] }
+  const why = `no lead limit found for seed`
+  expect(noLeadRoom(plain, [plain], inputs, [])).toEqual({ why, total: false })
+  expect(noSlotIn(why, `seed`)).toBe(NoSlot.Project)
+  for (const project of [null, `other`]) expect(noSlotIn(why, project)).toBe(null)
+  expect(noSlotIn(why + `!`, `seed`)).toBe(null)
+  expect(noLeadRoom(plain, [plain], inputs, [], true)).toBe(null)
+  const unblock = item(`spy4x/seed#2`, { source: `unblock:acme/shop#1` })
+  expect(noLeadRoom(unblock, [unblock], inputs, [])).toBe(null)
+  inputs.limits.set(`seed`, 0)
+  expect(noLeadRoom(plain, [plain], inputs, [])).toEqual({
+    why: `seed has 0 of 0 lead runs`,
+    total: false,
+  })
+})
+
 Deno.test(`the ceiling stops the pass, the project limit skips, an unblock item passes the limit`, () => {
   const a = item(`spy4x/seed#1`)
   const inputs = { ceiling: 3, limits, running: [run(null), run(null)] }

@@ -13,6 +13,7 @@ AccountDelete.title	21d5294717e25f75
 AnswerPanel.ago	6401900b6f334416
 AnswerPanel.alreadyHandled	30955d7ce9d7245f
 AnswerPanel.answerFailed	6c538a0b7a7a93d6
+AnswerPanel.answerLabel	0d3a4c3b928b0341
 AnswerPanel.answerSaved	1933ab77fd5be37a
 AnswerPanel.answered	c7c25336fad1c969
 AnswerPanel.answeredDone	11a6767d5674c7e4
@@ -23,6 +24,10 @@ AnswerPanel.effectFile	1115e535611b68ee
 AnswerPanel.effectLocal	d7c69c61f793f50b
 AnswerPanel.itsRun	ca8a35df04c16170
 AnswerPanel.markedDone	003a78f77384be06
+AnswerPanel.noteIncluded	70fc4146a54d5451
+AnswerPanel.noteLabel	a3ec99a606eaaab9
+AnswerPanel.noteOrAnswerLabel	b2d28c2bc69b0328
+AnswerPanel.noteTooLong	9b42b1e81a491122
 AnswerPanel.openOnGitHub	03f69885814b5b7a
 AnswerPanel.outsideNotice	a89c927b15182191
 AnswerPanel.runOn	47dfe1878eb7630e
@@ -352,13 +357,15 @@ Benchmark.stepFirstNotes	7b12659117d6e19d
 Benchmark.stepMemory	f8ebe3824dcbfb37
 Benchmark.stepOf	e190a1209f1867e1
 Benchmark.stepSave	12c71c3b125b6e4b
-Benchmark.stepScroll	c9e45914451ed948
+Benchmark.stepScroll	3c7cbdf05f4bcfc1
 Benchmark.stepSearch	1ed8b66dcd8137d6
 Benchmark.stepStartOffline	52376c5eb20aff4f
+Benchmark.stepSteadyScroll	237b8f63eb7cd85f
 Benchmark.stepStorage	0fff50cccea8692b
 Benchmark.stop	cae7d57bc067a514
 Benchmark.stoppedAt	bba00dff2e9c5029
 Benchmark.storageOf	e9b064e6ea079579
+Benchmark.stressTest	b4f6efcc2f4802fe
 Benchmark.subtitle	e225b762e76d49a6
 Benchmark.title	1fa330e271ba9b77
 Benchmark.unavailableDetail	dfc75b8f9f53b31b
@@ -1042,6 +1049,7 @@ GroupTransfer.failed	952fc777dd1c025d
 GroupTransfer.newOwner	1cf8bc7ff36fdae7
 GroupTransfer.password	bbda702b4b0324a1
 GroupTransfer.somethingWrong	2478e266cf71adfb
+GroupTransfer.subscription	6a922308e6e2cf5f
 GroupTransfer.tooManyAttempts	1edc4a731dec8429
 GroupTransfer.transfer	3667f939d52f5974
 GroupTransfer.transferring	930c3f4bfd666134
@@ -1313,6 +1321,7 @@ NoteAttachments.attach	e697cc1e45afa541
 NoteAttachments.cancel	19766ed6ccb2f4a3
 NoteAttachments.count	60ed39d6ebb6de57
 NoteAttachments.empty	3800a91e959599ef
+NoteAttachments.loading	ba3bbbe10d8bef66
 NoteAttachments.quota	8521e3f1f1c29b72
 NoteAttachments.quotaNoByteCap	008365d47a6deeae
 NoteAttachments.quotaNoCaps	d62d0af3a2c737f4
@@ -1320,6 +1329,7 @@ NoteAttachments.quotaNoFileCap	1791d3cb5230ed69
 NoteAttachments.removeConfirm	fffa2e32da712d49
 NoteAttachments.removeMessage	a850e9d73626046f
 NoteAttachments.removeTitle	e9ad345dff7975f2
+NoteAttachments.retry	d8b8392e2c542950
 NoteAttachments.title	634de114775082f0
 NoteAttachments.types	180209e6f548bccf
 NoteAttachments.waitingCreate	90af9e47fd05cc81
@@ -1523,6 +1533,7 @@ Now.errorToday	06806dd2fcdd5026
 Now.failedBudget	848fcc8c5621fde5
 Now.failedTimeout	d9df57b2d1534a27
 Now.failedTurns	81ffd5546007b962
+Now.githubUsedUp	81646b43cd87a381
 Now.groupHeld	f98a43df594cb06e
 Now.groupHeldBody	2a16cdd16a35a472
 Now.liveAgain	deba92543f1c8038
@@ -1566,6 +1577,7 @@ Now.titleAll	5353992ac096e9dc
 Now.titleGroup	f3edcb48d15efc7c
 Now.unread	79f0222b50556e38
 Now.viewCommits	bd490a1ef8becc5c
+Now.weekly	3cfd2064e26e90c5
 OAuthNotice.busy	820c5dc377d15466
 OAuthNotice.failed	9c781d18ff0575ab
 OAuthNotice.guestTaken	22753db01a16d07c
@@ -1701,6 +1713,7 @@ Palette.signOut	48f0d3d397d49f13
 Palette.spend	85d469f5185fd8b7
 Palette.stopAllRuns	626c46374ccb0b45
 Palette.stopRun	b7ec68a21ea3795d
+Palette.weekly	468b1463024c5d43
 PasswordResetScreen.choose	842138f57a9461c1
 PasswordResetScreen.chooseTitle	833b8512168fcc88
 PasswordResetScreen.done	fa3a4db0d85f1bbd
@@ -1959,6 +1972,7 @@ ProfileSecurity.updating	dfe40efe921fe88e
 ProfileSlack.add	3357cd3d0cee91e1
 ProfileSlack.cancelled	209f9cb5533eceb0
 ProfileSlack.cancelledTitle	34379237a8b2a31f
+ProfileSlack.changed	f36fceb5ec5ef817
 ProfileSlack.channel	ce4683e7013a18cd
 ProfileSlack.channelMissing	901f5df7cb555292
 ProfileSlack.channelNamed	ac512a16a4e5c895
@@ -2169,8 +2183,6 @@ QueueCount.other	de7c83e4a1f7666d
 QueueCount.queued	9d1dd26fead34b1a
 QueueCount.waiting	7f950c1526601f8d
 QueueSource.backlog	90a551ebfcf05c5c
-QueueSource.backlogLow	f83f2382e7f7d7be
-QueueSource.backlogSomeday	f5ad6f76458e7bb9
 QueueSource.milestone	4152ba204eda1bb1
 QueueSource.p1	f1f7c3b4f0467c54
 QueueSource.p1Tooling	440e3be9889f61de

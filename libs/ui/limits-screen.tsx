@@ -16,6 +16,8 @@ import { Fragment, type JSX } from "preact"
 import { useEffect, useRef, useState } from "preact/hooks"
 import { Button, buttonClasses } from "@spy4x/preact-ui/button"
 import { ConfirmDialog } from "@spy4x/preact-ui/confirm-dialog"
+import { DateTimeField } from "@spy4x/preact-ui/date-time-field"
+import { createFormatters, deviceFormat } from "@spy4x/time/format"
 import { Dropdown, DropdownItem } from "@spy4x/preact-ui/dropdown"
 import { ErrorState } from "@spy4x/preact-ui/error-state"
 import { Field } from "@spy4x/preact-ui/field"
@@ -42,6 +44,7 @@ import {
   MAX_LEAD_CEILING,
   MAX_PRESSURE_PERCENT,
   PAUSE_REASON_MAX,
+  PAUSE_UNTIL_MAX_DAYS,
   type ProjectListRow,
   reachedLimit,
   type SettingChanges,
@@ -437,11 +440,26 @@ function PauseDialog(
     onClose: () => void
   },
 ): JSX.Element {
-  const format = useFormat()
+  const { locale, hourCycle } = useFormat()
+  const [format] = useState(() =>
+    createFormatters({ locale, hourCycle, timeZone: deviceFormat().timeZone })
+  )
   const [openedAt] = useState(now)
+  const [clock, setClock] = useState(openedAt)
+  useEffect(() => {
+    const timer = setInterval(() => setClock(now()), 1000)
+    return () => clearInterval(timer)
+  }, [now])
   const [reason, setReason] = useState(``)
   const [end, setEnd] = useState(PAUSE_END_DEFAULT)
-  const [endError, setEndError] = useState<string | null>(null)
+  const [duration, setDuration] = useState<{ hours: string | null; minutes: string | null }>({
+    hours: `1`,
+    minutes: `0`,
+  })
+  const [date, setDate] = useState(() => pauseEndAt(`tomorrow`, openedAt))
+  // DateTimeField keeps partial edits local. Never submit the previous instant for one.
+  const [incomplete, setIncomplete] = useState(false)
+  const [endTried, setEndTried] = useState(false)
   const [tried, setTried] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   const trimmed = reason.trim()
@@ -451,8 +469,54 @@ function PauseDialog(
     ? T.reasonLong(PAUSE_REASON_MAX)
     : null
   const resetAhead = resetAt !== null && Date.parse(resetAt) > openedAt.getTime()
-  const untilOf = (at: Date) => end === `reset` ? resetAt : pauseEndAt(end, at)
-  const { busy, run } = useConfirm(() => onPause(trimmed, untilOf(now())), onClose)
+  const units = [`hours`, `minutes`] as const
+  /** Resolve the preview and the confirmed instant with the same bounds, on their own clocks. */
+  function resolve(at: Date) {
+    const limit = PAUSE_UNTIL_MAX_DAYS * 24 * 60
+    if (end === `duration`) {
+      for (const unit of units) {
+        const n = Number(duration[unit])
+        if (duration[unit] === null || !Number.isInteger(n) || n < 0) {
+          return { error: T.whole, target: unit }
+        }
+      }
+      const minutes = Number(duration.hours) * 60 + Number(duration.minutes)
+      if (!minutes) return { error: T.tooShort, target: `hours` }
+      if (minutes > limit) return { error: T.tooLong, target: `hours` }
+      return { until: pauseEndAt(String(minutes), at) }
+    }
+    if (end === `date`) {
+      if (!date || incomplete) return { error: T.missingDate, target: `date` }
+      const delay = Date.parse(date) - at.getTime()
+      if (delay <= 0) return { error: T.passed, target: `date` }
+      if (delay > limit * 60_000) return { error: T.tooLate, target: `date` }
+      return { until: date }
+    }
+    if (end === `reset` && resetAt) {
+      return Date.parse(resetAt) <= at.getTime()
+        ? { error: T.pauseEndResetPassed, target: `end-reset` }
+        : { until: resetAt }
+    }
+    return { until: pauseEndAt(end, at) }
+  }
+  const result = resolve(clock)
+  const error = endTried ? result.error : null
+  const confirmed = useRef<string | null>(null)
+  const { busy, run } = useConfirm(() => onPause(trimmed, confirmed.current), onClose)
+  const preview = result.until === undefined
+    ? null
+    : (
+      <span id="limits-pause-preview" data-e2e="limits-pause-preview" dir="auto">
+        {result.until === null ? T.noEnd : (
+          <>
+            {T.resumes}{" "}
+            <time dir="auto" dateTime={result.until}>
+              {dayAwareTime(format, result.until, clock)}
+            </time>
+          </>
+        )}
+      </span>
+    )
   const options = T.pauseEnds.flatMap((option) => {
     const item = {
       value: option.value,
@@ -460,7 +524,7 @@ function PauseDialog(
       disabled: busy,
       inputAttributes: { "data-e2e": `limits-pause-end-${option.value}` },
     }
-    if (option.value === `never` && resetAhead && resetAt) {
+    if (option.value === `duration` && resetAhead && resetAt) {
       return [
         {
           value: `reset`,
@@ -493,11 +557,17 @@ function PauseDialog(
           field.current?.focus()
           return
         }
-        if (end === `reset` && resetAt !== null && Date.parse(resetAt) <= now().getTime()) {
-          setEndError(T.pauseEndResetPassed)
+        const at = now()
+        setClock(at)
+        const choice = resolve(at)
+        if (choice.until === undefined) {
+          setEndTried(true)
+          field.current?.closest(`dialog`)?.querySelector<HTMLElement>(
+            `#limits-pause-${choice.target}, [data-e2e="limits-pause-${choice.target}"]`,
+          )?.focus()
           return
         }
-        setEndError(null)
+        confirmed.current = choice.until
         run()
       }}
       onCancel={onClose}
@@ -525,17 +595,76 @@ function PauseDialog(
           value={end}
           onChange={(next) => {
             setEnd(next)
-            setEndError(null)
+            setEndTried(false)
           }}
           options={options}
         />
-        {endError === null
-          ? null
-          : (
-            <p class="text-sm text-danger" role="alert" data-e2e="limits-pause-end-error">
-              {endError}
+        {end === `duration` && (
+          <div class="flex flex-wrap gap-3">
+            {units.map((unit) => (
+              <Field key={unit} id={`limits-pause-${unit}`} label={T[unit]} class="w-24">
+                <Input
+                  type="number"
+                  min={0}
+                  disabled={busy}
+                  data-e2e={`limits-pause-${unit}`}
+                  aria-invalid={error && result.target === unit ? true : undefined}
+                  aria-describedby={error
+                    ? `limits-pause-error`
+                    : preview
+                    ? `limits-pause-preview`
+                    : undefined}
+                  value={duration[unit] ?? ``}
+                  onInput={({ currentTarget }) => {
+                    setDuration({
+                      ...duration,
+                      [unit]: currentTarget.validity.badInput ? null : currentTarget.value,
+                    })
+                    setEndTried(false)
+                  }}
+                />
+              </Field>
+            ))}
+          </div>
+        )}
+        {end === `date`
+          ? (
+            <div
+              data-e2e="limits-pause-date-field"
+              onInputCapture={() => setIncomplete(true)}
+              onBlurCapture={() => {
+                if (incomplete) setDate(null)
+              }}
+            >
+              <DateTimeField
+                id="limits-pause-date"
+                label={T.date}
+                timeZone={format.timeZone}
+                value={date}
+                onChange={(value) => {
+                  setDate(value)
+                  setIncomplete(false)
+                  setEndTried(false)
+                }}
+                required
+                disabled={busy}
+                error={error}
+                hint={preview}
+              />
+            </div>
+          )
+          : error
+          ? (
+            <p
+              id="limits-pause-error"
+              class="text-sm text-danger"
+              role="alert"
+              data-e2e="limits-pause-end-error"
+            >
+              {error}
             </p>
-          )}
+          )
+          : preview}
       </Stack>
     </ConfirmDialog>
   )

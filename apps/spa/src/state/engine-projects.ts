@@ -9,8 +9,8 @@ import type {
 } from "@domain/engine"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
+import { createDataAge } from "./data-age.ts"
 import {
-  copyTime,
   type EngineReadFailure,
   failedRead,
   failureOf,
@@ -91,8 +91,10 @@ export function createEngineProjectsStore(
   const groupLimits = signal<GroupLimit[]>([])
   const error = signal<string | null>(null)
   const failure = signal<ReadFailure | null>(null)
-  // When the device's copy shown was taken (ISO); `null` while the rows shown are fresh, or none.
-  const readAt = signal<string | null>(null)
+  const age = createDataAge()
+  // When the device's copy shown was taken (ISO); `null` while fresh or within the grace period.
+  const readAt = age.readAt
+  const refreshing = signal(false)
   let opened = 0
   const isOpen = () => opened > 0
   let reads = 0
@@ -102,16 +104,18 @@ export function createEngineProjectsStore(
   let stopWatching: (() => void) | null = null
 
   /**
-   * Shows `list`, read for `group`: the device's copy taken at `copiedAt`, or the server's answer
+   * Shows `list`, read for `group`: the device's copy taken at `savedAt`, or the server's answer
    * when `null`; a `null` list shows nothing.
    */
   function show(
     list: EngineProjectList | null,
     group: string | null,
-    copiedAt: string | null = null,
+    savedAt: number | null = null,
   ): void {
     shownFor = list ? group : undefined
-    readAt.value = list ? copiedAt : null
+    if (!list) age.reset()
+    else if (savedAt === null) age.fresh()
+    else age.copied(savedAt)
     projects.value = list?.projects ?? null
     engine.value = list
       ? {
@@ -141,9 +145,11 @@ export function createEngineProjectsStore(
     if (!isOpen()) return
     const read = ++reads
     const savesBefore = saves
+    const startedAt = Date.now()
     const group = selected.peek()
     if (group === undefined) return
     const current = () => read === reads && opened > 0
+    refreshing.value = true
     try {
       const answer = await device.through(
         READ_KEYS.engineProjects(group),
@@ -155,20 +161,25 @@ export function createEngineProjectsStore(
         },
         (copy) => {
           if (!current() || (copy && shownFor === group)) return false
-          show(copy?.value ?? null, group, copy ? copyTime(copy) : null)
+          show(copy?.value ?? null, group, copy ? copy.savedAt : null)
         },
       )
       if (!current()) return
       if (saves !== savesBefore) return refresh()
-      show(answer.value, group, copyTime(answer))
+      if (answer.fresh) show(answer.value, group, null)
+      else if (shownFor !== group) show(answer.value, group, answer.savedAt)
+      else age.failed(startedAt)
       error.value = null
       failure.value = null
     } catch (cause) {
       if (!current()) return
       const failed = failedRead(cause)
       if (failed.refused) show(null, group)
+      else if (shownFor === group) age.failed(startedAt)
       error.value = failed.error
       failure.value = failureOf(cause)
+    } finally {
+      if (current()) refreshing.value = false
     }
   }
 
@@ -237,9 +248,10 @@ export function createEngineProjectsStore(
 
   function reset(): void {
     reads++
+    refreshing.value = false
     shownFor = undefined
     projects.value = null
-    readAt.value = null
+    age.reset()
     engine.value = null
     changes.value = null
     accounts.value = []
@@ -252,6 +264,7 @@ export function createEngineProjectsStore(
   return {
     projects,
     readAt,
+    refreshing,
     engine,
     changes,
     accounts,

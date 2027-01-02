@@ -8,7 +8,7 @@
  */
 import type postgres from "postgres"
 import { type WorkstationCpu, workstationMode, workstationQuota } from "@domain/engine"
-import { delay } from "@std/async/delay"
+import { deadline, delay } from "@std/async"
 import { readPassPause } from "@server/engine-queue/own-settings.ts"
 import {
   quotaCpus,
@@ -27,6 +27,7 @@ import {
 
 /** The wait between two steps. */
 const STEP_GAP_MS = 5_000
+const STORE_TIMEOUT_MS = 5_000
 
 export interface WorkstationCpuDeps {
   host: SliceCpu
@@ -57,16 +58,38 @@ function actualCpus({ configured, live }: SliceQuota, onlineCpus: number | null)
 /** One step of the controller; calls must not overlap. */
 export function workstationCpuController(
   { host, store, now, log }: WorkstationCpuDeps,
+  signal?: AbortSignal,
 ): () => Promise<WorkstationCpuStatus> {
   /** The quota the last good step proved, to tell a change from outside. */
   let proven: number | null = null
+  // A deadline stops waiting, not the SQL itself. Skip new steps until that call settles.
+  let pending: string | null = null
+  async function wait<T>(operation: keyof WorkstationCpuDeps[`store`], call: Promise<T>) {
+    const timeout = `store.${operation} timed out`
+    pending = timeout
+    try {
+      return await deadline(
+        call.finally(() => {
+          pending = null
+        }),
+        STORE_TIMEOUT_MS,
+        { signal },
+      )
+    } catch (error) {
+      if (error instanceof DOMException && error.name === `TimeoutError`) throw new Error(timeout)
+      throw error
+    }
+  }
   return async () => {
-    const { settings, lastPercent, configured, paused } = await store.read()
+    if (pending) throw new Error(pending)
+    const { settings, lastPercent, configured, paused } = await wait(`read`, store.read())
+    signal?.throwIfAborted()
     const [onlineCpus, sessions, before] = await Promise.all([
       host.onlineCpus(),
       host.desktops(),
       host.quota(),
     ])
+    signal?.throwIfAborted()
     const status: WorkstationCpuStatus = {
       ...workstationMode(settings.selection, { configured, sessions, paused }),
       onlineCpus,
@@ -83,9 +106,11 @@ export function workstationCpuController(
         const target = quotaCpus(quota.cpus)
         const differs = quotaDiffers(before, target)
         const set = differs ? await host.setQuota(target) : null
+        signal?.throwIfAborted()
         if (set && !set.success) status.error = set.error
         else {
           const after = differs ? await host.quota() : before
+          signal?.throwIfAborted()
           status.actualCpus = actualCpus(after, onlineCpus)
           if (!quotaIs(after, target)) status.error = `the CPU quota did not read back as set`
           else {
@@ -93,12 +118,13 @@ export function workstationCpuController(
               log(`the CPU quota was missing or changed: restored`)
             }
             proven = target
-            await store.record(quota.percent)
+            await wait(`record`, store.record(quota.percent))
           }
         }
       }
     }
-    await store.report(status, now())
+    signal?.throwIfAborted()
+    await wait(`report`, store.report(status, now()))
     return status
   }
 }
@@ -111,13 +137,14 @@ export async function runWorkstationCpu(
   deps: WorkstationCpuDeps,
   signal: AbortSignal,
 ): Promise<void> {
-  const step = workstationCpuController(deps)
+  const step = workstationCpuController(deps, signal)
   let logged: string | null = null
   while (!signal.aborted) {
     let failure: string | null
     try {
       failure = (await step()).error
     } catch (error) {
+      if (signal.aborted) return
       failure = `the CPU budget step failed: ${(error as Error).message.slice(0, 200)}`
     }
     if (failure !== null && failure !== logged) deps.log(failure)

@@ -11,6 +11,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { scrubCommand } from "@spy4x/platform/universal/error-reporter"
 import { readable } from "@server/engine-import/+lib.ts"
 import { quoted } from "@server/engine-report/digest.ts"
+import { lessonCost } from "@server/engine-report/lesson-cost.ts"
 
 /** Lesson kinds a lead brief carries, most minutes first; the retro gets them all. */
 export const BRIEF_LESSON_KINDS = 5
@@ -164,15 +165,6 @@ export async function lessonKinds(
     newest: row.newest,
     details: row.details,
   }))
-}
-
-/** A lesson kind's count and cost, as `3 open, 40 min, 5000 tokens`. */
-export function lessonCost(kind: LessonGroup): string {
-  return [
-    `${kind.open} open`,
-    kind.minutes ? `${kind.minutes} min` : null,
-    kind.tokens ? `${kind.tokens} tokens` : null,
-  ].filter(Boolean).join(`, `)
 }
 
 /** The open lessons by kind as brief lines, each detail quoted; `None yet.` when there are none. */

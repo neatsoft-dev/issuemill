@@ -34,6 +34,7 @@ Deno.test(`the online CPU list is counted, and a list the kernel would never wri
 
 Deno.test(`a session list gives its ids, and an id that could read as an option is refused`, () => {
   expect(parseSessionIds(``)).toEqual([])
+  expect(parseSessionIds(`5\n5`)).toBeNull()
   expect(parseSessionIds(`   1 1000 a -     5035 manager -    no -\n  c2 1000 a\n`))
     .toEqual([`1`, `c2`])
   expect(parseSessionIds(`--all 1000 a\n`)).toBeNull()
@@ -97,7 +98,7 @@ Deno.test(`capacity is read from the kernel's online list`, async () => {
   expect(await host({ online: { code: 1 } }).cpu.onlineCpus()).toBeNull()
 })
 
-Deno.test(`desktops are read from every listed session, and any failed read is unknown`, async () => {
+Deno.test(`desktops are read from every listed session, unless the list is unreadable`, async () => {
   const listed = host({
     [`list-sessions`]: { stdout: `5 1000 a\n` },
     [`show-session`]: { stdout: session(`5`) },
@@ -110,12 +111,44 @@ Deno.test(`desktops are read from every listed session, and any failed read is u
   expect(await empty.cpu.desktops()).toEqual([])
   expect(empty.calls).toHaveLength(1)
   expect(await host({ [`list-sessions`]: { code: 1 } }).cpu.desktops()).toBeNull()
-  const gone = host({
-    [`list-sessions`]: { stdout: `5 1000 a\n` },
-    [`show-session`]: { code: 1, stdout: session(`5`) },
-  })
-  expect(await gone.cpu.desktops()).toBeNull()
+  expect(await host({ [`list-sessions`]: { stdout: `--all` } }).cpu.desktops()).toBeNull()
 })
+
+const failed = { code: 1, stdout: session(`5`) }
+const partial = { stdout: session(`5`) }
+const locked = session(`5`, { LockedHint: `yes` })
+const joined = { stdout: `${locked}\n\n${session(`8`)}` }
+const unknown = { stdout: session(`8`, { LockedHint: `?` }) }
+
+for (
+  const [name, first, relist, retry, expected] of [
+    [`all sessions vanished`, failed, { stdout: `` }, null, []],
+    [`a locked session remains`, partial, { stdout: `5` }, { stdout: locked }, [`locked`]],
+    [`a new desktop joined`, failed, { stdout: `5\n8` }, joined, [`locked`, `unlocked`]],
+    [`the new lock state is unknown`, failed, { stdout: `8` }, unknown, [`unknown`]],
+    [`listing failed`, failed, { code: 1 }, null, null],
+    [`the new list is invalid`, failed, { stdout: `--all` }, null, null],
+    [`the new list repeats an id`, failed, { stdout: `5\n5` }, null, null],
+    [`the same sessions remain`, failed, { stdout: `5\n7` }, null, null],
+    [`only the order changed`, partial, { stdout: `7\n5` }, null, null],
+    [`only an addition occurred`, failed, { stdout: `5\n7\n8` }, null, null],
+    [`the retry failed`, failed, { stdout: `5` }, failed, null],
+    [`the retry was incomplete`, failed, { stdout: `5\n8` }, partial, null],
+  ] as const
+) {
+  Deno.test(`desktops after a failed or incomplete read when ${name}`, async () => {
+    const replies: FakeReply[] = [{ stdout: `5\n7` }, first, relist]
+    if (retry) replies.push(retry)
+    const fake = fakeSpawner(() => replies.shift() ?? { code: 1 })
+    expect(await sliceCpu(fake.spawn).desktops()).toEqual(expected)
+    const commands = fake.calls.map((argv) =>
+      argv.slice(1, argv.findIndex((arg) => arg.startsWith(`-`)))
+    )
+    const calls = [[`list-sessions`], [`show-session`, `5`, `7`], [`list-sessions`]]
+    if (retry) calls.push([`show-session`, ...relist.stdout.split(`\n`)])
+    expect(commands).toEqual(calls)
+  })
+}
 
 const show = (quota: string, group = ``) => ({
   stdout: `ControlGroup=${group}\nCPUQuotaPerSecUSec=${quota}\n`,

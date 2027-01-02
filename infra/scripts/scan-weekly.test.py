@@ -1,5 +1,6 @@
 """Run with python3 -I infra/scripts/scan-weekly.test.py. Needs Linux, git, deno and bwrap."""
 
+import io
 import json
 import os
 import runpy
@@ -295,6 +296,15 @@ class Previews(unittest.TestCase):
                 self.wait(lambda: not running(str(self.temp)), seconds=10)
                 self.assertIsNone(self.snapshot()[0])
                 self.tool(tool, fake)
+
+    def test_mutation_preview_has_extra_time_and_forwards_skips(self):
+        with patch.object(subprocess, "run", side_effect=[
+            subprocess.CompletedProcess([], 0, b'{"duplicates":[],"complexity":[]}', b""),
+            subprocess.CompletedProcess([], 0, b'{"survivors":[]}', b"Skipped token.test.ts\n"),
+        ]) as run, patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.assertEqual(dispatch["scan_for"](self.repo)(INPUT), EMPTY)
+            self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [600, 7800])
+            self.assertEqual(errors.getvalue(), "Skipped token.test.ts\n")
 
     def test_incomplete_mutations_report_the_completed_duplicate_findings(self):
         self.move()

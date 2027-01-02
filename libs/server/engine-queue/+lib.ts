@@ -65,7 +65,8 @@ export {
 } from "./dispatcher.ts"
 export { main as factsCli, parseFacts } from "./facts.ts"
 export { DiagnosticError } from "./failure.ts"
-export { gatePassedAt, requiresMergeCommit, sweepGates } from "./gate-sweep.ts"
+export { gatePassedAt, isMergeTrain, requiresMergeCommit, sweepGates } from "./gate-sweep.ts"
+export { withLocalGit } from "./git-local.ts"
 export {
   Actor,
   type Exec,
@@ -83,7 +84,11 @@ export {
   type WaitingIssue,
   type WaitingPull,
 } from "./github.ts"
+export { githubHttp } from "./github-http.ts"
+export { hostGithubOutage } from "./github-outage.ts"
+export { pausedRest, readGithubShortage, restAllowance } from "./github-rest.ts"
 export { accountHeld, groupHeld, projectStopped } from "./holds.ts"
+export { ORIGIN_LABEL_LOOKS, ORIGIN_LABELS, type OriginLabel, originLabel } from "./issue-origin.ts"
 export {
   AFTER_MERGE,
   LandingKind,
@@ -92,6 +97,7 @@ export {
   RELEASE_STOPPED,
   saveLandings,
 } from "./landed.ts"
+export { hostLibraryUnlinkDeps, hourlyLibraryUnlinks } from "./library-unlink.ts"
 export { hostLibraryUpgradeDeps, hourlyLibraryUpgrades } from "./library-upgrade.ts"
 export { hostLiveRedDeps, liveRedMains, liveRepos, sqlRedStore } from "./live-red-main.ts"
 export { type LoadSignals, machineSignals, PRESSURE_FILE } from "./load-hold.ts"
@@ -105,6 +111,7 @@ export {
   UNFINISHED,
 } from "./merge-green.ts"
 export { mergeMainer } from "./merge-main.ts"
+export { mergeTrainer, type MergeTrainGit } from "./merge-train.ts"
 export { milestoneFirst } from "./milestone-first.ts"
 export { doneKey, hostMilestoneDeps, milestonePushes, stuckKey } from "./milestone-pushes.ts"
 export { readInputs, readParked, readRelations, spentToday, USAGE_MAX_AGE_MS } from "./mirror.ts"
@@ -139,6 +146,7 @@ export {
 } from "./queue.ts"
 export { recover } from "./recovery.ts"
 export { projectOf, TEXT_MAX } from "./refs.ts"
+export { releaseAlerter } from "./release-batch-record.ts"
 export {
   deleteReleaseBranch,
   jsrLatest,
@@ -228,7 +236,7 @@ export {
 } from "./store.ts"
 export { dryTick, STALE_NOTE, START_CAP, tick, type TickDeps, type TickResult } from "./tick.ts"
 export { hostTickOutage } from "./tick-outage.ts"
-export { hostTroubleDeps, sqlMarks } from "./trouble-pushes.ts"
+export { hostTroubleDeps, type PushMarks, sqlMarks } from "./trouble-pushes.ts"
 export {
   type AccountExec,
   accountsRecorder,
@@ -253,3 +261,11 @@ export {
   tokenOf,
   woodpecker,
 } from "./wakes.ts"
+export {
+  APPROVED_PRIORITY,
+  type PendingWeeklyIdea,
+  sqlWeeklyIdeaSyncStore,
+  syncWeeklyIdeaLabels,
+  type WeeklyIdeaSyncResult,
+  type WeeklyIdeaSyncStore,
+} from "./weekly-ideas.ts"

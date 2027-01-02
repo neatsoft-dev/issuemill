@@ -139,6 +139,19 @@ async function click(element: HTMLElement | null) {
 }
 
 describe(`PrioritiesScreen`, () => {
+  it(`shows a renamed project's current name while its weight keeps the saved one`, async () => {
+    const weights: [string, number][] = []
+    await show({
+      displayNames: new Map([[`ringmaster-next`, `issuemill`]]),
+      onWeight: (name, weight) => weights.push([name, weight]),
+    })
+    expect(names()).toEqual([`issuemill`, `seed`, `shop`])
+    const stepper = byId(weightId(`ringmaster-next`))
+    expect(stepper?.getAttribute(`aria-label`)).toBe(`Weight: issuemill`)
+    await press(stepper, `ArrowUp`)
+    expect(weights).toEqual([[`ringmaster-next`, 2]])
+  })
+
   it(`opened with nothing changed shows the saved order, no footer and no "was" marks`, async () => {
     await show()
     expect(names()).toEqual([`ringmaster-next`, `seed`, `shop`])

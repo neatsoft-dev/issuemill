@@ -124,7 +124,7 @@ Deno.test(`the backlog waits until no milestone has work, and never holds a mile
   ])
 })
 
-Deno.test(`the backlog plans p4-low after every p3-medium issue and p5-someday last`, () => {
+Deno.test(`the backlog plans p2-high, p3-medium and unlabelled issues, never p4-low or p5-someday`, () => {
   const focus = {
     repo: `acme/shop`,
     issues: [
@@ -133,37 +133,68 @@ Deno.test(`the backlog plans p4-low after every p3-medium issue and p5-someday l
       issue(2, [`p4-low`]),
       issue(3, [`p3-medium`]),
       issue(4),
+      issue(5, [`p2-high`]),
+      issue(6, [`p3-medium`, `p4-low`]),
     ],
     milestones: [],
   }
   expect(buildPlan(focus, [], none).map((c) => [c.issue, c.source])).toEqual([
     [`acme/shop#3`, `backlog`],
     [`acme/shop#4`, `backlog`],
-    [`acme/shop#2`, `backlog:p4-low`],
-    [`acme/shop#7`, `backlog:p4-low`],
-    [`acme/shop#1`, `backlog:p5-someday`],
+    [`acme/shop#5`, `backlog`],
   ])
 })
 
-Deno.test(`a stored order applies within each backlog priority level, never across them`, () => {
+Deno.test(`p4-low and p5-someday in the current milestone are still planned, not in a later milestone`, () => {
   const focus = {
     repo: `acme/shop`,
-    issues: [issue(1, [`p5-someday`]), issue(2, [`p4-low`]), issue(3, [`p4-low`]), issue(4)],
-    milestones: [],
+    issues: [
+      issue(1, [`p4-low`], `Now`),
+      issue(2, [`p5-someday`], `Now`),
+      issue(3, [`p4-low`], `Later`),
+    ],
+    milestones: [
+      { number: 1, title: `Now`, due_on: `2026-11-20T00:00:00Z`, open_issues: 2, closed_issues: 0 },
+      { number: 2, title: `Later`, due_on: null, open_issues: 1, closed_issues: 0 },
+    ],
   }
-  const order = [`#1`, `#3`, `#2`, `#4`].map((n) => `acme/shop${n}`)
-  const plans = projectPlans([focus], [], none, new Map([[focus.repo, order]]))
-  expect(plans[0].plan.map((c) => c.issue)).toEqual([
-    `acme/shop#4`,
-    `acme/shop#3`,
-    `acme/shop#2`,
-    `acme/shop#1`,
+  expect(buildPlan(focus, [], none).map((c) => [c.issue, c.source])).toEqual([
+    [`acme/shop#1`, `milestone:Now`],
+    [`acme/shop#2`, `milestone:Now`],
   ])
 })
 
-Deno.test(`ordered keeps each source's group, and the order applies only within the group`, () => {
+Deno.test(`a project with only p4-low and p5-someday issues has an empty plan and is not drained`, () => {
+  const focus = {
+    repo: `acme/shop`,
+    issues: [issue(1, [`p4-low`]), issue(2, [`p5-someday`])],
+    milestones: [],
+  }
+  const plans = projectPlans([focus], [], none)
+  expect(plans[0].plan).toEqual([])
+  expect(drainedProjects(plans, new Map(), canonOf(new Map()))).toEqual([])
+})
+
+Deno.test(`raising a p4-low issue to p3-medium in an empty project puts it in the plan and drains the project`, async () => {
+  const focus: FocusState = {
+    repo: `acme/shop`,
+    issues: [issue(1, [`p3-medium`]), issue(2, [`p5-someday`])],
+    milestones: [],
+  }
+  const plans = projectPlans([focus], [], none)
+  expect(plans[0].plan.map((c) => [c.issue, c.source])).toEqual([[`acme/shop#1`, `backlog`]])
+  const drained = drainedProjects(plans, new Map(), canonOf(new Map()))
+  expect(drained).toEqual([`acme/shop`])
+  const hashes = await planHashes([focus], [])
+  const last = { ...hashes, plannedAt: new Date(Date.now()) }
+  expect(replanReason(drained, last, hashes, new Date(Date.now()))).toBe(
+    `no queued item in acme/shop`,
+  )
+})
+
+Deno.test(`ordered keeps p1 and p1-tooling ahead, and applies the stored order across all other sources`, () => {
   // Code order, and where each source lands when the stored order reverses it: `p1` and
-  // `p1-tooling` first, then the rest reversed, then `backlog:p4-low`, then `backlog:p5-someday`.
+  // `p1-tooling` first, then the rest reversed.
   const cases: [string, number][] = [
     [`p1`, 0],
     [`p1-tooling`, 1],
@@ -171,8 +202,6 @@ Deno.test(`ordered keeps each source's group, and the order applies only within 
     [`tooling`, 4],
     [`backlog`, 3],
     [`${UNBLOCK}acme/shop#9`, 2],
-    [`backlog:p4-low`, 6],
-    [`backlog:p5-someday`, 7],
   ]
   const plan = cases.map(([source], n) => ({ issue: `acme/shop#${n}`, title: ``, source }))
   const sorted = ordered(plan, plan.map((c) => c.issue).reverse())
@@ -182,7 +211,7 @@ Deno.test(`ordered keeps each source's group, and the order applies only within 
 })
 
 Deno.test(`an issue the order leaves out keeps its code order behind the named ones of its group`, () => {
-  const plan = [`backlog:p4-low`, `backlog:p4-low`, `backlog:p4-low`, `backlog`].map((
+  const plan = [`backlog`, `backlog`, `backlog`, `p1`].map((
     source,
     n,
   ) => ({ issue: `acme/shop#${n}`, title: ``, source }))
@@ -532,10 +561,10 @@ Deno.test(`needs-consumer keeps an issue out unless wanted, and never past anoth
   expect(isCandidate(issue(1, [`needs-consumer`, `manual`]), false, true)).toBe(false)
 })
 
-Deno.test(`the plan skips a p4-low proposal labelled needs-consumer and keeps a p4-low bug`, () => {
+Deno.test(`the plan skips a p3-medium proposal labelled needs-consumer and keeps a p3-medium bug`, () => {
   const focus = {
     repo: `acme/shop`,
-    issues: [issue(1, [`p4-low`, `needs-consumer`]), issue(2, [`p4-low`, `bug`])],
+    issues: [issue(1, [`p3-medium`, `needs-consumer`]), issue(2, [`p3-medium`, `bug`])],
     milestones: [],
   }
   expect(buildPlan(focus, [], none).map((c) => c.issue)).toEqual([`acme/shop#2`])

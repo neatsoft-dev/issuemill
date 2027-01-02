@@ -79,6 +79,12 @@ An edit that breaks a rule is thrown away, and the job's record names the file. 
 whole diff does not pass is neither pushed nor sent for wording review. The reviewer gets the exact
 diff that passed the secret scan, even when the last run pushed nothing.
 
+When main's pre-push hook runs the 100-column guide check, the job checks Markdown under
+`docs/` after formatting. It wraps new prose once at word boundaries and checks the final
+commit again. It leaves wrapping to the writer for guides over 131,072 UTF-16 code units.
+If a line cannot be wrapped safely, the job stops before withdrawing approval
+and reports the file and line. The repository's push hook still runs.
+
 ## Limits
 
 | What                               | Limit                                            |

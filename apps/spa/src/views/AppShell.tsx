@@ -6,6 +6,7 @@ import { canWrite } from "@domain/groups"
 import { canOpenAdmin } from "@domain/identity"
 import { ImportStatus } from "@domain/imports"
 import {
+  GROUP_PATHS,
   NOTE_PATHS,
   profilePath,
   PROJECT_NEW_PATH,
@@ -253,7 +254,10 @@ export function NewNoteLayer(
       onClose={store.close}
       groups={writable.map(({ id, name }) => ({ id, name }))}
       groupId={target?.id ?? null}
-      onGroupChange={(groupId) => store.groupId.value = groupId}
+      onGroupChange={(groupId) => {
+        if (store.errors.value.plan) store.errors.value = { ...store.errors.value, plan: null }
+        store.groupId.value = groupId
+      }}
       title={store.title.value}
       onTitleChange={(title) => store.title.value = title}
       pending={store.pending.value}
@@ -356,8 +360,11 @@ export function AppShell(
       allMyGroups.value = false
       return
     }
-    // A new tag stays on the page and will be created in the selected group.
-    if (matchRoute(parser, TAG_PATHS.new, location)[0]) return void selectionStore.select(groupId)
+    // Both creation forms keep their draft on the page when the selection changes.
+    if (
+      matchRoute(parser, TAG_PATHS.new, location)[0] ||
+      matchRoute(parser, GROUP_PATHS.new, location)[0]
+    ) return void selectionStore.select(groupId)
     leaveGuard.navigate(() => {
       void selectionStore.select(groupId)
       // An open note belongs to the group just left.

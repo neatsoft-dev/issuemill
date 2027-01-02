@@ -14,6 +14,9 @@ import { install } from "@server/engine-settings/install.ts"
 /** An issue reference, `owner/repo#n`: group 1 the repository, group 2 the number. */
 export const ISSUE_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/
 
+/** The app's branch of the engine's bump pull request for its upgrade issue `issue`. */
+export const bumpBranch = (issue: number | string) => `chore/library-bump-${issue}`
+
 /** A version part or pipeline baseline: no leading zero, at most nine digits. */
 const DECIMAL = String.raw`(?:0|[1-9]\d{0,8})`
 
@@ -409,3 +412,35 @@ export const GATE_PASSED = /<!-- gate-passed ([0-9a-f]{40}) -->/
 
 /** How every {@link GATE_PASSED} marker starts; no read run may post a text that holds it. */
 export const GATE_MARKER = `<!-- gate-passed`
+
+/**
+ * A line or sentence start that says an issue was replaced by another issue (`Superseded by`,
+ * `Replaced by`, `Duplicate of`, `Moved to`), after an optional quote, list marker and bold mark.
+ * Group 1 is the replacement issue reference ({@link REF}). Every quantifier sits on its own
+ * character class, so untrusted text is scanned in linear time.
+ */
+const REPLACED_BY = new RegExp(
+  String.raw`(?:^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?|[.!?][ \t]+)(?:\*\*|__)?` +
+    String.raw`(?:superseded by|replaced by|duplicate of|moved to)` +
+    String.raw`(?:(?:\*\*|__)?[ \t]*:(?:\*\*|__)?[ \t]*|(?:\*\*|__)?[ \t]+)(?:\*\*|__)?(${REF})`,
+  `gim`,
+)
+
+/**
+ * The issue that replaces `own` (`owner/repo#n`), as the owner's newest {@link COMMENTS_MAX}
+ * comments say (newest first, each cut to {@link TEXT_MAX} and stripped by {@link visible}), or
+ * `null`. Anyone else's comment, self-references, pull request URLs and mid-sentence mentions are
+ * ignored.
+ */
+export function replacedBy(comments: readonly Comment[], own: string): string | null {
+  const owner = install().owner
+  const owners = comments.filter((c) => c.author?.login === owner).slice(-COMMENTS_MAX)
+  for (let i = owners.length - 1; i >= 0; i--) {
+    const matches = [...visible(owners[i].body.slice(0, TEXT_MAX)).matchAll(REPLACED_BY)]
+    for (let j = matches.length - 1; j >= 0; j--) {
+      const ref = refsIn(matches[j][1], own)[0]
+      if (ref && ref !== own) return ref
+    }
+  }
+  return null
+}

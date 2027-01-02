@@ -9,7 +9,7 @@
  */
 import { exitProcess, processArgs, processEnv } from "@spy4x/platform/server/process"
 import { cannotTell, refusedAccountCall } from "../../libs/server/engine-runs/+lib.ts"
-import { createHostSql } from "../../apps/api/services/db-direct.ts"
+import { createHostSql } from "../../libs/server/db/host-sql.ts"
 import { hostAccountFiles } from "./engine-run.ts"
 
 /** Runs the check and answers its exit code. */

@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
@@ -95,19 +96,23 @@ def decide(db, key, decision):
             raise ValueError("unknown finding or conflicting decision")
 
 
-def _source(repo, revision, site):
+def _source(repo, revision, site, kind):
     """Read only a bounded, committed blob, without fetching missing objects."""
     obj = _oid(revision) + ":" + site["file"]
     git = ["git", "--no-lazy-fetch", "--no-replace-objects", "cat-file"]
     size = subprocess.check_output([*git, "-s", obj], cwd=repo, timeout=5)
     if int(size) > 1024 * 1024:
-        return None
+        raise ValueError("source blob too large")
     source = subprocess.check_output([*git, "blob", obj], cwd=repo, timeout=5)
     lines = source.decode().split("\n")
+    if lines[-1] == "":
+        lines.pop()
     start = site["start_line"] if "start_line" in site else site["line"]
     end = site.get("end_line", start)
     if end > len(lines):
         raise ValueError("missing source lines")
+    if kind == "complexity":
+        end = start + 39
     return "\n".join(lines[start - 1:end])
 
 
@@ -152,23 +157,32 @@ def review(path, repo, search, run, *, seconds, dry_run=False):
                     "INSERT OR IGNORE INTO reviews (week) VALUES (?)", (week,)).rowcount:
                 return
 
+            # Queue this window behind existing work, ahead of future arrivals, even on failure.
+            db.executemany("""UPDATE findings SET rowid = (SELECT max(rowid) + 1 FROM findings)
+                              WHERE identity = ?""", [(row[0],) for row in rows])
+
         evidence = {}
         remaining = 256 * 1024
+        failure = None
         for key, revision, kind, payload in rows:
-            if payload is None:
+            try:
+                if payload is None:
+                    raise ValueError("finding payload too large")
+                row = json.loads(payload)
+                sites = [row["left"], row["right"]] if kind == "duplicates" else [row]
+                sources = [_source(repo, revision, site, kind) for site in sites]
+                item = (revision, kind, row, sources)
+                size = len(json.dumps({key: item}))
+                if size > remaining:
+                    raise ValueError("review evidence too large")
+            except (OSError, subprocess.SubprocessError, ValueError) as error:
+                print(f"Deferred {key}: {error}", file=sys.stderr)
+                failure = error
                 continue
-            row = json.loads(payload)
-            sites = [row["left"], row["right"]] if kind == "duplicates" else [row]
-            sources = [_source(repo, revision, site) for site in sites]
-            if None in sources:
-                continue
-            item = (revision, kind, row, sources)
-            size = len(json.dumps({key: item}))
-            if size <= remaining:
-                evidence[key] = item
-                remaining -= size
+            evidence[key] = item
+            remaining -= size
         if not evidence:
-            raise ValueError("review evidence too large")
+            raise failure
         keys = set(evidence)
         matches = search(evidence)
         if not isinstance(matches, str) or len(matches) > 16384:
@@ -195,6 +209,9 @@ def plain_proposal(group):
     return "".join(chr(ord(c) + 0xfee0) if c in "@<>[]`#!" else c for c in text if c.isprintable())
 
 
+TEXT_MATCH = object()
+
+
 def file_issues(path, project, lookup, create, *, dry_run=False):
     """File reviewed groups through trusted engine callbacks, oldest first."""
     if dry_run:
@@ -213,13 +230,16 @@ def file_issues(path, project, lookup, create, *, dry_run=False):
         for marker, raw in pending:
             group = json.loads(raw)
             found = lookup(project, marker, group)
-            if type(found) != bool:
+            if type(found) != bool and found is not TEXT_MATCH:
                 raise ValueError("expected a definitive issue lookup")
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 # Compare immutable proposals under the same lock as the reservation.
-                # Only the original marker's lookup can confirm an interrupted send.
-                if not db.execute("SELECT 1 FROM filings WHERE marker = ?", (marker,)).fetchone():
+                if db.execute("SELECT 1 FROM filings WHERE marker = ?", (marker,)).fetchone():
+                    # A reservation may have appeared during lookup. Only its marker confirms it.
+                    if found is not True:
+                        continue
+                else:
                     charged = db.execute("""
                         SELECT f.resolved, g.value FROM reviews r, json_each(r.groups) g
                         JOIN filings f ON f.marker = 'weekly-scan:' || r.week || ':' || g.key

@@ -25,13 +25,14 @@ import {
 } from "./project.ts"
 import type { ProjectReviewErrorCode } from "./review.ts"
 import type { RunMessageErrorCode, RunStopErrorCode } from "./run.ts"
+import type { WeeklyIdeaErrorCode } from "./weekly.ts"
 
 /**
  * Why an engine operation was refused: the person is below administrator, an answer or Undo was
  * refused, a stop, a message or a chat question was refused, the run does not exist, "Add project"
  * refused a name, the project has no page, or a lead limit, a live set, a project stop, a review
- * switch, a group's daily limit, the pause, the ceiling, the CPU limit or the priorities were
- * refused.
+ * switch, a group's daily limit, the pause, the ceiling, the CPU limit, the priorities or a weekly
+ * idea's answer were refused.
  */
 export type EngineErrorCode =
   | `ENGINE_ADMIN_ONLY`
@@ -56,6 +57,7 @@ export type EngineErrorCode =
   | `WORKSTATION_CPU_INVALID`
   | `WORKSTATION_CPU_CHANGED`
   | PrioritiesErrorCode
+  | WeeklyIdeaErrorCode
 
 /** A refusal that names the number now, because the page showed another one. */
 export type EngineNumberChangedCode =
@@ -140,6 +142,9 @@ export const ENGINE_ERROR_MESSAGES: Record<EngineFixedCode, string> = {
     `Choose a whole CPU pressure from 0 to ${MAX_PRESSURE_PERCENT}, where 0 is off. Nothing was saved.`,
   PRIORITIES_INVALID:
     `List every project once, each with a whole weight from 0 to ${MAX_WEIGHT}, and choose a longest wait from 0 to ${MAX_WAIT_HOURS} hours. Nothing was saved.`,
+  WEEKLY_IDEA_INVALID: `Approve or skip one idea. Nothing changed.`,
+  WEEKLY_IDEA_NOT_FOUND: `There's no such idea. Nothing changed.`,
+  WEEKLY_IDEA_ANSWERED: `This idea has another answer already. Undo it first. Nothing changed.`,
 }
 
 /**

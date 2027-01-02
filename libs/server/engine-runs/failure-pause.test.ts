@@ -27,15 +27,15 @@ Deno.test(`a wait before that is a little off a step still doubles to a whole st
 
 Deno.test(`the failure hold's push is urgent and names the account, the reason, both runs and when its leads start again`, () => {
   const push = failureHoldPush(`chatgpt`, [
-    { id: LAST, issue: `spy4x/seed#2`, status: RunStatus.Budget },
-    { id: FIRST, issue: null, status: RunStatus.Timeout },
+    { id: LAST, issue: `spy4x/seed#2`, status: RunStatus.Failed, result: null },
+    { id: FIRST, issue: null, status: RunStatus.Failed, result: null },
   ], new Date(`2026-12-06T10:00:00.000Z`))
   expect(push.kind).toBe(PushKind.Urgent)
   expect(push.title).toBe(`Issuemill held chatgpt`)
   expect(push.body.split(`\n`)).toEqual([
     `two lead runs of chatgpt failed in a row; it waits until 2026-12-06T10:00:00.000Z`,
-    `Run ${LAST} on spy4x/seed#2: budget`,
-    `Run ${FIRST} on no issue: timeout`,
+    `Run ${LAST} on spy4x/seed#2: failed`,
+    `Run ${FIRST} on no issue: failed`,
     `It starts leads of chatgpt again at 2026-12-06T10:00:00.000Z.`,
   ])
 })

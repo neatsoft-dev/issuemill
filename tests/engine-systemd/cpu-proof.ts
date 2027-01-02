@@ -11,6 +11,7 @@
 import { expect } from "@std/expect"
 import type { CommandSpawner } from "@spy4x/platform/server/run-command"
 import { runCommand } from "@spy4x/platform/server/run-command"
+import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import type { WorkstationCpu } from "@domain/engine"
 import { RUNS_SLICE, sliceCpu } from "@server/engine-runs/slice-cpu.ts"
 import {
@@ -18,8 +19,9 @@ import {
   type WorkstationCpuDeps,
 } from "@server/engine-settings/workstation-cpu-controller.ts"
 
-const SLICE = `issuemill-cpuproof-${Deno.pid}.slice`
-const UNITS = [`a`, `b`].map((group) => `issuemill-cpuproof-${Deno.pid}-${group}.service`)
+const STEM = `issuemill_cpuproof_${uuidV7().replaceAll(`-`, ``)}`
+const SLICE = `${STEM}.slice`
+const UNITS = [`a`, `b`].map((group) => `${STEM}_${group}.service`)
 /** Each burner ends by itself after this long, whatever happens to the proof. */
 const BURN_SEC = 50
 
@@ -34,13 +36,6 @@ const property = (unit: string, name: string) => systemctl(`show`, unit, `-p`, n
 async function cleanUp(): Promise<void> {
   for (const args of [[`stop`, ...UNITS, SLICE], [`revert`, SLICE], [`reset-failed`, ...UNITS]]) {
     await runCommand([`systemctl`, `--user`, ...args])
-  }
-  const left = await runCommand(
-    [`systemctl`, `--user`, `list-units`, `--all`, `--no-legend`, `issuemill-cpuproof-*`],
-  )
-  // The parent slice systemd made for the name, once no proof is left in it.
-  if (!left.stdout.trim()) {
-    await runCommand([`systemctl`, `--user`, `stop`, `issuemill-cpuproof.slice`])
   }
 }
 
@@ -100,6 +95,7 @@ const usageUsec = async () => Number(/usage_usec (\d+)/.exec(await cgroup(`cpu.s
 
 /** Runs a step and checks the kernel's limit and the CPU the slice then uses. */
 async function prove(title: string, cpus: number): Promise<void> {
+  interrupt.signal.throwIfAborted()
   const status = await step()
   expect(status.error).toBeNull()
   const [quota, period] = (await cgroup(`cpu.max`)).split(` `).map(Number)
@@ -114,8 +110,12 @@ async function prove(title: string, cpus: number): Promise<void> {
   )
 }
 
+// A hyphen makes systemd create shared parent slices that can outlive the proof.
+expect(SLICE).not.toContain(`-`)
+// Let in-flight commands finish before finally stops the units they create.
+const interrupt = new AbortController()
 for (const signal of [`SIGINT`, `SIGTERM`] as const) {
-  Deno.addSignalListener(signal, () => void cleanUp().finally(() => Deno.exit(1)))
+  Deno.addSignalListener(signal, () => interrupt.abort())
 }
 try {
   for (const unit of UNITS) {
@@ -133,6 +133,7 @@ try {
       `for i in 1 2 3 4; do yes > /dev/null & done; wait`,
     ])
     if (!started.success) throw new Error(started.stderr)
+    interrupt.signal.throwIfAborted()
   }
   await systemctl(`set-property`, SLICE, `CPUWeight=50`)
   const pids = () => Promise.all(UNITS.map((unit) => property(unit, `MainPID`)))
@@ -153,6 +154,7 @@ try {
   expect(before.every((pid) => Number(pid) > 0)).toBe(true)
   expect(await property(SLICE, `CPUWeight`)).toBe(`50`)
   console.log(`same MainPIDs ${(await pids()).join(` `)}, CPUWeight 50 unchanged`)
+  interrupt.signal.throwIfAborted()
   console.log(`PASS`)
 } finally {
   await cleanUp()

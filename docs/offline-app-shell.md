@@ -53,7 +53,8 @@ against the image of `apps/spa/dockerfile.prod`, in a Playwright pass of their o
 in `infra/scripts/e2e-local-plan.ts`). `e2e/connect-app.e2e.ts` runs there too: it checks that
 sign-in returns to the approval page through the service worker. Every other spec runs against the
 dev server. That includes `e2e/groups-pages.e2e.ts`, which also takes a page offline: it is in the
-smoke set, so moving it would add the built-SPA pass to every pull request.
+smoke set, so moving it would add the built-SPA pass to every pull request. The hourly and nightly
+CI suite runs every spec on the built SPA (`E2E_SPA=built`).
 
 The built app is what a person runs offline: a few files named by hash. The dev server serves
 hundreds of modules fetched one by one, so a pass or a failure there says little.

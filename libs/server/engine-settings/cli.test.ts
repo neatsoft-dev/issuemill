@@ -67,10 +67,27 @@ const settings = (): EngineSettings => ({
       projects: [`ringmaster-next`],
       limitUsd: 150,
       todayUsd: 12.5,
+      pause: null,
     },
-    { id: WORK, name: `Work`, accounts: [`work`], projects: [`seed`], limitUsd: 0, todayUsd: 0 },
-    { id: TWIN, name: `Twin`, accounts: [], projects: [], limitUsd: 0, todayUsd: 0 },
-    { id: TWIN_TOO, name: `Twin`, accounts: [], projects: [], limitUsd: 0, todayUsd: 0 },
+    {
+      id: WORK,
+      name: `Work`,
+      accounts: [`work`],
+      projects: [`seed`],
+      limitUsd: 0,
+      todayUsd: 0,
+      pause: null,
+    },
+    { id: TWIN, name: `Twin`, accounts: [], projects: [], limitUsd: 0, todayUsd: 0, pause: null },
+    {
+      id: TWIN_TOO,
+      name: `Twin`,
+      accounts: [],
+      projects: [],
+      limitUsd: 0,
+      todayUsd: 0,
+      pause: null,
+    },
   ],
   workstationCpu: {
     settings: { selection: `automatic`, focus: 100, normal: 100, away: 100 },
@@ -115,6 +132,7 @@ function fakeStore(
       return Promise.resolve({ set: `setAccountCommand` })
     },
     setAccountPause: record(`setAccountPause`),
+    setGroupPause: record(`setGroupPause`),
     setGroupLimit: (group: string, value: number, expected: number, ...rest: unknown[]) => {
       calls.push({ name: `setGroupLimit`, args: [group, value, expected, ...rest] })
       const current = options.limitNow ?? expected
@@ -218,7 +236,10 @@ Deno.test(`an unknown setting, a missing or unknown project and a stray flag exi
     [`set ceiling 2 --project seed`, `ceiling takes no --project`],
     [`set lead-limit 2`, `lead-limit needs --project`],
     [`set lead-limit 2 --project nope`, `unknown project "nope"; one of: ringmaster-next, seed`],
-    [`set ceiling 2 --until 2026-11-28T08:00:00Z`, `only pause takes --until`],
+    [
+      `set ceiling 2 --until 2026-11-28T08:00:00Z`,
+      `only pause, account-pause and group-pause take --until`,
+    ],
     [`set ceiling 2 --force`, `unknown flag --force`],
     [`set lead-limit 2 --project --group x`, `--project takes a value`],
     [`set pause busy --until --project`, `--until takes a value`],
@@ -660,6 +681,8 @@ const PROJECT_VALUES: Record<string, string> = {
   "merge-on-green": `on`,
   "merge-all": `on`,
   "manual-only": `on`,
+  "restart-main": `on`,
+  "approval-checks": `test`,
   stop: `broken`,
   "lead-limit": `1`,
   account: `personal`,
@@ -749,5 +772,74 @@ Deno.test(`merge-all only changes the named project's merge pace`, async () => {
   expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
     [`seed`, { mergeAll: true }],
     [`seed`, { mergeAll: false }],
+  ])
+})
+
+Deno.test(`restart-main accepts only on and off for the named project`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set restart-main on --project seed`, store)).code).toBe(0)
+  expect((await run(`set restart-main off --project seed`, store)).code).toBe(0)
+  expect((await run(`set restart-main maybe --project seed`, store)).code).toBe(1)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { restartMain: true }],
+    [`seed`, { restartMain: false }],
+  ])
+})
+
+Deno.test(`group-pause pauses with or without --until, resumes with off, and refuses invalid or ambiguous input`, async () => {
+  const until = `2026-11-28T09:00:00Z`
+  const pausedState = settings()
+  pausedState.groups[0].pause = { reason: `Evening break`, until }
+
+  const { store, calls } = fakeStore()
+  expect((await run(`set group-pause Evening break --group Personal`, store)).code).toBe(0)
+  expect(
+    (await run(`set group-pause Evening break --group Personal --until ${until}`, store)).code,
+  ).toBe(0)
+  expect(
+    (await run(`set group-pause off --group Personal`, fakeStore({ state: pausedState }).store))
+      .code,
+  ).toBe(0)
+  expect(calls.map(({ name, args }) => [name, args[0], args[1], args[2], args[4]])).toEqual([
+    [`setGroupPause`, PERSONAL, `Evening break`, null, null],
+    [`setGroupPause`, PERSONAL, `Evening break`, null, new Date(until)],
+  ])
+
+  expect(
+    (await main([`set`, `group-pause`, `   `, `--group`, `Personal`], {
+      store: fakeStore().store,
+      github: { repoIdentity: () => Promise.reject(new Error(`unused`)) },
+      now: () => NOW,
+    })).code,
+  ).toBe(1)
+
+  for (
+    const bad of [
+      `set group-pause off --group Personal --until ${until}`,
+      `set group-pause break --group Personal --until 2026-11-27T19:00:00Z`,
+      `set group-pause break --group Missing`,
+      `set group-pause break --group Twin`,
+      `set group-pause break`,
+    ]
+  ) {
+    const attempt = await run(bad, fakeStore().store)
+    expect(attempt.code, bad).toBe(1)
+  }
+
+  const stale = fakeStore({ state: pausedState }).store
+  stale.setGroupPause = () => Promise.resolve({ outcome: `changed`, current: `Other reason` })
+  const conflict = await run(`set group-pause off --group Personal`, stale)
+  expect(conflict.code).toBe(1)
+  expect(conflict.body).toMatchObject({ success: false })
+})
+
+Deno.test(`#3271 approval-checks replaces the named project's list, and off clears it`, async () => {
+  const { store, calls } = fakeStore()
+  expect((await run(`set approval-checks change-approval,legal --project seed`, store)).code).toBe(0)
+  expect((await run(`set approval-checks off --project seed`, store)).code).toBe(0)
+  expect((await run(`set approval-checks a,, --project seed`, store)).code).toBe(1)
+  expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
+    [`seed`, { approvals: [`change-approval`, `legal`] }],
+    [`seed`, { approvals: [] }],
   ])
 })

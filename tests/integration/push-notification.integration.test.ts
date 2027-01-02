@@ -222,6 +222,18 @@ Deno.test(`push notification: the worker pushes the sentence in the saved langua
   })
 })
 
+Deno.test(`push notification: Automatic follows the first device's language`, async () => {
+  await withSchema(async (sql) => {
+    const ada = await insertUser(sql)
+    await sql`INSERT INTO user_preferences (user_id, first_locale) VALUES (${ada}, 'de-DE')`
+    await addDevice(sql, ada)
+    await notify(sql, ada, { push: true })
+    const { push, messages } = await pushVia(sql)
+    await runJobs(sql, pushNotificationJob({ sql, push, log: () => {} }))
+    expect(messages[0].title).toBe(`Du bist jetzt Betrachter in „Team“.`)
+  })
+})
+
 Deno.test(`push notification: a person whose devices are gone by the time the job runs gets no push, and the row goes`, async () => {
   await withSchema(async (sql) => {
     const ada = await insertUser(sql)
@@ -307,7 +319,7 @@ Deno.test(`push notification: a sign-in code queued after several pushes is mail
     })
     await enqueueSignInCodeMail(sql, id)
 
-    const { push, results } = await pushVia(sql, {}, [silent])
+    const { push, results, messages } = await pushVia(sql, {}, [silent])
     const pushing = Promise.withResolvers<void>()
     const watchedPush: Push = {
       send: (...args) => {
@@ -327,10 +339,16 @@ Deno.test(`push notification: a sign-in code queued after several pushes is mail
     const runs = OUTBOX_LANES.map((lane) =>
       processorWith(sql, watchedPush, lane, sender).run(stop.signal, 20)
     )
+    const deadline = setTimeout(() => {
+      const missing = messages.length ? `the sign-in code email` : `the first push to start`
+      mailed.reject(new Error(`Timed out waiting for ${missing}`))
+    }, 10_000)
     try {
       expect(await mailed.promise).toEqual({ to: `eve@example.com`, endedPushes: 0 })
     } finally {
+      clearTimeout(deadline)
       stop.abort()
+      pushing.resolve()
       await Promise.all(runs)
     }
   })

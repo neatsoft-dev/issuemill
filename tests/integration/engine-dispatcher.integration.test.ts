@@ -63,6 +63,7 @@ import {
   startingPass as passUntilStarts,
   startRoom,
   stuckKey,
+  tick,
   tickCli,
   unrecordedRefusals,
   USAGE_READ_EVERY_MS,
@@ -72,10 +73,12 @@ import {
   withTickLock,
 } from "@server/engine-queue/+lib.ts"
 import { type CheckoutPorts, runningRuns } from "@server/engine-queue/close-out.ts"
-import { afterChain, LAUNCH_DEADLINE_MS } from "@server/engine-queue/dispatcher.ts"
-import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/lessons.ts"
+import { afterChain, LAUNCH_DEADLINE_MS, mergePass } from "@server/engine-queue/dispatcher.ts"
+import { NO_ROOM, NO_RULE } from "@server/engine-queue/merge-green.ts"
+import { storePullSteps } from "@server/engine-queue/pull-steps.ts"
+import { addLesson, BRIEF_LESSON_KINDS, lessonKinds } from "@server/engine-lessons/+lib.ts"
 import { answerRow } from "@server/engine-asks/answers.ts"
-import { readWaiting } from "@server/engine-overview/waiting.ts"
+import { askWaitingRow, readWaiting, triageRequest } from "@server/engine-overview/waiting.ts"
 import { fakeEngineDeps } from "@server/engine-runs/testing/fake-engine-deps.ts"
 import { fakeRunner } from "@server/engine-runs/testing/fake-runner.ts"
 import {
@@ -2836,7 +2839,8 @@ Deno.test(`a deploy-refused merge sweep retries on the next pass after the tick 
     const later = new Date(NOW.getTime() + 60_000)
     await startingPass({ ...tickDeps(sql, later), github }, deps, () => {})
     expect(fake.calls.filter(isMerge)).toHaveLength(1)
-    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: later }])
+    // Only the owed repository was searched, so the last full search keeps its time.
+    expect(await sql`SELECT swept_at, owed FROM gate_sweep`).toEqual([{ swept_at: NOW, owed: [] }])
   })
 })
 
@@ -2859,6 +2863,7 @@ async function replacedPass(sql: postgres.Sql, fake: FakeGh, deps: StarterDeps, 
 Deno.test(`merges whose after part a pass with no search replaced are found by the next pass`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await seedReleaseRow(sql, SHOP_REPO, `acme/shop#99`)
     const fake = gatePassedGh()
     const { deps } = starter(sql, () => Promise.resolve())
     await replacedPass(sql, fake, deps, 1)
@@ -2866,7 +2871,8 @@ Deno.test(`merges whose after part a pass with no search replaced are found by t
     const next = new Date(NOW.getTime() + 2 * 60_000)
     await startingPass({ ...tickDeps(sql, next), github: ghCli(fake.exec) }, deps, () => {})
     expect(fake.calls.filter(isMerge)).toHaveLength(1)
-    expect(await sql`SELECT swept_at FROM gate_sweep`).toEqual([{ swept_at: next }])
+    // Only the owed repository was searched, so the last full search keeps its time.
+    expect(await sql`SELECT swept_at, owed FROM gate_sweep`).toEqual([{ swept_at: NOW, owed: [] }])
   })
 })
 
@@ -3721,6 +3727,8 @@ Deno.test(`#1806 unreadable diagnoses still merge a green PR and are not overwri
 Deno.test(`#1806 a failed save of the diagnoses still runs the release steps`, async () => {
   await withFreshSchema(async (sql) => {
     await liveShop(sql)
+    // A row the pass removes, so that its save has a DELETE to refuse.
+    await sql`INSERT INTO red_diagnoses (pr, key, at) VALUES (${GATE_PR}, 'gone', ${NOW})`
     await sql`CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql
       AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
     await sql`CREATE TRIGGER refuse BEFORE DELETE ON red_diagnoses
@@ -3735,13 +3743,14 @@ Deno.test(`#1806 a failed save of the diagnoses still runs the release steps`, a
 
 Deno.test(`#1806 a save of the diagnoses that fails half-way keeps the old ones`, async () => {
   await withSchema(async (sql) => {
-    await saveDiagnoses(sql, new Map([[GATE_PR, { key: `old`, at: NOW.getTime() }]]))
+    await saveDiagnoses(sql, new Map(), new Map([[GATE_PR, { key: `old`, at: NOW.getTime() }]]))
     const refused = new Map([[ISSUE, { key: `a\u0000b`, at: NOW.getTime() }]])
-    await expect(saveDiagnoses(sql, refused)).rejects.toThrow()
+    // The old row's DELETE runs first, then the refused INSERT rolls it back.
+    await expect(saveDiagnoses(sql, await readDiagnoses(sql), refused)).rejects.toThrow()
     expect(await readDiagnoses(sql)).toEqual(
       new Map([[GATE_PR, { key: `old`, at: NOW.getTime() }]]),
     )
-    await saveDiagnoses(sql, new Map())
+    await saveDiagnoses(sql, await readDiagnoses(sql), new Map())
     expect(await readDiagnoses(sql)).toEqual(new Map())
   })
 })
@@ -4301,6 +4310,7 @@ for (const family of [`parked`, `one-time`]) {
   Deno.test(`#2648 retry a registered ${family} launch once and fence its delayed start`, async () => {
     await withSchema(async (sql, other) => {
       await liveShop(sql)
+      await signedIn(sql)
       const runner = fakeRunner()
       const engine = fakeEngineDeps(sql, { runner })
       const session = await other.reserve()
@@ -4406,6 +4416,32 @@ for (const family of [`parked`, `one-time`]) {
         expect(await retry()).toBe(status === null ? true : null)
         await reconcileLaunches()
         expect(await retry()).toBe(null)
+      })
+    })
+  }
+
+  for (const dispatched of [false, true]) {
+    const name = dispatched
+      ? `settles another machine's ${family} launch that has a start event`
+      : `leaves another machine's ${family} launch pending with no start event`
+    Deno.test(`reconcile ${name}`, async () => {
+      await withSchema(async (sql) => {
+        const { launchClaim, reconcileLaunches } = launchClaims(sql, sql, fakeRunner())
+        const target = family === `parked` ? { parked: uuidV7() } : { key: uuidV7() }
+        const id = uuidV7()
+        await launchClaim(target, id, NOW, async () => {
+          await runRow(sql, id, RunStatus.Running)
+          await sql`UPDATE runs SET worker_node = ${uuidV7()} WHERE id = ${id}`
+          if (dispatched) await addEvent(sql, id, RunEventKind.Start, `lead`, NOW)
+          return undefined
+        })
+        await reconcileLaunches()
+        const [run] = await sql`SELECT status FROM runs WHERE id = ${id}`
+        expect(run.status).toBe(RunStatus.Running)
+        const pending = await sql`
+          SELECT pending_run_id FROM tick_parked_events WHERE pending_run_id IS NOT NULL
+          UNION ALL SELECT pending_run_id FROM recovery_claims WHERE pending_run_id IS NOT NULL`
+        expect(pending).toEqual(dispatched ? [] : [{ pending_run_id: id }])
       })
     })
   }
@@ -4587,6 +4623,259 @@ Deno.test(`recovery starts one more run for a conflict its lead run left in plac
     expect(started[0].hasRoom).toBeDefined()
     expect(started[0].brief).toContain(earlier)
     expect(await sweepClaimPr(sql, LATER_SWEEP, CONFLICTING)).toEqual([])
+  })
+})
+
+const RENAMED_CLOSING = [{
+  number: 1,
+  repository: { name: `store`, owner: { login: `acme` } },
+}]
+const renameShop = (fake: ReturnType<typeof gatePassedGh>) => {
+  fake.renames.set(`acme/shop`, `acme/store`)
+}
+
+/** Inserts an open ask and optionally a `waiting_triage` row with its real `triageRequest`. */
+async function insertTriagedAsk(
+  sql: postgres.Sql,
+  {
+    issue = ISSUE,
+    kind = `decision`,
+    question = `Superseded?`,
+    options = [{ label: `Keep`, detail: `` }],
+    context = ``,
+    disposition,
+    prerequisite = null,
+    requestOverride,
+  }: {
+    issue?: string
+    kind?: string
+    question?: string
+    options?: { label: string; detail: string }[]
+    context?: string
+    disposition?: `repeated` | `completed` | `deferred` | `agent`
+    prerequisite?: string | null
+    requestOverride?: unknown
+  },
+): Promise<string> {
+  const id = uuidV7()
+  await sql`INSERT INTO asks (id, project, issue, source, kind, question, options, context, created_at)
+    VALUES (${id}, 'shop', ${issue}, 'ask:session', ${kind}, ${question},
+      ${sql.json(options)}, ${context}, ${NOW})`
+  if (disposition) {
+    const waitingRow = askWaitingRow({
+      id,
+      project: `shop`,
+      issue,
+      runId: null,
+      kind,
+      question,
+      options,
+      context,
+      url: null,
+      source: `ask:session`,
+      createdAt: NOW,
+    })
+    if (!waitingRow) throw new Error(`test ask did not produce a waiting row`)
+    const { key, request } = triageRequest(waitingRow)
+    await sql`INSERT INTO waiting_triage (project, row_key, request, disposition, prerequisite)
+      VALUES ('shop', ${key}, ${sql.json((requestOverride ?? request) as never)},
+        ${disposition}, ${prerequisite})`
+  }
+  return id
+}
+
+Deno.test(`#3491 recovery retries conflicting PR of renamed repo once on closing issue`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { merges: `acme/store#9` })
+    const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+    expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `conflict`]])
+    expect(
+      await sweepClaimPr(sql, LATER_SWEEP, changes, undefined, {}, { setup: renameShop }),
+    ).toEqual([])
+  })
+})
+
+Deno.test(`#3491 recovery retries conflicting PR of renamed repo when queue item is Queued`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { handoff: QueueStatus.Queued, merges: `acme/store#9` })
+    const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+    expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `conflict`]])
+  })
+})
+
+Deno.test(`#3491 recovery retries BEHIND PR of renamed repo once on closing issue`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { ...STUCK, merges: `acme/store#9` })
+    const changes = { ...BEHIND, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+    expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `merge-stopped`]])
+    expect(
+      await sweepClaimPr(sql, LATER_SWEEP, changes, undefined, {}, { setup: renameShop }),
+    ).toEqual([])
+  })
+})
+
+Deno.test(`#3491 recovery skips renamed conflict PR when queue item is not Queued or Waiting`, async () => {
+  for (
+    const handoff of [QueueStatus.Done, QueueStatus.Blocked, QueueStatus.Dropped]
+  ) {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, { handoff, merges: `acme/store#9` })
+      const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+      const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+      expect({ handoff, starts: started.length }).toEqual({ handoff, starts: 0 })
+    })
+  }
+})
+
+Deno.test(`#3491 recovery holds PR with open ask under registered or current name and logs question`, async () => {
+  for (const askIssue of [ISSUE, `acme/store#1`, GATE_PR, `acme/store#9`]) {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, { merges: `acme/store#9` })
+      const askId = await insertTriagedAsk(sql, { issue: askIssue, question: `Keep old API?` })
+      const lines: string[] = []
+      const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+      const started = await sweepClaimPr(
+        sql,
+        NOW,
+        changes,
+        undefined,
+        { log: (line) => lines.push(line) },
+        { setup: renameShop },
+      )
+      expect({ askIssue, starts: started.length }).toEqual({ askIssue, starts: 0 })
+      expect(lines.some((line) => line.includes(`Keep old API?`) && line.includes(askId)))
+        .toBe(true)
+    })
+  }
+})
+
+for (const disposition of [`repeated`, `completed`] as const) {
+  Deno.test(`#3491 recovery starts run when open ask is triaged as ${disposition}`, async () => {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, { merges: `acme/store#9` })
+      await insertTriagedAsk(sql, { disposition })
+      const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+      const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+      expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `conflict`]])
+    })
+  })
+}
+
+for (const disposition of [`deferred`, `agent`] as const) {
+  Deno.test(`#3491 recovery holds PR when open ask is triaged as ${disposition} and logs question`, async () => {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, { merges: `acme/store#9` })
+      const askId = await insertTriagedAsk(sql, { question: `Still open?`, disposition })
+      const lines: string[] = []
+      const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+      const started = await sweepClaimPr(
+        sql,
+        NOW,
+        changes,
+        undefined,
+        { log: (line) => lines.push(line) },
+        { setup: renameShop },
+      )
+      expect(started).toEqual([])
+      expect(lines.some((line) => line.includes(`Still open?`) && line.includes(askId)))
+        .toBe(true)
+    })
+  })
+}
+
+Deno.test(`#3491 recovery holds PR when repeated ask prerequisite manual URL is unlisted`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { merges: `acme/store#9` })
+    const askId = await insertTriagedAsk(sql, {
+      question: `Blocked by missing manual?`,
+      disposition: `repeated`,
+      prerequisite: `https://github.com/acme/store/issues/77`,
+    })
+    const lines: string[] = []
+    const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(
+      sql,
+      NOW,
+      changes,
+      undefined,
+      { log: (line) => lines.push(line) },
+      { setup: renameShop },
+    )
+    expect(started).toEqual([])
+    expect(
+      lines.some((line) => line.includes(`Blocked by missing manual?`) && line.includes(askId)),
+    ).toBe(true)
+  })
+})
+
+Deno.test(`#3491 recovery starts run when repeated ask prerequisite manual URL is live`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { merges: `acme/store#9` })
+    const prerequisite = `https://github.com/acme/store/issues/77`
+    await sql`INSERT INTO asks (id, project, issue, source, kind, question, url, created_at)
+      VALUES (${uuidV7()}, 'shop', 'acme/store#77', 'github:issue', 'manual', 'Owner step',
+        ${prerequisite}, ${NOW})`
+    await insertTriagedAsk(sql, {
+      question: `Behind live manual?`,
+      disposition: `repeated`,
+      prerequisite,
+    })
+    const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(sql, NOW, changes, undefined, {}, { setup: renameShop })
+    expect(started.map((input) => [input.issue, input.cause])).toEqual([[ISSUE, `conflict`]])
+  })
+})
+
+for (const disposition of [`repeated`, `completed`] as const) {
+  Deno.test(`#3491 recovery holds PR when Approve decision is triaged as ${disposition}`, async () => {
+    await withSchema(async (sql) => {
+      await conflictedHandoff(sql, { merges: `acme/store#9` })
+      const askId = await insertTriagedAsk(sql, {
+        question: `Ship this design?`,
+        options: [{ label: `Approve`, detail: `` }],
+        disposition,
+      })
+      const lines: string[] = []
+      const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+      const started = await sweepClaimPr(
+        sql,
+        NOW,
+        changes,
+        undefined,
+        { log: (line) => lines.push(line) },
+        { setup: renameShop },
+      )
+      expect(started).toEqual([])
+      expect(lines.some((line) => line.includes(`Ship this design?`) && line.includes(askId)))
+        .toBe(true)
+    })
+  })
+}
+
+Deno.test(`#3491 recovery holds PR when waiting_triage request is stale`, async () => {
+  await withSchema(async (sql) => {
+    await conflictedHandoff(sql, { merges: `acme/store#9` })
+    const askId = await insertTriagedAsk(sql, {
+      question: `Changed question?`,
+      disposition: `repeated`,
+      requestOverride: [`decision`, ISSUE, null, `Old question?`, ``, ``, [[`Keep`, ``]]],
+    })
+    const lines: string[] = []
+    const changes = { ...CONFLICTING, closingIssuesReferences: RENAMED_CLOSING }
+    const started = await sweepClaimPr(
+      sql,
+      NOW,
+      changes,
+      undefined,
+      { log: (line) => lines.push(line) },
+      { setup: renameShop },
+    )
+    expect(started).toEqual([])
+    expect(lines.some((line) => line.includes(`Changed question?`) && line.includes(askId)))
+      .toBe(true)
   })
 })
 
@@ -5207,7 +5496,6 @@ for (
     [`has a commit under 24 hours old`, { committedDate: `2026-11-11T05:00:00.001Z` }],
     [`has a commit dated in the future`, { committedDate: `2026-11-12T05:00:01Z` }],
     [`has a newest commit without a date`, { committedDate: undefined }],
-    [`is not a draft by title`, { title: `fix: a [WIP] thing` }],
     [`is another author's`, { author: { login: `stranger` } }],
     [`comes from a fork`, { isCrossRepository: true }],
     [`is a batch`, { headRefName: `batch/7` }],
@@ -5512,107 +5800,126 @@ const STALLED = {
   mergeable: `CONFLICTING`,
   statusCheckRollup: [check(`SUCCESS`)],
 }
-/** What the handoff says of a conflicting head that no passed gate names. */
-const GATE_STEPS = [
+/** What the handoff says of a head that no passed gate names. */
+const UNGATED = [`no passed reviewer gate names its head`, `is not a gate`]
+const CONFLICT_STEPS = [
+  ...UNGATED,
   `conflicts with \`main\``,
-  `no passed reviewer gate names its head`,
   `Merge origin/main into the branch`,
   `run the reviewer gate again on the new head before any merge`,
-  `is not a gate`,
+]
+const REVIEW_STEPS = [
+  ...UNGATED,
+  `Finish what the issue still needs`,
+  `run the reviewer gate on the head before any merge`,
 ]
 
-for (
-  const [name, changes, prepare] of [
-    [`has no queue row`, {}],
-    [`has an issue queued behind others`, {}, (sql) => queueRow(sql, QueueStatus.Queued)],
-    [`has an issue queued first without a handoff`, {}, async (sql) => {
-      await queueRow(sql, QueueStatus.Queued)
-      await sql`UPDATE queue_items SET rank = 0`
-    }],
-    [`has an issue that waits only on it`, {}, (sql) => waitingOn(sql, [GATE_PR])],
-    [`has only a prose comment that says the gate passed`, {
-      comments: [ownerComment(`Reviewed: all good, the gate passed.`)],
-    }],
-    [`has a gate marker for an older head`, { comments: [passedAt(`b`.repeat(40))] }],
-    [`is UNKNOWN in the snapshot and CONFLICTING in the view`, { snapshotMergeable: `UNKNOWN` }],
-    [`has a failed check beside a green one`, {
-      statusCheckRollup: [check(`SUCCESS`), check(`FAILURE`)],
-    }],
-  ] as [string, Partial<typeof UNFINISHED_PULL>, ((sql: postgres.Sql) => Promise<unknown>)?][]
-) {
-  Deno.test(`#2175 an ungated conflicting pull request is queued when it ${name}`, async () => {
-    await withSchema(async (sql) => {
-      await liveShop(sql)
-      await prepare?.(sql)
-      expect(await sweepUnfinished(sql, unfinishedGh({ ...STALLED, ...changes })))
-        .toContain(QUEUED_LINE)
-      const rows = await queueRows(sql)
-      expect(rows).toEqual([QUEUED_UNFINISHED])
-      for (const part of [GATE_PR, `fix/thing`, GATE_HEAD, ...GATE_STEPS]) {
-        expect(rows[0].handoff).toContain(part)
-      }
-      expect(await unfinishedClaims(sql)).toEqual([`wip:${GATE_PR}@${GATE_HEAD}`])
+/** Checks which gate steps `handoff` holds; `null` means unreadable comments, so neither set. */
+function expectSteps(handoff: string, mergeable: string | null) {
+  const says = mergeable === null ? [] : mergeable === `CONFLICTING` ? CONFLICT_STEPS : REVIEW_STEPS
+  for (const part of new Set([...CONFLICT_STEPS, ...REVIEW_STEPS])) {
+    expect([part, handoff.includes(part)]).toEqual([part, says.includes(part)])
+  }
+  expect(/conflict/i.test(handoff)).toBe(mergeable === `CONFLICTING`)
+}
+
+for (const mergeable of [`CONFLICTING`, `MERGEABLE`, `UNKNOWN`]) {
+  for (
+    const [name, changes, prepare] of [
+      [`has no queue row`, {}],
+      [`has an issue queued behind others`, {}, (sql) => queueRow(sql, QueueStatus.Queued)],
+      [`has an issue queued first without a handoff`, {}, async (sql) => {
+        await queueRow(sql, QueueStatus.Queued)
+        await sql`UPDATE queue_items SET rank = 0`
+      }],
+      [`has an issue that waits only on it`, {}, (sql) => waitingOn(sql, [GATE_PR])],
+      [`has only a prose comment that says the gate passed`, {
+        comments: [ownerComment(`Reviewed: all good, the gate passed.`)],
+      }],
+      [`has a gate marker for an older head`, { comments: [passedAt(`b`.repeat(40))] }],
+      [`is UNKNOWN in the snapshot`, { snapshotMergeable: `UNKNOWN` }],
+      [`has a [WIP] inside its title`, { title: `fix: a [WIP] thing` }],
+      [`has a failed check beside a green one`, {
+        statusCheckRollup: [check(`SUCCESS`), check(`FAILURE`)],
+      }],
+    ] as [string, Partial<typeof UNFINISHED_PULL>, ((sql: postgres.Sql) => Promise<unknown>)?][]
+  ) {
+    Deno.test(`#3365 an ungated ${mergeable} pull request is queued when it ${name}`, async () => {
+      await withSchema(async (sql) => {
+        await liveShop(sql)
+        await prepare?.(sql)
+        const fake = unfinishedGh({ ...STALLED, mergeable, ...changes })
+        expect(await sweepUnfinished(sql, fake)).toContain(QUEUED_LINE)
+        const rows = await queueRows(sql)
+        expect(rows).toEqual([QUEUED_UNFINISHED])
+        for (const part of [GATE_PR, `fix/thing`, GATE_HEAD]) {
+          expect(rows[0].handoff).toContain(part)
+        }
+        expectSteps(rows[0].handoff, mergeable)
+        expect(await unfinishedClaims(sql)).toEqual([`wip:${GATE_PR}@${GATE_HEAD}`])
+      })
     })
-  })
+  }
+}
+
+for (const mergeable of [`CONFLICTING`, `MERGEABLE`]) {
+  for (
+    const [name, changes, arrange] of [
+      [`has a gate marker on its head`, { comments: [passedAt(GATE_HEAD)] }],
+      [`has unreadable comments`, { comments: null }],
+      [`has a failed review as its newest comment`, {
+        comments: [ownerComment(`Reviewer gate failed: Lost edits`)],
+      }],
+      [`has a failed review with a later progress note`, {
+        comments: [
+          ownerComment(`Reviewer gate failed: Lost edits`),
+          ownerComment(`Progress: the fix is half done.`),
+        ],
+      }],
+      [`has no checks`, { statusCheckRollup: [] }],
+      [`has only a failed check`, { statusCheckRollup: [check(`FAILURE`)] }],
+      [`has a check that asks for an action`, {
+        statusCheckRollup: [check(`SUCCESS`), check(`ACTION_REQUIRED`)],
+      }],
+      [`has a check still running`, { statusCheckRollup: [check(`SUCCESS`), check(``)] }],
+      [`has a commit under 24 hours old`, { committedDate: `2026-11-11T05:01:00Z` }],
+      [`has an issue with merges to finish`, {}, async (sql) => {
+        await waitingOn(sql, [GATE_PR])
+        await sql`UPDATE queue_items SET merges = ${sql.json([{ pr: GATE_PR }])}`
+      }],
+      [`has an issue queued first with a handoff`, {}, async (sql) => {
+        await queueRow(sql, QueueStatus.Queued)
+        await sql`UPDATE queue_items SET rank = 0, handoff = 'Mind the lock.'`
+      }],
+      [`has a running run on its issue`, {}, (sql) => runningOn(sql, ISSUE)],
+    ] as [string, Partial<typeof UNFINISHED_PULL>, ((sql: postgres.Sql) => Promise<unknown>)?][]
+  ) {
+    Deno.test(`#3365 an ungated ${mergeable} pull request is left alone when it ${name}`, async () => {
+      await withSchema(async (sql) => {
+        await liveShop(sql)
+        await arrange?.(sql)
+        const before = await queueRows(sql)
+        await sweepUnfinished(sql, unfinishedGh({ ...STALLED, mergeable, ...changes }))
+        expect(await queueRows(sql)).toEqual(before)
+        expect(await unfinishedClaims(sql)).toEqual([])
+      })
+    })
+  }
 }
 
 for (
-  const [name, changes, arrange] of [
-    [`is MERGEABLE`, { mergeable: `MERGEABLE` }],
-    [`is UNKNOWN in the view`, { mergeable: `UNKNOWN`, snapshotMergeable: `CONFLICTING` }],
-    [`has a gate marker on its head`, { comments: [passedAt(GATE_HEAD)] }],
-    [`has unreadable comments`, { comments: null }],
-    [`has a failed review as its newest comment`, {
-      comments: [ownerComment(`Reviewer gate failed: Lost edits`)],
-    }],
-    [`has a failed review with a later progress note`, {
-      comments: [
-        ownerComment(`Reviewer gate failed: Lost edits`),
-        ownerComment(`Progress: the fix is half done.`),
-      ],
-    }],
-    [`has no checks`, { statusCheckRollup: [] }],
-    [`has only a failed check`, { statusCheckRollup: [check(`FAILURE`)] }],
-    [`has a check that asks for an action`, {
-      statusCheckRollup: [check(`SUCCESS`), check(`ACTION_REQUIRED`)],
-    }],
-    [`has a check still running`, { statusCheckRollup: [check(`SUCCESS`), check(``)] }],
-    [`has a commit under 24 hours old`, { committedDate: `2026-11-11T05:01:00Z` }],
-    [`has an issue with merges to finish`, {}, async (sql) => {
-      await waitingOn(sql, [GATE_PR])
-      await sql`UPDATE queue_items SET merges = ${sql.json([{ pr: GATE_PR }])}`
-    }],
-    [`has an issue queued first with a handoff`, {}, async (sql) => {
-      await queueRow(sql, QueueStatus.Queued)
-      await sql`UPDATE queue_items SET rank = 0, handoff = 'Mind the lock.'`
-    }],
-    [`has a running run on its issue`, {}, (sql) => runningOn(sql, ISSUE)],
-  ] as [string, Partial<typeof UNFINISHED_PULL>, ((sql: postgres.Sql) => Promise<unknown>)?][]
-) {
-  Deno.test(`#2175 an ungated conflicting pull request is left alone when it ${name}`, async () => {
-    await withSchema(async (sql) => {
-      await liveShop(sql)
-      await arrange?.(sql)
-      const before = await queueRows(sql)
-      await sweepUnfinished(sql, unfinishedGh({ ...STALLED, ...changes }))
-      expect(await queueRows(sql)).toEqual(before)
-      expect(await unfinishedClaims(sql)).toEqual([])
-    })
-  })
-}
-
-for (
-  const [name, mergeable, says] of [
-    [`conflicting one is told about the gate`, `CONFLICTING`, true],
-    [`mergeable one is not told about the gate`, `MERGEABLE`, false],
+  const [name, mergeable, comments] of [
+    [`a conflicting one is told to resolve the conflict`, `CONFLICTING`, []],
+    [`a mergeable one is told to finish the review`, `MERGEABLE`, []],
+    [`one with unreadable comments is told neither`, `MERGEABLE`, null],
   ] as const
 ) {
-  Deno.test(`#2175 the handoff of a [WIP] pull request: a ${name}`, async () => {
+  Deno.test(`#3365 the handoff of a [WIP] pull request: ${name}`, async () => {
     await withSchema(async (sql) => {
       await liveShop(sql)
-      await sweepUnfinished(sql, unfinishedGh({ mergeable }))
+      await sweepUnfinished(sql, unfinishedGh({ mergeable, comments: comments && [...comments] }))
       const [{ handoff }] = await queueRows(sql)
-      for (const part of GATE_STEPS) expect(handoff.includes(part)).toBe(says)
+      expectSteps(handoff, comments && mergeable)
     })
   })
 }
@@ -5635,50 +5942,52 @@ Deno.test(`#2175 an ungated conflicting head queues its issue once, and a new id
   })
 })
 
-Deno.test(`#2175 an issue stalled behind an ungated conflicting pull request starts one run on it`, async () => {
-  await withSchema(async (sql) => {
-    await liveShop(sql)
-    const fake = unfinishedGh(STALLED)
-    fake.closedBy.set(ISSUE, [{
-      number: 9,
-      state: `OPEN`,
-      createdAt: `2026-11-10T00:00:00Z`,
-      updatedAt: `2026-11-11T05:00:00Z`,
-      author: { login: `acme` },
-      repository: { nameWithOwner: `acme/shop` },
-    }])
-    const calls: string[][] = []
-    const github = ghCli((argv, options) => {
-      calls.push(argv)
-      return fake.exec(argv, options)
+for (const mergeable of [`CONFLICTING`, `MERGEABLE`]) {
+  Deno.test(`#3365 an issue stalled behind an ungated ${mergeable} pull request starts one run on it`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      const fake = unfinishedGh({ ...STALLED, mergeable })
+      fake.closedBy.set(ISSUE, [{
+        number: 9,
+        state: `OPEN`,
+        createdAt: `2026-11-10T00:00:00Z`,
+        updatedAt: `2026-11-11T05:00:00Z`,
+        author: { login: `acme` },
+        repository: { nameWithOwner: `acme/shop` },
+      }])
+      const calls: string[][] = []
+      const github = ghCli((argv, options) => {
+        calls.push(argv)
+        return fake.exec(argv, options)
+      })
+      const started: StartInput[] = []
+      const { deps } = starter(sql, (input) => Promise.resolve(void started.push(input)))
+      const pass = async (hours: number) => {
+        const at = new Date(NOW.getTime() + hours * 60 * 60_000)
+        await freshUsage(sql, at)
+        const lines: string[] = []
+        await startingPass(
+          { ...tickDeps(sql, at), github },
+          { ...deps, now: () => at },
+          (line) => lines.push(line),
+        )
+        return lines
+      }
+      // The first pass skips the covered issue, and its own sweep then queues it.
+      const first = (await pass(0)).join(`\n`)
+      expect(started).toEqual([])
+      expect(first).toContain(`an open PR closes it: ${GATE_PR}`)
+      await pass(0.1)
+      expect(started.map((input) => input.issue)).toEqual([ISSUE])
+      expect(started[0].brief).toContain(`fix/thing`)
+      expect(started[0].brief).toContain(`run the reviewer gate`)
+      await pass(3.1)
+      expect(started.length).toBe(1)
+      expect(calls.filter((argv) => argv.includes(`merge`) && argv[1] === `pr`)).toEqual([])
+      expect(calls.filter((argv) => argv.some((arg) => /pulls\/\d+\/merge$/.test(arg)))).toEqual([])
     })
-    const started: StartInput[] = []
-    const { deps } = starter(sql, (input) => Promise.resolve(void started.push(input)))
-    const pass = async (hours: number) => {
-      const at = new Date(NOW.getTime() + hours * 60 * 60_000)
-      await freshUsage(sql, at)
-      const lines: string[] = []
-      await startingPass(
-        { ...tickDeps(sql, at), github },
-        { ...deps, now: () => at },
-        (line) => lines.push(line),
-      )
-      return lines
-    }
-    // The first pass skips the covered issue, and its own sweep then queues it.
-    const first = (await pass(0)).join(`\n`)
-    expect(started).toEqual([])
-    expect(first).toContain(`an open PR closes it: ${GATE_PR}`)
-    await pass(0.1)
-    expect(started.map((input) => input.issue)).toEqual([ISSUE])
-    expect(started[0].brief).toContain(`fix/thing`)
-    expect(started[0].brief).toContain(`run the reviewer gate again`)
-    await pass(3.1)
-    expect(started.length).toBe(1)
-    expect(calls.filter((argv) => argv.includes(`merge`) && argv[1] === `pr`)).toEqual([])
-    expect(calls.filter((argv) => argv.some((arg) => /pulls\/\d+\/merge$/.test(arg)))).toEqual([])
   })
-})
+}
 
 Deno.test(`one failed review starts one repair after a project hold lifts on the three-hour sweep`, async () => {
   await withSchema(async (sql) => {
@@ -5968,6 +6277,7 @@ Deno.test(`release bumps that throw are logged by category`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
     await freshUsage(sql, NOW)
+    await seedReleaseRow(sql, SHOP_REPO, ISSUE)
     const { deps } = starter(sql, () => Promise.resolve())
     const log: string[] = []
     await startingPass(
@@ -6147,6 +6457,7 @@ Deno.test(`the trouble pushes see a lead run of a live project only`, async () =
 Deno.test(`a pass opens the release bumps after the tick commits and logs their lines`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await seedReleaseRow(sql, SHOP_REPO, `acme/shop#99`)
     await freshUsage(sql, NOW)
     const { deps } = starter(sql, () => Promise.resolve())
     const log: string[] = []
@@ -6209,6 +6520,7 @@ async function passWithPause(
   until: Date | null,
 ): Promise<{ calls: number; log: string[] }> {
   await liveShop(sql)
+  await seedReleaseRow(sql, SHOP_REPO, `acme/shop#99`)
   await freshUsage(sql, NOW)
   await sql`INSERT INTO engine_pause (reason, until) VALUES (${reason}, ${until})`
   const { deps } = starter(sql, () => Promise.resolve())
@@ -6303,6 +6615,7 @@ async function stoppedPass(
 Deno.test(`a pass whose signal never aborts runs every phase, from the dead runs to the release steps`, async () => {
   await withSchema(async (sql) => {
     await liveShop(sql)
+    await seedReleaseRow(sql, SHOP_REPO, `acme/shop#99`)
     await freshUsage(sql, NOW)
     const pass = await stoppedPass(sql, new AbortController().signal)
     expect(pass.log.filter((line) => line.includes(`stopping`))).toEqual([])
@@ -6557,6 +6870,9 @@ async function troubledAfterPass(
 ) {
   await liveShop(sql)
   await freshUsage(sql, NOW)
+  await seedReleaseRow(sql, SHOP_REPO, `acme/shop#99`)
+  await sql`INSERT INTO gate_sweep (swept_at, owed)
+    VALUES (${new Date(NOW.getTime() - 60_000)}, ${[SHOP_REPO]}::text[])`
   const fake = shopGh()
   fake.failing.add(`blocked_by ${ISSUE}`)
   const log: string[] = []
@@ -6836,7 +7152,6 @@ Deno.test(`#1951 a newly held primary still starts on its eligible reserve`, asy
     await liveShop(sql)
     await accountInGroup(sql, `reserve`)
     await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
-    const group = await engineGroup(sql)
     const { deps } = starter(sql, () => Promise.resolve())
     deps.leadBrief = async () => {
       await sql`INSERT INTO engine_account_holds (account, until, run_id)
@@ -6844,16 +7159,8 @@ Deno.test(`#1951 a newly held primary still starts on its eligible reserve`, asy
       return `The brief.`
     }
     deps.start = (input) => start(fakeEngineDeps(sql, { now: () => NOW }), input)
-    setInstall({
-      ...TEST_INSTALL,
-      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
-    })
-    try {
-      await passAt(sql, NOW, deps)
-      expect(await sql`SELECT account FROM runs`).toEqual([{ account: `reserve` }])
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
+    await passAt(sql, NOW, deps)
+    expect(await sql`SELECT account FROM runs`).toEqual([{ account: `reserve` }])
   })
 })
 
@@ -6862,7 +7169,6 @@ Deno.test(`#1951 a primary held after placement waits for a retry on the reserve
     await liveShop(sql)
     await accountInGroup(sql, `reserve`)
     await sql`INSERT INTO engine_accounts (account) VALUES ('reserve')`
-    const group = await engineGroup(sql)
     const { deps } = starter(sql, () => Promise.resolve())
     const runner = fakeRunner()
     const selected: string[] = []
@@ -6879,27 +7185,19 @@ Deno.test(`#1951 a primary held after placement waits for a retry on the reserve
       },
     })
     deps.start = (input) => start(engine, input)
-    setInstall({
-      ...TEST_INSTALL,
-      groupPools: [{ group, accounts: [`personal`, `reserve`], claude: `reserve` }],
+    await passAt(sql, NOW, deps)
+    expect(selected).toEqual([`personal`])
+    expect(runner.started).toHaveLength(0)
+    expect(await sql`SELECT account FROM runs`).toEqual([])
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Queued,
+      attempts: 0,
+      lease_until: null,
     })
-    try {
-      await passAt(sql, NOW, deps)
-      expect(selected).toEqual([`personal`])
-      expect(runner.started).toHaveLength(0)
-      expect(await sql`SELECT account FROM runs`).toEqual([])
-      expect(await settledOf(sql)).toMatchObject({
-        status: QueueStatus.Queued,
-        attempts: 0,
-        lease_until: null,
-      })
-      await passAt(sql, NOW, deps)
-      await passAt(sql, NOW, deps)
-      expect(runner.started).toHaveLength(1)
-      expect(await sql`SELECT account FROM runs`).toEqual([{ account: `reserve` }])
-    } finally {
-      setInstall(TEST_INSTALL)
-    }
+    await passAt(sql, NOW, deps)
+    await passAt(sql, NOW, deps)
+    expect(runner.started).toHaveLength(1)
+    expect(await sql`SELECT account FROM runs`).toEqual([{ account: `reserve` }])
   })
 })
 
@@ -7003,7 +7301,7 @@ Deno.test(`main passing merges its own repository's PR before the next sweep, an
     fake.mainCommits.set(`acme/ringmaster`, fake.mainCommits.get(`acme/shop`)!)
     const { deps } = starter(sql, () => Promise.resolve())
     const log: string[] = []
-    const stepped: Promise<void>[] = []
+    const stepped: Promise<unknown>[] = []
     const watch = mainWatch({
       repos: () => watchedRepos(sql, `acme`, NOW),
       read: (repo) =>
@@ -7087,7 +7385,7 @@ async function watchedShop(sql: postgres.Sql, github: GitHub, signal: AbortSigna
       checkouts: null,
       signal,
     })
-  const stepped: Promise<void>[] = []
+  const stepped: Promise<unknown>[] = []
   const watch = mainWatch({
     repos: () => watchedRepos(sql, `acme`, NOW),
     read: () => Promise.resolve({ number: 3, status: `success` }),
@@ -7250,6 +7548,45 @@ Deno.test(`a pass settles an ended run before its passed lease can expire it`, a
     expect(await settledOf(sql)).toMatchObject({
       attempts: 0,
       handoff: `H`,
+      last_run_status: RunStatus.Parked,
+    })
+  })
+})
+
+Deno.test(`a parked result crossing the stop timeout during dispatch settles on the next pass`, async () => {
+  await withSchema(async (sql) => {
+    await liveShop(sql)
+    await freshUsage(sql, NOW)
+    const endedAt = new Date(GRACE_END.getTime() + 1)
+    const id = await endedRun(sql, RunStatus.Parked, { ...PARKED, merge: [] }, endedAt)
+    await claimedBy(sql, id, PAST)
+    let at = NOW
+    const now = () => at
+    const settling = endedDeps(sql, { now })
+    const { deps } = starter(sql, () => Promise.resolve())
+    const closing = {
+      ...deps,
+      now,
+      closeDeadRuns: async () => {
+        await settleEndedRuns(settling.deps)
+        at = FUTURE
+      },
+    }
+    const tick = { ...tickDeps(sql, NOW), now }
+    const log: string[] = []
+    await startingPass(tick, closing, (line) => log.push(line))
+    expect(log.at(-1)).toMatch(/^dispatcher: tick [0-9a-f-]{36}: /)
+    expect(settling.calls).toEqual([])
+    expect(await settledOf(sql)).toMatchObject({
+      status: QueueStatus.Claimed,
+      run_id: id,
+      attempts: 0,
+    })
+    await passAt(sql, FUTURE, closing)
+    expect(settling.calls).toEqual([id])
+    expect(await settledOf(sql)).toMatchObject({
+      handoff: `H`,
+      attempts: 0,
       last_run_status: RunStatus.Parked,
     })
   })
@@ -7452,5 +7789,549 @@ Deno.test(`#2580 recovery repairs only the active check on existing Issuemill he
     })
   } finally {
     setInstall(TEST_INSTALL)
+  }
+})
+
+const SHOP_REPO = `acme/shop`
+const MASTER_REPO = `acme/ringmaster`
+
+/** Two live projects, each with a gate-passed PR, both green. */
+async function twoRepos(sql: postgres.Sql) {
+  await liveShop(sql)
+  await project(sql, MASTER_REPO, 1)
+  await sql`INSERT INTO queue_projects (project, shadow, merge_on_green, updated_at)
+    VALUES ('ringmaster', FALSE, TRUE, ${NOW})`
+  const fake = gatePassedGh()
+  fake.search!.push({ number: 4, repository: { nameWithOwner: MASTER_REPO }, url: `x` })
+  fake.gateViews.set(OTHER_PR, fake.gateViews.get(GATE_PR)!)
+  fake.mergeViews.set(OTHER_PR, fake.mergeViews.get(GATE_PR)!)
+  fake.mainCommits.set(MASTER_REPO, fake.mainCommits.get(SHOP_REPO)!)
+  return fake
+}
+
+const stepOf = (sql: postgres.Sql, fake: FakeGh, signal = new AbortController().signal) => ({
+  deps: { ...tickDeps(sql, NOW), github: ghCli(fake.exec), mergeLocks: sql },
+  starter: starter(sql, () => Promise.resolve()).deps,
+  log: () => {},
+  ci: fakeCi(),
+  mergeMain: () => Promise.reject(new Error(`no merge of main`)),
+  checkouts: null,
+  signal,
+})
+
+const seedDiagnoses = (sql: postgres.Sql, ...prs: string[]) =>
+  saveDiagnoses(
+    sql,
+    new Map(),
+    new Map(prs.map((pr) => [pr, { key: `gone`, at: NOW.getTime() }])),
+  )
+
+const diagnosedPrs = async (sql: postgres.Sql) => (await savedDiagnoses(sql)).map(({ pr }) => pr)
+
+Deno.test(`two passes of one tick for different repositories both keep their state`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    for (const pr of [GATE_PR, OTHER_PR]) {
+      fake.mergeViews.set(pr, { ...fake.mergeViews.get(pr) as object, isDraft: true })
+    }
+    await seedDiagnoses(sql, GATE_PR, OTHER_PR, `acme/third#1`)
+    const tickId = uuidV7()
+    await sql`INSERT INTO tick_passes (tick_id, started_at, duration_ms, counts)
+      VALUES (${tickId}, ${NOW}, 0, '{}')`
+    const step = stepOf(sql, fake)
+    const pass = (pr: string, repo: string) =>
+      mergePass(
+        [{
+          pr,
+          head: GATE_HEAD,
+          item: pr,
+          title: `feat: thing`,
+          passedAt: `2026-12-01T00:00:00Z`,
+          fixesRedMain: false,
+          redFix: null,
+          builtFor: null,
+          checks: NO_RULE,
+          stopped: null,
+        }],
+        { ...step, starts: step.starter },
+        {
+          room: NO_ROOM,
+          swept: true,
+          only: [repo],
+          tickId,
+        },
+      )
+    await Promise.all([pass(GATE_PR, SHOP_REPO), pass(OTHER_PR, MASTER_REPO)])
+    // Queues behind the saves the passes did not wait for.
+    await storePullSteps(sql, [], () => NOW, () => {})
+    expect(await diagnosedPrs(sql)).toEqual([`acme/third#1`])
+    const [{ merge_waits }] = await sql`SELECT merge_waits FROM tick_passes`
+    expect(Object.keys(merge_waits).length).toBe(2)
+    const steps = await sql`SELECT pr FROM pull_steps ORDER BY pr`
+    expect(steps.map((row) => row.pr)).toEqual([OTHER_PR, GATE_PR])
+  })
+})
+
+Deno.test(`a saved diagnosis is written only when the pass changed it`, async () => {
+  await withSchema(async (sql) => {
+    await seedDiagnoses(sql, `acme/a#1`, `acme/b#1`, `acme/c#1`)
+    const read = await readDiagnoses(sql)
+    const after = new Map(read)
+    after.delete(`acme/a#1`)
+    after.set(`acme/b#1`, { key: `new`, at: NOW.getTime() })
+    after.set(`acme/d#1`, { key: `added`, at: NOW.getTime() })
+    // Another pass writes while this one runs.
+    await sql`UPDATE red_diagnoses SET key = 'theirs' WHERE pr = 'acme/c#1'`
+    await sql`INSERT INTO red_diagnoses (pr, key, at) VALUES ('acme/e#1', 'theirs', ${NOW})`
+    await saveDiagnoses(sql, read, after)
+    expect([...(await readDiagnoses(sql))].map(([pr, { key }]) => [pr, key]).sort()).toEqual([
+      [`acme/b#1`, `new`],
+      [`acme/c#1`, `theirs`],
+      [`acme/d#1`, `added`],
+      [`acme/e#1`, `theirs`],
+    ])
+  })
+})
+
+for (
+  const [when, left] of [
+    [`a clean search`, [OTHER_PR]],
+    [`a search with a failure line`, [OTHER_PR, GATE_PR]],
+    [`a stopping dispatcher`, [OTHER_PR, GATE_PR]],
+    [`a pause`, [OTHER_PR, GATE_PR]],
+  ] as const
+) {
+  Deno.test(`a merge step with no candidate after ${when} keeps ${left.length}`, async () => {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await seedDiagnoses(sql, GATE_PR, OTHER_PR)
+      if (when === `a pause`) await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
+      const fake = gatePassedGh()
+      fake.search = when === `a search with a failure line` ? null : []
+      const stop = new AbortController()
+      if (when === `a stopping dispatcher`) stop.abort()
+      await mergeStep(SHOP_REPO, stepOf(sql, fake, stop.signal)).catch(() => {})
+      expect(await diagnosedPrs(sql)).toEqual([...left])
+    })
+  })
+}
+
+/**
+ * One pass over `count` ready PRs of acme/shop on a chain, to the end of every job it queued. Each
+ * read of a PR takes `readMs`; `lockMs` is how long the repository lock takes from the second job.
+ */
+async function chainedJobs(
+  sql: postgres.Sql,
+  { count, readMs, lockMs = 0, refuse = false }: {
+    count: number
+    readMs: number
+    lockMs?: number
+    refuse?: boolean
+  },
+) {
+  await liveShop(sql)
+  const fake = gatePassedGh()
+  const numbers = Array.from({ length: count }, (_, i) => 9 + i)
+  fake.search = numbers.map((number) => ({
+    number,
+    repository: { nameWithOwner: SHOP_REPO },
+    url: `x`,
+  }))
+  for (const n of numbers) {
+    fake.gateViews.set(`${SHOP_REPO}#${n}`, fake.gateViews.get(GATE_PR)!)
+    fake.mergeViews.set(`${SHOP_REPO}#${n}`, fake.mergeViews.get(GATE_PR)!)
+  }
+  let now = NOW.getTime()
+  const inner = ghCli(fake.exec)
+  const viewed = new Set<string>()
+  const github: GitHub = {
+    ...inner,
+    mergeView(ref) {
+      now += readMs
+      viewed.add(ref)
+      return inner.mergeView(ref)
+    },
+    mergePull: (...args) =>
+      refuse
+        ? Promise.reject(new Error(`GraphQL: Pull Request is not mergeable (mergePullRequest)`))
+        : inner.mergePull(...args),
+  }
+  const stop = new AbortController()
+  const log: string[] = []
+  let jobs = 0
+  const mergeLocks = {
+    reserve: async () => {
+      // A chain that never ends would hang the test.
+      if (++jobs > 20) stop.abort()
+      const reserved = await sql.reserve()
+      return new Proxy(reserved, {
+        apply(target, self, args) {
+          if (jobs > 1) now += lockMs
+          return Reflect.apply(target, self, args)
+        },
+      })
+    },
+  } as Pick<postgres.Sql, `reserve`>
+  const { deps } = starter(sql, () => Promise.resolve())
+  const after = await passUntilStarts(
+    {
+      ...tickDeps(sql, NOW),
+      now: () => new Date(now),
+      github,
+      mergeLocks,
+      deferred: new Map<string, string>(),
+    },
+    deps,
+    (line) => log.push(line),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    stop.signal,
+  )
+  const chain = afterChain((line) => log.push(line), stop.signal, () => now)
+  chain.due(after!)
+  await chain.settled()
+  const continued = log.filter((line) => line.includes(`still to inspect`))
+  return { jobs, viewed: [...viewed], continued, log }
+}
+
+Deno.test(`#3355 more ready PRs than one job can read are all inspected after one tick`, async () => {
+  await withSchema(async (sql) => {
+    const { jobs, viewed, continued } = await chainedJobs(sql, { count: 9, readMs: 11_000 })
+    expect(viewed).toHaveLength(9)
+    // One job inspects one PR here, so a chain that forgets what it inspected runs more of them.
+    expect(jobs).toBe(9)
+    expect(continued).toEqual(
+      [8, 7, 6, 5, 4, 3, 2, 1].map((left) =>
+        `dispatcher: merge chain acme/shop continues, ${left} PR(s) still to inspect`
+      ),
+    )
+  })
+})
+
+Deno.test(`#3355 a job whose leftovers were all inspected queues nothing`, async () => {
+  await withSchema(async (sql) => {
+    const { jobs, log } = await chainedJobs(sql, { count: 1, readMs: 41_000 })
+    expect(log.join(`\n`)).toContain(`0 not inspected, 1 inspected and waiting for a turn`)
+    expect(jobs).toBe(1)
+  })
+})
+
+Deno.test(`#3355 a job that inspects nothing new does not queue itself again`, async () => {
+  await withSchema(async (sql) => {
+    const { jobs, continued } = await chainedJobs(sql, {
+      count: 9,
+      readMs: 11_000,
+      lockMs: 41_000,
+    })
+    expect(continued).toHaveLength(1)
+    expect(jobs).toBe(2)
+  })
+})
+
+Deno.test(`#3355 a job in which GitHub refused a merge leaves the next try to the next pass`, async () => {
+  await withSchema(async (sql) => {
+    const { jobs, log } = await chainedJobs(sql, { count: 9, readMs: 11_000, refuse: true })
+    expect(log.join(`\n`)).toContain(`(1 of 12 tries at`)
+    expect(jobs).toBe(1)
+  })
+})
+
+const sweepRow = (sql: postgres.Sql) => sql`SELECT swept_at, owed FROM gate_sweep`
+
+Deno.test(`a dropped after part owes its repositories a search and keeps the sweep time`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const github = ghCli(fake.exec)
+    const after = await passUntilStarts({ ...tickDeps(sql, NOW), github }, deps, () => {})
+    await after!.dropped!()
+    const [row] = await sweepRow(sql)
+    expect(row.swept_at).toEqual(NOW)
+    expect([...row.owed].sort()).toEqual([MASTER_REPO, SHOP_REPO])
+  })
+})
+
+Deno.test(`a partial pass merges only in its repositories, and a dropped one owes them again`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    await sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[SHOP_REPO]}::text[])`
+    await seedDiagnoses(sql, `acme/shop#1`, `acme/ringmaster#1`)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const github = ghCli(fake.exec)
+    const at = new Date(NOW.getTime() + 60_000)
+    const after = await passUntilStarts({ ...tickDeps(sql, at), github }, deps, () => {})
+    await after!.dropped!()
+    expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [SHOP_REPO] }])
+    await startingPass({ ...tickDeps(sql, at), github }, deps, () => {})
+    expect(fake.calls.filter(isMerge).map((argv) => argv[3])).toEqual([`9`])
+    expect(await diagnosedPrs(sql)).toEqual([`acme/ringmaster#1`])
+    expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [] }])
+  })
+})
+
+Deno.test(`a deploy refusal of a partial pass owes its repositories again`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    await sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[SHOP_REPO]}::text[])`
+    const { deps } = starter(sql, () => Promise.resolve())
+    const at = new Date(NOW.getTime() + 60_000)
+    const after = await passUntilStarts(
+      { ...tickDeps(sql, at), github: ghCli(fake.exec) },
+      deps,
+      () => {},
+    )
+    deps.deployRefusal = () => Promise.resolve(`deploying`)
+    await after!()
+    expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [SHOP_REPO] }])
+  })
+})
+
+for (const how of [`is stopped`, `is stopped and cannot search`] as const) {
+  Deno.test(`a partial pass that ${how} ${how === `is stopped` ? `owes` : `drops`} its repositories`, async () => {
+    await withSchema(async (sql) => {
+      const fake = await twoRepos(sql)
+      await sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[SHOP_REPO]}::text[])`
+      const stop = new AbortController()
+      const exec = ghCli(fake.exec)
+      if (how !== `is stopped`) fake.search = null
+      const github = {
+        ...exec,
+        ownOpenPulls: (owner: string) => {
+          stop.abort()
+          return exec.ownOpenPulls(owner)
+        },
+      }
+      const at = new Date(NOW.getTime() + 60_000)
+      const { deps } = starter(sql, () => Promise.resolve())
+      await passUntilStarts(
+        { ...tickDeps(sql, at), github, signal: stop.signal },
+        deps,
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        stop.signal,
+      )
+      expect(await sweepRow(sql)).toEqual([
+        { swept_at: NOW, owed: how === `is stopped` ? [SHOP_REPO] : [] },
+      ])
+    })
+  })
+}
+
+Deno.test(`a dropped after part after a full search with no candidate writes nothing`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    fake.search = []
+    const { deps } = starter(sql, () => Promise.resolve())
+    const github = ghCli(fake.exec)
+    const after = await passUntilStarts({ ...tickDeps(sql, NOW), github }, deps, () => {})
+    await after!.dropped!()
+    expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [] }])
+  })
+})
+
+for (const how of [`is locked out`, `throws`, `finds merges paused`] as const) {
+  Deno.test(`a partial pass that ${how} owes its repositories again`, async () => {
+    await withSchema(async (sql) => {
+      const fake = await twoRepos(sql)
+      await sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[SHOP_REPO]}::text[])`
+      const exec = ghCli(fake.exec)
+      const github = {
+        ...exec,
+        ownOpenPulls: async (owner: string) => {
+          if (how === `finds merges paused`) {
+            await sql`INSERT INTO engine_pause (reason) VALUES ('owner away')`
+          }
+          return await exec.ownOpenPulls(owner)
+        },
+        listIssues: (repo: string) =>
+          how === `throws` ? Promise.reject(new Error(`issues down`)) : exec.listIssues(repo),
+      }
+      const at = new Date(NOW.getTime() + 60_000)
+      const deps = { ...tickDeps(sql, at), github }
+      if (how === `is locked out`) {
+        let result: Awaited<ReturnType<typeof tick>> | undefined
+        await withTickLock(sql, async () => {
+          result = await tick(deps)
+        }, () => {})
+        expect(result).toBeNull()
+      } else if (how === `throws`) {
+        await expect(tick(deps)).rejects.toThrow(`issues down`)
+      } else {
+        const result = await tick(deps)
+        expect(result).not.toBeNull()
+        expect(result!.sweptAt).toBeNull()
+      }
+      expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [SHOP_REPO] }])
+    })
+  })
+}
+
+async function seedReleaseRow(sql: postgres.Sql, repo: string, issue: string): Promise<void> {
+  const id = uuidV7()
+  await sql`INSERT INTO queue_releases
+      (id, source, repo, issue, level, recipe, stage, created_at, updated_at)
+    VALUES (${id}, ${`${repo}#${id}`}, ${repo}, ${issue}, 'patch', '{}'::jsonb, 'queued', ${NOW}, ${NOW})`
+}
+
+Deno.test(`a repository job forwards its repository to all five release operations and leaves another untouched`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    await seedReleaseRow(sql, SHOP_REPO, `acme/shop#1`)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const seen: Record<string, (string | undefined)[]> = {
+      alerter: [],
+      resolver: [],
+      tagger: [],
+      publisher: [],
+      bumper: [],
+    }
+    const bumps = async (target?: string) => {
+      for (const name of [`alerter`, `resolver`, `tagger`, `publisher`, `bumper`]) {
+        seen[name].push(target)
+      }
+      return []
+    }
+    const after = await passUntilStarts(
+      { ...tickDeps(sql, NOW), github: ghCli(fake.exec) },
+      deps,
+      () => {},
+      undefined,
+      undefined,
+      undefined,
+      null,
+      bumps,
+    )
+    const shopJob = after!.repos!.find((job) => job.repo === SHOP_REPO)
+    expect(shopJob).toBeDefined()
+    await shopJob!.run()
+    for (const name of [`alerter`, `resolver`, `tagger`, `publisher`, `bumper`]) {
+      expect(seen[name]).toEqual([SHOP_REPO])
+    }
+  })
+})
+
+Deno.test(`a repository with a pending release and no ready PR runs releases without clearing remembered PRs`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    fake.search = []
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
+    await seedReleaseRow(sql, SHOP_REPO, `acme/shop#1`)
+    await seedDiagnoses(sql, `acme/shop#77`)
+    const deferred = new Map([[`acme/shop#77`, `deadbeef`]])
+    const { deps } = starter(sql, () => Promise.resolve())
+    const bumpedRepos: (string | undefined)[] = []
+    const after = await passUntilStarts(
+      {
+        ...tickDeps(sql, new Date(NOW.getTime() + 60_000)),
+        github: ghCli(fake.exec),
+        mergeLocks: sql,
+        deferred,
+      },
+      deps,
+      () => {},
+      undefined,
+      undefined,
+      undefined,
+      null,
+      (target) => {
+        bumpedRepos.push(target)
+        return Promise.resolve([])
+      },
+    )
+    const shopJob = after!.repos!.find((job) => job.repo === SHOP_REPO)
+    expect(shopJob).toBeDefined()
+    await shopJob!.run()
+    expect(bumpedRepos).toEqual([SHOP_REPO])
+    expect(deferred.has(`acme/shop#77`)).toBe(true)
+    expect(await diagnosedPrs(sql)).toEqual([`acme/shop#77`])
+  })
+})
+
+Deno.test(`a repository with a remembered PR on a clean sweep gets a job with only its repo and clears it`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    fake.search = [{ number: 4, repository: { nameWithOwner: MASTER_REPO }, url: `x` }]
+    await seedDiagnoses(sql, `acme/shop#88`)
+    const deferred = new Map([[`acme/shop#88`, `deadbeef`]])
+    const { deps } = starter(sql, () => Promise.resolve())
+    const after = await passUntilStarts(
+      { ...tickDeps(sql, NOW), github: ghCli(fake.exec), mergeLocks: sql, deferred },
+      deps,
+      () => {},
+    )
+    const shopJob = after!.repos!.find((job) => job.repo === SHOP_REPO)
+    expect(shopJob).toBeDefined()
+    await shopJob!.run()
+    expect(deferred.has(`acme/shop#88`)).toBe(false)
+    expect(await diagnosedPrs(sql)).toEqual([])
+  })
+})
+
+Deno.test(`a partial unclean search with no candidates clears no remembered PRs`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    await sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[SHOP_REPO]}::text[])`
+    fake.search = null
+    await seedDiagnoses(sql, `acme/shop#99`, `acme/ringmaster#99`)
+    const deferred = new Map([[`acme/shop#99`, `deadbeef`]])
+    const { deps } = starter(sql, () => Promise.resolve())
+    const after = await passUntilStarts(
+      {
+        ...tickDeps(sql, new Date(NOW.getTime() + 60_000)),
+        github: ghCli(fake.exec),
+        mergeLocks: sql,
+        deferred,
+      },
+      deps,
+      () => {},
+    )
+    await after!()
+    expect(deferred.has(`acme/shop#99`)).toBe(true)
+    expect(await diagnosedPrs(sql)).toEqual([`acme/ringmaster#99`, `acme/shop#99`])
+  })
+})
+
+Deno.test(`a dropped waiting repo job calls oweSweeps for that repository only`, async () => {
+  await withSchema(async (sql) => {
+    const fake = await twoRepos(sql)
+    const { deps } = starter(sql, () => Promise.resolve())
+    const after = await passUntilStarts(
+      { ...tickDeps(sql, NOW), github: ghCli(fake.exec) },
+      deps,
+      () => {},
+    )
+    const shopJob = after!.repos!.find((job) => job.repo === SHOP_REPO)
+    expect(shopJob).toBeDefined()
+    await shopJob!.dropped!()
+    const [row] = await sweepRow(sql)
+    expect(row.swept_at).toEqual(NOW)
+    expect(row.owed).toEqual([SHOP_REPO])
+  })
+})
+
+Deno.test(`#3271 recovery starts nothing on a PR that only waits for its approval check`, async () => {
+  const checks = (...red: string[]) => ({
+    statusCheckRollup: [
+      { name: `ci`, conclusion: `SUCCESS` },
+      ...red.map((name) => ({ name, conclusion: `FAILURE` })),
+    ],
+  })
+  for (
+    const [red, runs] of [[[`change-approval`], 0], [[`change-approval`, `lint`], 1]] as const
+  ) {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await sql`UPDATE queue_projects SET approval_checks = ARRAY['change-approval']
+        WHERE project = 'shop'`
+      await waitingClaimPr(sql)
+      expect((await sweepClaimPr(sql, NOW, checks(...red))).length).toBe(runs)
+    })
   }
 })

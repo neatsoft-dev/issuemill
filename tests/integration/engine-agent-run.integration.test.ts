@@ -88,22 +88,37 @@ Deno.test(`check-merge rechecks the running project and target even after the wo
   await withSchema(async (sql) => {
     const id = await aRun(sql)
     await sql`UPDATE runs SET issue = 'acme/shop#42' WHERE id = ${id}`
-    const check = async (...target: string[]) =>
-      (await run(sql, [`check-merge`, ...target], id)).code
-    expect(await check()).toBe(1)
+    const check = (...target: string[]) => run(sql, [`check-merge`, ...target], id)
+    const missing = { code: 1, body: { success: false, error: `no such project` } }
+    const manual = { code: 1, body: { success: false, error: `manual merge required` } }
+    const denied = { code: 1, body: { success: false, error: `merge permission not confirmed` } }
+    expect(await check()).toEqual(missing)
     await sql`INSERT INTO queue_projects (project, updated_at, manual_only)
               VALUES ('shop', ${T0}, false), ('other-app', ${T0}, true)`
-    expect(await check()).toBe(0)
-    expect(await check(`acme/SHOP`)).toBe(0)
-    expect(await check(`acme/Other-App`)).toBe(1)
+    expect((await check()).code).toBe(0)
+    expect((await check(`acme/SHOP`)).code).toBe(0)
+    expect(await check(`acme/missing`)).toEqual(missing)
+    expect(await check(`acme/Other-App`)).toEqual(manual)
+    expect(await check(`one`, `two`)).toEqual(denied)
     await sql`UPDATE queue_projects SET manual_only = true WHERE project = 'shop'`
-    expect(await check()).toBe(1)
+    expect(await check()).toEqual(manual)
     await sql`UPDATE queue_projects SET project = ${OLD_REPO.split(`/`)[1]}, manual_only = false
               WHERE project = 'shop'`
     await sql`UPDATE runs SET issue = ${REPO + `#42`} WHERE id = ${id}`
-    expect(await check(REPO)).toBe(0)
+    expect((await check(REPO)).code).toBe(0)
     await sql`UPDATE runs SET status = ${RunStatus.Done}, ended_at = ${T0} WHERE id = ${id}`
-    expect(await check()).toBe(1)
+    expect(await check()).toEqual(denied)
+  })
+})
+
+Deno.test(`check-merge hides a failed project query`, async () => {
+  await withFreshSchema(async (sql) => {
+    const id = await aRun(sql)
+    await sql`ALTER TABLE queue_projects RENAME TO unavailable`
+    expect(await run(sql, [`check-merge`], id)).toEqual({
+      code: 1,
+      body: { success: false, error: `merge permission not confirmed` },
+    })
   })
 })
 
@@ -552,6 +567,14 @@ async function itemWithAsks(sql: postgres.Sql, kinds: string[], prefix = `run`) 
   const issue = await item(sql, QueueStatus.Blocked)
   await sql`UPDATE queue_items SET run_id = ${runId} WHERE issue = ${issue}`
   for (const kind of kinds) {
+    if (kind === `injection`) {
+      // Legacy rows inserted before injection asks were retired.
+      await sql`INSERT INTO asks (id, project, source, kind, question, issue, run_id, options,
+          context, created_at)
+        VALUES (${uuidV7()}, 'shop', ${`${prefix}:${runId}`}, 'injection', 'Which one?',
+          ${issue}, ${runId}, '[]'::jsonb, '', ${T0})`
+      continue
+    }
     const id = await recordAsk(sql, T0, {
       project: `shop`,
       source: `${prefix}:${runId}`,
@@ -572,8 +595,6 @@ Deno.test(`done is refused, storing nothing, while the item's run waits on the o
     const recorder = await aRun(sql)
     const issues = [
       await itemWithAsks(sql, [`decision`]),
-      await itemWithAsks(sql, [`injection`]),
-      await itemWithAsks(sql, [`action`, `injection`]),
       // Asked with `engine:ask` inside the run.
       await itemWithAsks(sql, [`decision`], `ask`),
     ]
@@ -587,7 +608,7 @@ Deno.test(`done is refused, storing nothing, while the item's run waits on the o
   })
 })
 
-Deno.test(`done records an item whose run has no ask, an open action or a closed decision`, async () => {
+Deno.test(`done records an item whose run has no ask, an open action, a legacy injection or a closed decision`, async () => {
   await withSchema(async (sql) => {
     const recorder = await aRun(sql)
     const answered = await itemWithAsks(sql, [`decision`, `injection`])
@@ -595,6 +616,8 @@ Deno.test(`done records an item whose run has no ask, an open action or a closed
     const issues = [
       await itemWithAsks(sql, []),
       await itemWithAsks(sql, [`action`]),
+      await itemWithAsks(sql, [`injection`]),
+      await itemWithAsks(sql, [`action`, `injection`]),
       answered,
       // It names no run, whatever other runs ask.
       await item(sql, QueueStatus.Blocked),

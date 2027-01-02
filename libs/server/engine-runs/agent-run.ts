@@ -17,7 +17,7 @@ import type postgres from "postgres"
 import { type } from "arktype"
 import type { EnvReader } from "@spy4x/platform/server/process"
 import { isRepo, OLD_REPO } from "@domain/engine"
-import { type LessonCliOutcome, main as lessonCli } from "@server/engine-lessons/cli.ts"
+import { lessonCli, type LessonCliOutcome } from "@server/engine-lessons/+lib.ts"
 import type { GitHub } from "@server/engine-queue/+lib.ts"
 import {
   HELD_BACK,
@@ -67,20 +67,21 @@ async function checkMerge(args: readonly string[], deps: AgentRunDeps): Promise<
   const denied = refuse(`merge permission not confirmed`)
   const id = RunId(deps.env.get(`ENGINE_RUN_ID`) ?? deps.env.get(`AGENT_RUN_ID`) ?? ``)
   if (id instanceof type.errors || args.length > 1) return denied
-  const run = await getRun(deps.sql, id)
-  if (run?.status !== RunStatus.Running) return denied
-  const name = (slug: string) => (isRepo(slug) ? OLD_REPO : slug).split(`/`).at(-1)!.toLowerCase()
-  const project = name(run.issue?.split(`#`)[0] ?? runProject(null, run.cwd))
-  const target = args.length ? name(args[0]) : project
-  const rows = await deps.sql`
-    SELECT bool_or(manual_only) AS manual_only FROM queue_projects
-    WHERE lower(project) IN (${project}, ${target}) GROUP BY lower(project)`
-  if (
-    rows.length !== (project === target ? 1 : 2) || rows.some((row) => row.manual_only !== false)
-  ) {
+  try {
+    const run = await getRun(deps.sql, id)
+    if (run?.status !== RunStatus.Running) return denied
+    const name = (slug: string) => (isRepo(slug) ? OLD_REPO : slug).split(`/`).at(-1)!.toLowerCase()
+    const project = name(run.issue?.split(`#`)[0] ?? runProject(null, run.cwd))
+    const target = args.length ? name(args[0]) : project
+    const rows = await deps.sql`
+      SELECT bool_or(manual_only) AS manual_only FROM queue_projects
+      WHERE lower(project) IN (${project}, ${target}) GROUP BY lower(project)`
+    if (rows.length !== (project === target ? 1 : 2)) return refuse(`no such project`)
+    if (rows.some((row) => row.manual_only !== false)) return refuse(`manual merge required`)
+    return { code: 0, body: { success: true, output: `merge permitted` } }
+  } catch {
     return denied
   }
-  return { code: 0, body: { success: true, output: `merge permitted` } }
 }
 
 /** Records a note on the run in `ENGINE_RUN_ID`; a process outside a run has none to add it to. */

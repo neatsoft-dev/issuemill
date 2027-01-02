@@ -6,10 +6,49 @@ brief holds only what the lead's global rules
 and skills do not say, because every turn of every run re-reads it. This page holds the rules a lead
 reads only for some kinds of change, and the reasons behind the brief's rules.
 
+## Browser work under load
+
+On a loaded host, cap local browser work per unit before first review to leave time for review.
+Reuse one running stack for at most one required browser run, one changed-page walk
+(390 px, one language, at most one screenshot) and one mutation per done-when decision.
+Keep the required failing assertions. Run image builds as a separate step.
+
+This cap overrides the pre-review timing below except for library bumps. Leave repeats, extra
+languages and widths, and walks of other callers to CI where covered. Schedule the rest
+as a separate step after first review and before merge. Reviewers still check independently.
+
+Where the repository has it, one command does the run and the walk on one stack:
+`deno task screens <route> --once --with e2e/<spec>.e2e.ts`. Every other `e2e:local` or `screens`
+call starts a new stack. An offline spec ([the two passes](browser-tests.md#the-two-passes)) also
+builds the SPA's image.
+
+## Checks lines for engine:facts
+
+- Each bullet under "Checks" names one fact and ends with `(fact: <name>) (at <short head>)`.
+  `(fact: none)` is allowed only under "What changed".
+- Each "Checks" fact runs one direct check command: `deno test`, `deno lint`, `deno check`,
+  `deno fmt --check`, an accepted `deno task`, `go test`, `go vet`, `cargo test`, `cargo check`,
+  `cargo clippy`, `npm test`, `pytest`, `ruff check`, `ruff format --check`, `tsc --noEmit`, or
+  `vitest run` (optional `infra/scripts/heavy.sh` prefix only; no `bash -c`, `timeout`, `!` or
+  saved-log command). See [Claims in the body](engine-runs.md#claims-in-the-body) for disallowed
+  flags and full details.
+- Ordinary facts time out at 180 seconds (`FACT_TIMEOUT_MS`); slot tasks (`check`, `guards`,
+  `e2e`, `e2e:local`, `screens`, `lighthouse`) and `test:integration` get 50 minutes. Keep
+  ordinary facts under 3 minutes (for example, one test file per fact).
+- Put skipped checks, browser runs or CI notes in prose or a separate section outside "Checks",
+  not as bullets under "Checks".
+- Run `deno task guards` once through `engine-facts` at the pushed head instead of running it
+  separately right before `engine-facts`.
+
 ## By kind of change
 
-A lead whose issue is one of these kinds puts its rules in the implementer's brief.
+Include the applicable rules in the implementer's brief, adjusting their timing under load
+as described above.
 
+- **A CI step:** before designing the step, check who can create each token it needs. Prefer the
+  built-in job token (`GITHUB_TOKEN` in GitHub Actions) if its permissions suffice. Before merging,
+  verify without exposing values that every required token is provisioned and available to the
+  intended job on the triggering event. Automatic issuance at runtime counts.
 - **A `design` issue:** follow the `design` skill. Post the spec on the issue, build it and
   merge after code and design review. Keep previews optional. Never ask a `decision` or end
   `blocked` for a design choice. Still stop for a separate risk such as spending money or
@@ -28,6 +67,9 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   included, it holds a table of every state of each input and its expected result, one test per
   row. A parser's table lists every output shape it meets, including failures no test covers (a file
   that fails to load).
+- **A TypeScript project with references only** (root `tsconfig.json` has `"files": []` and only
+  `references`): type check with `tsc -b --noEmit`. Plain `tsc --noEmit` checks nothing there and
+  exits 0 silently.
 - **A screen:** the rules of the repository's `docs/design/ui-layout.md` it must meet, quoted by
   number, always 7 (the title comes from `PageHeader`, never a hard-coded `h1`), 8 (a touch target
   of at least 44 px, so a link alone on its line gets `min-h-11 sm:min-h-9`) and 12 (the rail holds
@@ -154,9 +196,11 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   costs a run and ends `failed`.
 - **A merged PR that references the issue.** A fix PR without a `Closes #n` line leaves its issue
   open.
-- **Neighbours and the second neighbour check.** The PR that collides is often opened after the
-  brief, and two fixes of one thing cost two gates and a conflict. A PR that fixes the same thing
-  often has no `Closes` line, and a second implementer on a fixed bug buys nothing.
+- **Neighbours.** Two leads can both check before either claim appears. Once a claim is visible,
+  the pulls API can show a competing claim before search indexes it or any files change. The
+  lower PR number gives both leads the same winner. Similar branch names alone prove nothing.
+  A fix can also arrive during implementation or omit a `Closes` line, so check again before
+  review and before parking on CI.
 - **Facts checked, measured scope, tests to run, tables of states and live-tick cases.** A wrong
   fact, a guessed scope, a test the brief did not name or a state it left out returns from review
   or CI as a full extra round. Unit tests alone miss the e2e, integration and smoke tests a change
@@ -194,6 +238,9 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   so such a file
   runs once and CI runs it again. The [pre-push hook](development.md) runs scoped checks for
   task description edits and test-only pushes after a full pass. `FULL_CHECK=1` runs all checks.
+  Where a repository's `AGENTS.md` leaves the full check to CI, nobody runs it locally, the lead's
+  check before a review round and a library bump included: CI runs the unit tests a change can
+  affect on the pull request, and a red one blocks the merge. That frees the workstation's CPU.
 - **The guards task.** Repo-wide guards (private names, clock bounds, file size) fail in CI after
   the gate passed, and a brief cannot list each repo's guards from memory. One task per repo runs
   them all, and the brief says to run it before review
@@ -295,8 +342,11 @@ A lead whose issue is one of these kinds puts its rules in the implementer's bri
   one that cannot boot takes production down, so the run's `- Merge run:` line has the lead read
   its push pipeline again right before.
 - **`decision`.** The owner gets one push, and the answer comes back in the next run's handoff.
-- **`needs_owner` and `injection`** land on the dashboard's "Waiting on you" card, where the owner
-  marks a `needs_owner` action done.
+- **`needs_owner`** names a blocking step only the owner can take; it lands on the dashboard's
+  "Needs you" card, where the owner marks the action done. Non-blocking owner steps go in
+  `noticed`.
+- **`injection`** is not sent to the owner or "Needs you"; the daily retro reads it from `runs`
+  and raises `alert` only when an outsider tried to reach credentials or a deploy.
 - **`watch`.** The tick reads each entry every tick. Its `after` holds what to do once the
   pipeline passes: check what it published, deploy, close the issue.
 - **An `after-merge` task in `after`.** The close-out runs only `git merge --ff-only` in the

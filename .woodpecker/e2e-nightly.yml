@@ -1,4 +1,4 @@
-# The whole browser suite (`e2e-full`), on hourly candidates and nightly, split into shards
+# The whole browser suite (`e2e-full`), on hourly candidates that need it and nightly, split into shards
 # that run at the same time. It is a workflow of its own because one workflow cannot hold the suite:
 # it passed the deadline of one Playwright pass, and the CI server ends a workflow after 90 minutes.
 # A red run here is the sign that a merge broke a screen the smoke set does not open. It is no
@@ -7,28 +7,37 @@
 # It waits for ci-browser, so Lighthouse there measures with no suite beside it, and runs when
 # ci-browser is red too (`status`).
 when:
-  - event: [cron, manual]
+  - event: cron
     branch: main
     status: [success, failure]
+  - event: manual
+    branch: main
+    status: [success, failure]
+    evaluate: 'AFFECTED_SCOPES in ["", nil] || "e2e-full" in split(AFFECTED_SCOPES, ",")'
 
 depends_on:
   - ci-browser
 
-# One workflow per shard. Every pass of `deno task e2e:local` (the dev server's, then the offline
-# specs') takes its own part of its tests. List every shard of the total exactly once.
+# One workflow per shard. List every shard of the total exactly once.
 matrix:
   SHARD: ["1/2", "2/2"]
 
-# The same routing label as ci.yml and ci-browser.yml.
+# The same routing labels as ci-browser.yml.
 labels:
   lane: "${CI_COMMIT_SOURCE_BRANCH:0:4}"
+  speed: fast
 
 steps:
   e2e-full:
+    when:
+      - event: cron
+      - event: manual
+        evaluate: 'AFFECTED_SCOPES in ["", nil] || "e2e-full" in split(AFFECTED_SCOPES, ",")'
     # Every browser test of the product (`e2e/*.e2e.ts`), in ci-browser.yml's CI image (the top of
-    # that file). The offline specs (`OFFLINE_SPECS`) need the built SPA behind nginx; a
-    # step has no container tool, so `E2E_BUILT=nginx` installs the build into this container's own
-    # nginx, as e2e/spa/run.sh does.
+    # that file). `E2E_SPA=built` runs them all in one pass on the built SPA, as deployed: on a busy
+    # host the dev server, which sends every module on its own, pushed tests past their limits
+    # (#3326). A step has no container tool, so `E2E_BUILT=nginx` installs the build into this
+    # container's own nginx, as e2e/spa/run.sh does.
     image: antonshubin/template-ci:3@sha256:c4d20a24d925f57ef3c28a407722321310e63ce98c64a116014375ab66016250
     environment:
       DB_HOST: postgres
@@ -40,9 +49,9 @@ steps:
       KV_PORT: "6379"
       KV_PASSWORD: ci-throwaway
       E2E_SERVICES: environment
+      E2E_SPA: built
       E2E_BUILT: nginx
-      # The deadline of one Playwright pass, in seconds. We estimate 28 minutes per shard under
-      # nightly load, plus 5 for setup and the offline pass. The repository's Woodpecker timeout, set
+      # The deadline of the Playwright pass, in seconds. The repository's Woodpecker timeout, set
       # on the CI server rather than in this file, is 90 minutes; keep this deadline at least 10
       # minutes inside it (#751).
       E2E_LOCAL_TIMEOUT: "3300"
@@ -56,9 +65,10 @@ steps:
             # There is no shared Deno cache because Woodpecker disables volumes here.
             timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
           fi
-      # Stops after ten failed tests in a pass: when sign-in itself is broken every test fails
-      # slowly. Woodpecker writes this workflow's shard into `${SHARD}`.
-      - if [ "$${CI_PIPELINE_EVENT}" = manual ]; then deno task e2e:local --max-failures=10 --retries=1 --shard=${SHARD}; else deno task e2e:local --max-failures=10 --shard=${SHARD}; fi
+      # Stops after ten failed tests: when sign-in itself is broken every test fails
+      # slowly. Woodpecker writes this workflow's shard into `${SHARD}`. An hourly run may name the
+      # tiers it needs (AFFECTED_TIERS); any other run takes every spec.
+      - if [ "$${CI_PIPELINE_EVENT}" = manual ]; then deno task e2e:local --max-failures=10 --retries=1 --shard=${SHARD} $${AFFECTED_TIERS:+--tier=$${AFFECTED_TIERS}}; else deno task e2e:local --max-failures=10 --shard=${SHARD}; fi
 
 services:
   # Copies of ci-browser.yml's services; the reasons for the Postgres settings are in ci.yml.

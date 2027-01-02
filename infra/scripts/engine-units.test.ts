@@ -30,7 +30,7 @@ Deno.test(`every engine unit finds the installation from its own file, so any in
   }
 })
 
-Deno.test(`the mirror, import and report start nothing while the engine is held, and the update still runs`, async () => {
+Deno.test(`the mirror, import, report and weekly message start nothing while the engine is held, and the update still runs`, async () => {
   const held = `ExecCondition=/usr/bin/test ! -e %h/.local/state/issuemill/deploy-held`
   const holding = (await services())
     .filter(({ text }) => text.split(`\n`).includes(held))
@@ -39,6 +39,7 @@ Deno.test(`the mirror, import and report start nothing while the engine is held,
     `issuemill-engine-import.service`,
     `issuemill-engine-mirror.service`,
     `issuemill-engine-report.service`,
+    `issuemill-engine-weekly.service`,
   ])
 })
 
@@ -93,4 +94,14 @@ Deno.test(`every job that reports to the shared handler ends its streak when a r
       ok: `ExecStartPost=-/bin/sh %Y/../scripts/engine-unit-failed.sh ok %N`,
     })
   }
+})
+
+Deno.test(`the weekly message runs Mondays at 09:30 and catches up after downtime (#3463)`, async () => {
+  const timer = await Deno.readTextFile(`infra/systemd/issuemill-engine-weekly.timer`)
+  expect(timer).toMatch(/^OnCalendar=Mon \*-\*-\* 09:30$/m)
+  expect(timer).toMatch(/^Persistent=true$/m)
+  expect(timer).toMatch(/^WantedBy=timers\.target$/m)
+  const service = await Deno.readTextFile(`infra/systemd/issuemill-engine-weekly.service`)
+  expect(service).toMatch(/^Type=oneshot$/m)
+  expect(service).toMatch(/^ExecStart=.*\/deno\.jsonc engine:weekly$/m)
 })

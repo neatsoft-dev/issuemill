@@ -175,14 +175,21 @@ it(`keeps the last 100 engine copies together and leaves other lists readable of
     using _clock = stub(Date, `now`, () => ++now)
     const reads = browserStorage.openReads(7)
     const keys = READ_KEYS
-    const other = [keys.groups, keys.profile, keys.engineProjects(null), keys.engineDigests]
+    const other = [
+      keys.groups,
+      keys.profile,
+      keys.engineProjects(null),
+      keys.engineDigests,
+      keys.engineWeeklyList,
+    ]
     const oldest = [keys.engineRun(`old`), keys.engineChat(`old`)]
     const newest = [
       keys.engineRuns(`filtered`),
       keys.engineChats(null),
       keys.engineDigest(`today`),
+      keys.engineWeekly(`week`),
       keys.engineSpend(`from`, `to`),
-      ...Array.from({ length: 95 }, (_, i) => keys.engineRun(String(i))),
+      ...Array.from({ length: 94 }, (_, i) => keys.engineRun(String(i))),
       keys.engineChat(`new`),
     ]
     for (const key of [...other, ...oldest, ...newest]) await reads.set(key, key)
@@ -330,7 +337,7 @@ describe("device reads across sync and sign-out", () => {
         groups: { groups: signal([{ id: groupId, changeSequence: "7" }]), refresh },
         notes,
         tags,
-        selection: { refresh },
+        selection: { refresh, groupId: signal<string | null>(null) },
         profile: { refresh },
         notifications: { refresh, check: refresh },
         members: { groupId: signal(null), refresh },
@@ -443,6 +450,42 @@ describe("device reads across sync and sign-out", () => {
       expect(await layer.cache.read(groupId)).toEqual([])
       expect(await db.databases()).toEqual([])
     } finally {
+      if (original) Object.defineProperty(globalThis, `indexedDB`, original)
+      else Reflect.deleteProperty(globalThis, `indexedDB`)
+    }
+  })
+
+  it("closes a product's queue with the layer", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, `indexedDB`)
+    const db = new IDBFactory()
+    Object.defineProperty(globalThis, `indexedDB`, { configurable: true, value: db })
+    const registered = browserStorage.writableCollections
+    let tasks: ReturnType<typeof registered>[`notes`] | undefined
+    const product = stub(browserStorage, `writableCollections`, (userId, storage, copy) => {
+      const definitions = registered(userId, storage, copy)
+      tasks = { ...definitions.notes, name: `tasks`, database: `offline:user:7:tasks-outbox` }
+      return { ...definitions, tasks }
+    })
+    try {
+      const layer = signIn(browserStorage, () => new Promise(() => {}))
+      await layer.loaded
+      await stopOffline({ forget: true })
+      await wipeDevice()
+
+      expect(tasks?.store).toBeDefined()
+      await expect(tasks!.store!.putEntry({
+        key: "task-key",
+        kind: "create",
+        entityId: "late-task",
+        baseVersion: 0,
+        payload: { groupId, title: "Late", body: "", tagIds: [] },
+        attempted: false,
+        status: "pending",
+        queuedAt: stamps.createdAt,
+      })).rejects.toThrow("The offline queue is closed")
+      expect(await db.databases()).toEqual([])
+    } finally {
+      product.restore()
       if (original) Object.defineProperty(globalThis, `indexedDB`, original)
       else Reflect.deleteProperty(globalThis, `indexedDB`)
     }

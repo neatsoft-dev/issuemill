@@ -20,19 +20,6 @@ export function changelogHistoryUrl(
   return source === undefined ? undefined : `${source}/commits/main`
 }
 
-/**
- * A change's pull request in the public `source`, or `undefined` when the change has no number or
- * the source is private.
- */
-export function pullRequestUrl(
-  entry: ChangelogEntry,
-  source: string | undefined = stageActions().source,
-): string | undefined {
-  return source === undefined || entry.number === undefined
-    ? undefined
-    : `${source}/pull/${entry.number}`
-}
-
 /** How many months the page lists in full; older ones are linked to GitHub while it is public. */
 export const CHANGELOG_MONTHS = 6
 
@@ -137,17 +124,13 @@ export function groupByMonth(entries: readonly ChangelogEntry[]): ChangelogMonth
 }
 
 /**
- * A month as `ChangeList` draws it, each number linked to its pull request in the public `source`.
- * While the source is private no change has a link, and `ChangeList` draws no number without one.
+ * A month as `ChangeList` draws it. No change links to its pull request: those live in the private
+ * repository the public source is copied from, so `ChangeList` draws no number either.
  */
-export function changeMonth(
-  month: ChangelogMonth,
-  source: string | undefined = stageActions().source,
-): Omit<ChangeMonth, "note"> {
+export function changeMonth(month: ChangelogMonth): Omit<ChangeMonth, "note"> {
   const change = (entry: ChangelogEntry) => ({
     text: entry.text,
     number: entry.number,
-    href: pullRequestUrl(entry, source),
   })
   return {
     id: month.id,

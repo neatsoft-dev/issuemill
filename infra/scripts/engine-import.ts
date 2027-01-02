@@ -23,7 +23,12 @@ import {
   importTranscripts,
   type TranscriptFiles,
 } from "../../libs/server/engine-import/+lib.ts"
-import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import {
+  type PushMarks,
+  readGithubShortage,
+  sqlMarks,
+} from "../../libs/server/engine-queue/+lib.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 
 /** Runs `read`, answering null when the path does not exist. */
 async function orNull<T>(read: () => Promise<T>): Promise<T | null> {
@@ -71,6 +76,10 @@ export const hostFiles: TranscriptFiles = {
 /** `gh` on this host's `PATH`, killed when `signal` aborts. The task grants `--allow-run=gh` only. */
 export const hostGh: Gh = (args, signal) => runCommand([`gh`, ...args], { signal })
 
+/** {@link hostGh}, or none while GitHub's requests run low: merges need the rest. */
+export const spareGh = async (marks: Pick<PushMarks, `get`>, now: Date): Promise<Gh | undefined> =>
+  await readGithubShortage(marks, now) ? undefined : hostGh
+
 /** The transcripts folder: `CLAUDE_PROJECTS_DIR`, or `~/.claude/projects`. */
 export function projectsDir(env: EnvReader): string {
   const dir = env.get(`CLAUDE_PROJECTS_DIR`)
@@ -93,7 +102,7 @@ export async function main(env: EnvReader = processEnv): Promise<number> {
       sql,
       projectsDir: projectsDir(env),
       now: () => new Date(),
-      gh: hostGh,
+      gh: await spareGh(sqlMarks(sql), new Date()),
     })
     console.log(JSON.stringify({ msg: `engine-import`, ...result.output }))
     if (result.prStatsError) {

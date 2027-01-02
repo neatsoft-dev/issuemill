@@ -22,7 +22,7 @@ export interface UsageReading {
 
 /**
  * Stores `reading`, taken at `at`, as `account`'s row, also over a row dated ahead of the clock.
- * A ping can replace a future date only if it saw that date before making the request.
+ * A poll can replace a future date only if it saw that date before making the request.
  * A window the reading leaves out keeps the stored one while that has not reset by `at`, and reads
  * 0 after; a window without a reset time keeps the stored reset time while it lies after `at`.
  * A confirmed refill can lower weekly usage at the same reset and clears an omitted session
@@ -67,7 +67,7 @@ async function writeUsage(
   const { session, weekly } = reading
   const fresh = refillStartedAt
     ? sql`u.read_at < ${refillStartedAt}`
-    : source === QuotaSource.Ping
+    : source === QuotaSource.Ping || source === QuotaSource.PlanRead
     ? sql`(u.read_at <= excluded.read_at OR u.read_at = ${previous ?? null})`
     : sql`TRUE`
   const keepSession = refillStartedAt && !session

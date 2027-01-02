@@ -1,0 +1,1 @@
+ALTER TABLE queue_projects ADD COLUMN restart_main BOOLEAN NOT NULL DEFAULT FALSE;

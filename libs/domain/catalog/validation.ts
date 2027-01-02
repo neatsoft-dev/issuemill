@@ -215,11 +215,11 @@ export function recommendSize(
 
 /**
  * Trims and checks an item's fields against the catalog's `languages`. Throws
- * {@link CatalogError} with the field it is about: no name in the default language, a slug that is
- * no slug, a price that is negative or too high, a colour without a name or with a swatch that is
- * no `#rrggbb`, a size without a label or named twice, a height or weight range out of bounds or
- * upside down, a colour or size id used twice, or a sold-out combination of a colour or size the
- * item does not have.
+ * {@link CatalogError} with the field it is about: no name in the default language, a text that is
+ * too long or holds a character that cannot be stored, a slug that is no slug, a price that is
+ * negative or too high, a colour without a name or with a swatch that is no `#rrggbb`, a size
+ * without a label or named twice, a height or weight range out of bounds or upside down, a colour
+ * or size id used twice, or a sold-out combination of a colour or size the item does not have.
  */
 export function parseCatalogItemFields(
   input: Omit<CatalogItemCreateRequest, `id`>,
@@ -446,9 +446,9 @@ export function catalogPhotoContentType(file: { name: string; type: string }): s
 }
 
 /**
- * Where one upload of a photo keeps its original until the worker has made its widths, under
- * this key, and deleted it. Each upload has a key of its own (`uploadId`), so two uploads of one
- * photo never write or delete each other's bytes. Photos uploaded before had `catalog/<id>`.
+ * The key one upload of a photo keeps its original under, until the worker has made its widths and
+ * deleted it. Each upload has a key of its own (`uploadId`), so two uploads of one photo never
+ * write or delete each other's bytes. Photos uploaded before had `catalog/<id>`.
  */
 export function catalogPhotoObjectKey(id: string, uploadId: string): string {
   return `catalog/${id}/${uploadId}`

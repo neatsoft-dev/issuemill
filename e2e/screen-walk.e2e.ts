@@ -2,15 +2,7 @@ import type { APIRequestContext, Page } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { signUpWithCode } from "./fixtures/sign-up.ts"
-import {
-  LANGUAGES,
-  shotPath,
-  THEMES,
-  type Walk,
-  WALK_ENV,
-  type WalkRole,
-  WIDTHS,
-} from "./fixtures/screen-walk.ts"
+import { shotPath, type Walk, WALK_ENV, type WalkRole, walkShots } from "./fixtures/screen-walk.ts"
 import { SETUP_FUNCTIONS } from "./fixtures/screen-walk-setups.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 
@@ -79,7 +71,8 @@ if (walk) {
     // Twelve screenshots and two sign-ins take longer than one spec's 60 s on a loaded machine.
     test.setTimeout(600_000)
     const base = walk.app === `spa` ? appBase : adminBase
-    for (const language of LANGUAGES) {
+    const { languages, themes, widths } = walkShots(walk)
+    for (const language of languages) {
       const email = walk.role === `guest` ? null : await account(request, walk.role)
       const device = await browser.newContext({
         locale: language === `ar` ? `ar-EG` : `en-US`,
@@ -96,9 +89,9 @@ if (walk) {
         // The language's words load after the page: a cold dev server can take a while.
         await expect(page.locator("html")).toHaveAttribute("lang", language, { timeout: 60_000 })
         await page.waitForLoadState("networkidle")
-        for (const theme of THEMES) {
+        for (const theme of themes) {
           await page.emulateMedia({ colorScheme: theme })
-          for (const width of WIDTHS) {
+          for (const width of widths) {
             await shoot(page, width, shotPath(walk.out, language, theme, width))
           }
         }

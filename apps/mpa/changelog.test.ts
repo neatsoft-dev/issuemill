@@ -12,7 +12,7 @@ import {
   parseSubject,
 } from "./changelog.ts"
 import { REPOSITORY_URL, SITE_NAME } from "./brand.ts"
-import { CHANGELOG_START } from "./changelog-overrides.ts"
+import { CHANGELOG_OVERRIDES, CHANGELOG_START } from "./changelog-overrides.ts"
 import { Changelog, monthPostTitle } from "./routes/[[lang]]/changelog.tsx"
 import { SiteLanguage } from "./use-site.tsx"
 
@@ -91,6 +91,80 @@ describe(`applyOverrides`, () => {
   })
 })
 
+describe(`CHANGELOG_OVERRIDES`, () => {
+  it(`rewords merge-train entry #777 without PR numbers or train jargon`, () => {
+    const result = applyOverrides([
+      entry(`new`, `Train of #687, #688, #689, #690 and #691.`, AT, 777),
+    ])
+    expect(result).toHaveLength(1)
+    expect(result[0].text).not.toMatch(/#\d+/)
+    expect(result[0].text).not.toMatch(/train of/i)
+    expect(result[0].text).toMatch(/security/i)
+    expect(result[0].text).not.toMatch(/glossary/i)
+    expect(result[0].text).not.toBe(`Train of #687, #688, #689, #690 and #691.`)
+  })
+
+  it(`rewords merge-train entry #635 without PR numbers or train jargon`, () => {
+    const result = applyOverrides([entry(`fixed`, `Train of #630 and #631.`, AT, 635)])
+    expect(result).toHaveLength(1)
+    expect(result[0].text).not.toMatch(/#\d+/)
+    expect(result[0].text).not.toMatch(/train of/i)
+    expect(result[0].text).not.toMatch(/closed/i)
+    expect(result[0].text).not.toBe(`Train of #630 and #631.`)
+  })
+
+  it(`rewords merge-train entry #636 without PR numbers or train jargon`, () => {
+    const result = applyOverrides([
+      entry(`new`, `Train of #582, #579, #629, #628, #576 and #632.`, AT, 636),
+    ])
+    expect(result).toHaveLength(1)
+    expect(result[0].text).not.toMatch(/#\d+/)
+    expect(result[0].text).not.toMatch(/train of/i)
+    expect(result[0].text).toMatch(/pause the engine/i)
+    expect(result[0].text).not.toMatch(/project group/i)
+    expect(result[0].text).not.toBe(`Train of #582, #579, #629, #628, #576 and #632.`)
+  })
+
+  it(`hides private-repo link removal entry #759`, () => {
+    expect(applyOverrides([entry(`fixed`, `No links into the private repository.`, AT, 759)]))
+      .toEqual([])
+  })
+
+  it(`hides private-repo footer link removal entry #85`, () => {
+    expect(applyOverrides([entry(`fixed`, `Drop footer links to the private repo.`, AT, 85)]))
+      .toEqual([])
+  })
+
+  it(`rewords internal review-wave entry #1014 into plain visitor text`, () => {
+    const result = applyOverrides([
+      entry(`fixed`, `Close rare gaps from wave 4 reviews.`, AT, 1014),
+    ])
+    expect(result).toHaveLength(1)
+    expect(result[0].text).not.toMatch(/wave\s+\d+|review/i)
+    expect(result[0].text).not.toBe(`Close rare gaps from wave 4 reviews.`)
+  })
+
+  it(`rewords entry #2376 to describe refusing public Docker Hub repositories`, () => {
+    const result = applyOverrides([
+      entry(`fixed`, `Push source images only to private repos.`, AT, 2376),
+    ])
+    expect(result).toHaveLength(1)
+    expect(result[0].text).not.toMatch(/private repo/i)
+    expect(result[0].text).toMatch(/public Docker Hub repositor/i)
+  })
+
+  it(`keeps every non-null override as a plain sentence without PR numbers or jargon`, () => {
+    for (const [number, text] of Object.entries(CHANGELOG_OVERRIDES)) {
+      if (text === null) continue
+      expect(text, `#${number}`).toMatch(/[.!?]$/)
+      expect(text, `#${number}`).not.toMatch(/#\d+/)
+      expect(text, `#${number}`).not.toMatch(/private repo/i)
+      expect(text, `#${number}`).not.toMatch(/train of/i)
+      expect(text, `#${number}`).not.toMatch(/wave\s+\d+|review/i)
+    }
+  })
+})
+
 describe(`groupByMonth`, () => {
   it(`groups by the UTC month, newest month first, with new and fixed apart`, () => {
     const months = groupByMonth([
@@ -110,12 +184,12 @@ describe(`groupByMonth`, () => {
     expect(months[1].fixed.map(({ number }) => number)).toEqual([3])
   })
 
-  it(`links each number to its pull request on GitHub`, () => {
+  it(`links no change to a pull request: the public source has none`, () => {
     const [month] = groupByMonth([entry(`new`, `Thing.`, AT, 612), entry(`new`, `Other.`, AT)])
 
-    expect(changeMonth(month, REPOSITORY_URL).added).toEqual([
-      { text: `Thing.`, number: 612, href: `${REPOSITORY_URL}/pull/612` },
-      { text: `Other.`, number: undefined, href: undefined },
+    expect(changeMonth(month).added).toEqual([
+      { text: `Thing.`, number: 612 },
+      { text: `Other.`, number: undefined },
     ])
   })
 })
@@ -165,7 +239,7 @@ describe(`the changelog page`, () => {
     expect(html).not.toContain(`data-e2e="changelog-pulse"`)
   })
 
-  it(`lists six months in full, names each pull request, and links a month's post once it exists, with every link to the history marked`, () => {
+  it(`lists six months in full, links no pull request, and links a month's post once it exists, with every link to the history marked`, () => {
     const entries = Array.from(
       { length: 8 },
       (_, index) =>
@@ -180,7 +254,9 @@ describe(`the changelog page`, () => {
 
     const months = [...html.matchAll(/<h2 id="(\d{4}-\d{2})"/g)].map((match) => match[1])
     expect(months).toEqual([`2026-10`, `2026-09`, `2026-08`, `2026-07`, `2026-06`, `2026-05`])
-    expect(html).toContain(`aria-label="Pull request 600 on GitHub"`)
+    expect(html).toContain(`Change 0.`)
+    expect(html).not.toContain(`Pull request 600`)
+    expect(html).not.toContain(`/pull/`)
     expect(html).toContain(`href="/blog/october"`)
     expect(html.match(new RegExp(`Read (?:&quot;|")What(?:&#39;|')s new in ${SITE_NAME}`, `g`)))
       .toHaveLength(1)

@@ -30,7 +30,7 @@ def inputs_for(repo, seed=None):
     return inputs
 
 
-def scan_for(repo, *, seconds=600):
+def scan_for(repo, *, seconds=None):
     """Return weekly()'s scan(manifest) callback, which runs both previews on that manifest.
 
     A failure's last line is JSON with the findings of the previews that did complete.
@@ -41,8 +41,10 @@ def scan_for(repo, *, seconds=600):
             command = [sys.executable, "-I", Path(__file__).with_name(name), repo, "--manifest"]
             stderr = b""
             try:
+                limit = 7800 if name == "scan-mutations.py" else 600
                 result = subprocess.run(command, input=json.dumps(manifest).encode(),
-                                        capture_output=True, check=True, timeout=seconds)
+                                        capture_output=True, check=True,
+                                        timeout=limit if seconds is None else seconds)
                 stderr = result.stderr
                 found = json.loads(result.stdout)
                 if not isinstance(found, dict) or found.keys() != keys:
@@ -52,6 +54,8 @@ def scan_for(repo, *, seconds=600):
                 raise RuntimeError(f"{name} failed: {error}\n"
                                    f"{stderr.decode(errors='replace').rstrip()}\n"
                                    + json.dumps({"incomplete": True, **report})) from error
+            if stderr:
+                sys.stderr.write(stderr.decode(errors="replace"))
             report.update(found)
         return report
 

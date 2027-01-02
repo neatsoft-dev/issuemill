@@ -5,9 +5,18 @@ First, before the pass takes its lock and before the stops, **what waits on the 
 item moved on closed ([engine-waiting.md](engine-waiting.md#the-tick-step)). It never fails the
 pass; what it did is the output's `waiting`.
 
+A repository is **owed** a search (`gate_sweep.owed`) when the merge part of a pass that searched
+it is dropped, or a deploy refuses its merges, unless a newer full search has run since. A sweep
+that finds no full search due searches only the owed repositories, merges only in them and leaves
+the last full search's time alone. A full search covers and clears them. A search of owed
+repositories that fails is not asked for again: the next full search covers it. At most one merge
+runs per repository: passes of one dispatcher share one lock session, and a set in the process
+stops two of them from merging the same repository.
+
 Then, also before the lock, **the gate sweep** reads GitHub, as the old engine's
 `adoptGatePassed` does, at most every 10 minutes and never while the pass is paused (by the own
-pause with a live project, else by the old engine's). It stores the sweep's time first, so an
+pause with a live project, else by the old engine's), nor while GitHub's requests
+[run low](queue-dispatch.md#when-githubs-requests-run-out). It stores the sweep's time first, so an
 overlapping tick reads nothing, then lists every open PR the owner opened in an owner repository
 (`gh search prs`, at most 1,000, GitHub search's maximum) and reads each one (`gh pr
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment
@@ -98,8 +107,9 @@ What the pass logs:
   `moved N links to their registered names`, and `kept N links as they changed during the pass` for
   those left for a later pass.
 - a red main's record in `tick_red_mains`: `kept the red main of <repo> as it changed during the
-  pass`. The pass writes or deletes it only over the pipeline and fix issue it read, and changes its
-  history only then. A record already deleted stays deleted; the pass says so only when it meant to
+  pass`. The pass writes or deletes only a shadow row with the pipeline and fix issue it read,
+  and changes its history only then. If Live claimed it, the pass drops its pending release.
+  A record already deleted stays deleted; the pass says so only when it meant to
   write it, not to delete it.
 - a lock it could not release, after its connection dropped:
   `could not release the tick's lock: <error>`. A pass that failed loses this line.
@@ -121,6 +131,8 @@ Any other database error still fails the whole pass, which starts nothing.
    main is the dispatcher's
    ([a red main of a live project](queue-main.md#a-red-main-of-a-live-project)), so
    its mirrored row is ignored and its `tick_red_mains` row is never rewritten or deleted here.
+   This protection follows a streak the dispatcher claimed even after its project leaves Live.
+   Only the dispatcher can end it when monitoring resumes.
    While the pass is paused (by the own pause with a live project, else by the old engine's) this
    step does nothing at all: no row, and `tick_red_mains` stays as it is. Otherwise it compares the
    mirrored `engine_red_mains` with `tick_red_mains`. A repository with no recorded row, another
@@ -129,7 +141,7 @@ Any other database error still fails the whole pass, which starts nothing.
    because the mirror usually first shows a streak after the old tick already filed and alerted. A
    fix issue appearing on a recorded streak is stored with no row. The row's `since`, when the
    streak began, moves only with a new pipeline: a new fix issue on the same pipeline keeps it, as
-   main stayed red. A recorded repository the mirror no longer shows went green: its row is deleted
+   main stayed red. A shadow streak the mirror no longer shows went green: its row is deleted
    and one `would_release` row records when the streak ended. Older passes can also show
    `would_hold_merge`. The tick now reads only which queued or waiting issues have pending
    merges. They keep their ordinary queue decision even when the merge details are unreadable.
@@ -140,10 +152,10 @@ Any other database error still fails the whole pass, which starts nothing.
 2. **The stops**, in the old engine's order: paused, the overall ceiling reached. No dollar amount
    stops a whole pass. The first that holds is one `stopped` row, and the pass ends. No usage
    percentage stops a pass or holds a project. An account with no sign-in, a pause or a refusal
-   still running holds only its projects, whose items record `its account is held: …`
+   still running holds only its projects, and only while no other account of their group can take a
+   run. Their items record `its account is held: …`
    ([Accounts](queue-dispatch.md#accounts)). A group whose projects spent its daily limit today
-   holds only its
-   projects, which record `its group is held: …` ([A group's daily
+   holds only its projects, which record `its group is held: …` ([A group's daily
    limit](engine-budget.md#a-groups-daily-limit)).
 
    **The load hold** comes next and does not end the pass. It holds when the host's CPU pressure
@@ -280,18 +292,23 @@ Any other database error still fails the whole pass, which starts nothing.
    session or run id, for 48 hours; and no running run works on it),
    the old engine's queue claimed it, or its item in the new queue names a run. The plan is
    the old engine's (`p1-critical`, `p1-tooling`, `p2-high` tooling fixes, the due-first
-   milestone, else the backlog, in the planning run's order; the backlog's `p4-low` and then
-   `p5-someday` issues stay behind the rest whatever that order says). A tooling repository's issues
-   join only the plan of the first focus repository on the same account, so they rank in
-   that plan and a planning run, which signs in as its project's account, never reads or orders
-   another account's issues. A repository's account is that of the project whose repository it
-   is; repositories with none (the shadow plan, which reads no accounts) count as one account.
-   With no focus repository on its account, a repository's issues are planned nowhere.
-   A lead run signs in as its issue's own repository's account whichever plan holds the issue
+   milestone, else the backlog, in the planning run's order; `p4-low` and `p5-someday` outside
+   milestones wait for the owner and are not planned in the backlog). A tooling repository's issues
+   join only the plan of the first focus repository of the same group, so they rank in
+   that plan and a planning run, which signs in as an account of its project's group, never reads
+   or orders another group's issues. A repository's group is that of the project whose repository
+   it is; repositories with none (the shadow plan, which reads no groups) count as one group.
+   With no focus repository in its group, a repository's issues are planned nowhere.
+   A lead run signs in as an account of its issue's own repository's group whichever plan holds
+   the issue
    (`libs/server/engine-runs/lifecycle.ts`). A `p1-tooling` issue of the planned
    milestone keeps its place but takes the source `milestone:<title>`. The plan moves past a
    milestone whose open issues are all settled: waiting or claimed in this queue, claimed in the
    old one or worked on by a running run, or `blocked` or `done` in the old queue.
+   A completed item returns to planning when GitHub still shows it open and its latest
+   reopen happened after the last lead ended. The pass checks up to 100 issues per query.
+   An edit, a comment or an unreadable history leaves the item done. When the plan picks it,
+   the item gets its current rank and title and loses the previous run's handoff and merge steps.
    New issues are queued,
    items the plan no longer holds are dropped (an item that continues an
    [unfinished pull request](queue-pulls.md#unfinished-pull-requests) stays,
@@ -443,7 +460,9 @@ Any other database error still fails the whole pass, which starts nothing.
      `in-progress` label (`covered.ts`): an open pull request by the repository's owner, in any
      letter case, that GitHub links as closing it and that was updated in the last 7 days, as for a
      named pull request (reason `an open PR closes it: <refs>`, five named and `and <n> more`; one
-     untouched for longer holds nothing), or else the owner's claim comment (the stale check's
+     untouched for longer holds nothing; nor does the engine's own [return to published
+     libraries](queue-main.md#linked-libraries), from the branch `chore/library-bump-<n>` of the
+     issue's own repository), or else the owner's claim comment (the stale check's
      words: "working on it", "session id", "run id") younger than 2 hours (reason `another session
      claimed it at <time>; held until <time + 2 hours>`, naming the newest). A pull request
      created, or a claim written, while one of the issue's ended runs ran, from its start to its

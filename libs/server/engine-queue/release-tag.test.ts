@@ -22,7 +22,7 @@ import { fakeGh } from "./testing/fake-gh.ts"
 /**
  * The merge of a release's bump PR and its tag (`release-tag.ts`), on real git in a temporary home
  * with a bare `origin`. `gh`, the recipe's checks and the saves are faked. Needs `--allow-read
- * --allow-write --allow-run=git,timeout` (`infra/scripts/test.ts`).
+ * --allow-write --allow-run=git,timeout --allow-env=PATH` (`infra/scripts/test.ts`).
  */
 
 const REPO = `acme/preact-components`
@@ -70,6 +70,8 @@ const RECIPE = {
   tag: `v{version}`,
   jsr: [`@spy4x/preact-ui`],
 }
+
+const GATED = { ...RECIPE, readiness: [`ci`, `--sha={commit}`] }
 
 /** The rule of a project with no required check whose merging on green is on. */
 const MERGING: CheckRule = { ...NO_RULE, merging: true }
@@ -151,6 +153,51 @@ async function rig() {
   await git(main, `commit`, `-q`, `-am`, `chore: release 1.4.3 (#7)`)
   const squash = await git(main, `rev-parse`, `HEAD`)
   await git(main, `push`, `-q`, `origin`, `main`, `release/v1.4.3`)
+  // Present `origin` as a GitHub SSH remote served locally from `bare`, with a fake `gh` on `PATH`
+  // so the dotfiles git guard allows fetching `refs/pull/7/head` without touching the network.
+  const bin = join(home, `bin`)
+  await Deno.mkdir(bin, { recursive: true })
+  const ghShim = join(bin, `gh`)
+  await Deno.writeTextFile(
+    ghShim,
+    `#!/bin/sh
+if [ "$1" = "api" ] && [ "$2" = "repos/${REPO}/pulls/7" ]; then
+  echo true
+  exit 0
+fi
+echo "unexpected gh call: $*" >&2
+exit 1
+`,
+  )
+  await Deno.chmod(ghShim, 0o755)
+  const sshShim = join(home, `ssh`)
+  const bareQuoted = bare.replaceAll(`'`, `'\\''`)
+  await Deno.writeTextFile(
+    sshShim,
+    `#!/bin/sh
+if [ "$#" -ne 2 ] || [ "$1" != "git@github.com" ]; then
+  echo "unexpected ssh call: $*" >&2
+  exit 1
+fi
+case "$2" in
+  "git-upload-pack '${REPO}.git'" | "git-upload-pack ${REPO}.git")
+    exec git-upload-pack '${bareQuoted}'
+    ;;
+  "git-receive-pack '${REPO}.git'" | "git-receive-pack ${REPO}.git")
+    exec git-receive-pack '${bareQuoted}'
+    ;;
+  *)
+    echo "unexpected ssh command: $2" >&2
+    exit 1
+    ;;
+esac
+`,
+  )
+  await Deno.chmod(sshShim, 0o755)
+  const sshQuoted = sshShim.replaceAll(`'`, `'\\''`)
+  await git(main, `remote`, `set-url`, `origin`, `git@github.com:${REPO}.git`)
+  await git(main, `config`, `ssh.variant`, `simple`)
+  await git(main, `config`, `core.sshCommand`, `'${sshQuoted}'`)
   const gh = fakeGh()
   gh.bumpViews.set(SOURCE, view({ state: `MERGED`, mergeCommit: { oid: FIX } }))
   gh.bumpViews.set(LATE, view({ state: `MERGED`, mergeCommit: { oid: OTHER } }))
@@ -176,6 +223,10 @@ async function rig() {
     /** Why the release is held, as a stopped project holds it. */
     stopped: null as string | null,
   }
+  const withBin = () => {
+    const existing = Deno.env.get(`PATH`)
+    return { PATH: existing ? `${bin}:${existing}` : bin }
+  }
   const run: ScratchRun = (argv, options) => {
     state.log.push(argv.join(` `))
     if (state.broken && argv[0] === `git` && argv[3] === state.broken) {
@@ -186,8 +237,11 @@ async function rig() {
       if (argv.includes(`release:bump`)) return state.bump(options.cwd!, argv.at(-1)!)
       return state.check(argv.slice(3))
     }
-    if (argv[0] !== `git`) return runCommand(argv, options)
-    return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], options)
+    if (argv[0] !== `git`) return runCommand(argv, { ...options, env: withBin() })
+    return runCommand([argv[0], ...IDENTITY, ...argv.slice(1)], {
+      ...options,
+      env: withBin(),
+    })
   }
   const save = (key: string) => (_id: string, ...values: unknown[]) => {
     state.log.push(`save ${key} ${values.join(` `)}`)
@@ -205,6 +259,7 @@ async function rig() {
     fetch: () => Promise.resolve(Response.json({ latest: state.latest })),
     saves: {
       merged: save(`merged`),
+      recut: save(`recut`),
       tagged: async (id, tag) => {
         const kept = await save(`tagged`)(id, tag)
         if (kept) {
@@ -769,6 +824,67 @@ Deno.test(`a tag on origin is read from its exact line, peeled when annotated`, 
   expect(remoteTag(``, `v1.4.3`)).toBeNull()
 })
 
+Deno.test(`pending readiness resumes checks at the saved merge on a later pass`, () =>
+  withRig(async (r) => {
+    const probe = `timeout --kill-after=5s 30s ci --sha=${r.squash}`
+    r.state.check = () => Promise.resolve(ok(` pending\n`))
+    await r.tag({ recipe: GATED, attempts: 1, since: NOW })
+    expect(r.checks()).toEqual([probe])
+    expect(r.state.saved).toEqual({ error: `release readiness pending`, attempts: `1` })
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
+
+    await git(r.main, `commit`, `--allow-empty`, `-m`, `later change`)
+    await git(r.main, `push`, r.bare, `main`)
+    r.state.check = () => Promise.resolve(ok(`ready\n`))
+    await r.tag({ recipe: GATED, attempts: 1, since: NOW, error: r.state.saved.error })
+    expect(r.checks().slice(0, 3)).toEqual([
+      probe,
+      probe,
+      `timeout --kill-after=5s 600s deno task check`,
+    ])
+    expect(r.state.log).toContain(`save attempts 2`)
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBe(r.squash)
+  }))
+
+Deno.test(`readiness skips a stopped project and restarts the wait clock on resume`, () =>
+  withRig(async (r) => {
+    r.state.stopped = `paused`
+    await r.tag({ recipe: GATED, since: before(PENDING_MS) })
+    expect(r.checks()).toEqual([])
+    expect(r.state.saved).toEqual({})
+    r.state.stopped = null
+    r.state.check = () => Promise.resolve(ok(`pending`))
+    await r.tag({ recipe: GATED })
+    expect(r.state.saved).toEqual({ clock: ``, error: `release readiness pending`, attempts: `0` })
+  }))
+
+Deno.test(`expired readiness fails even when CI is ready`, () =>
+  withRig(async (r) => {
+    r.state.check = () => Promise.resolve(ok(`ready`))
+    await r.tag({ recipe: GATED, since: before(PENDING_MS) })
+    expect(r.state.saved.failed).toContain(`after 2 hours`)
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+  }))
+
+for (
+  const [kind, result] of Object.entries({
+    malformed: ok(`ready\npending`),
+    failure: ok(`failed`),
+    nonzero: { ...failed(1), stdout: `ready` },
+    timeout: failed(124),
+  })
+) {
+  Deno.test(`readiness ${kind} fails without checking or tagging`, () =>
+    withRig(async (r) => {
+      r.state.check = () => Promise.resolve(result)
+      await r.tag({ recipe: GATED, since: NOW })
+      expect(r.state.saved.failed).toContain(`readiness`)
+      expect(r.checks()).toHaveLength(1)
+      expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    }))
+}
+
 Deno.test(`passing checks tag the squash commit, push the tag and move the release to tag-build`, () =>
   withRig(async (r) => {
     expect(await r.tag()).toEqual([`${NAME}: checked and pushed v1.4.3 at ${r.squash}`])
@@ -836,7 +952,8 @@ Deno.test(`a tag origin already has at the squash commit is adopted with no chec
   withRig(async (r) => {
     await git(r.main, `tag`, `-a`, `-m`, `release`, `v1.4.3`, r.squash)
     await git(r.main, `push`, `-q`, `origin`, `refs/tags/v1.4.3`)
-    expect(await r.tag()).toEqual([`${NAME}: adopted v1.4.3 at ${r.squash}`])
+    r.state.stopped = `paused`
+    expect(await r.tag({ recipe: GATED })).toEqual([`${NAME}: adopted v1.4.3 at ${r.squash}`])
     expect(r.state.saved).toEqual({ tagged: `v1.4.3` })
     expect(r.checks()).toEqual([])
     expect(r.state.log.some((line) => line.includes(` push `))).toBe(false)
@@ -859,7 +976,7 @@ Deno.test(`a tag on origin at another commit fails the release and runs no check
   withRig(async (r) => {
     await git(r.main, `tag`, `v1.4.3`, r.branch)
     await git(r.main, `push`, `-q`, `origin`, `refs/tags/v1.4.3`)
-    await r.tag()
+    await r.tag({ recipe: GATED })
     expect(r.state.saved).toEqual({
       failed: `the checks step stopped: v1.4.3 exists on origin at ${r.branch}, not at ${r.squash}`,
     })
@@ -872,7 +989,7 @@ Deno.test(`a tag on origin at another commit fails the release and runs no check
 
 Deno.test(`a merge commit that is not on origin's main fails the release and runs no check`, () =>
   withRig(async (r) => {
-    await r.tag({ mergeCommit: r.branch })
+    await r.tag({ mergeCommit: r.branch, recipe: GATED })
     expect(r.state.saved).toEqual({
       failed: `the checks step stopped: ${r.branch} is not on origin's main`,
     })
@@ -895,7 +1012,7 @@ Deno.test(`a cold check timeout retries every check on the saved merge next pass
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
 
     await git(r.main, `commit`, `--allow-empty`, `-m`, `later change`)
-    await git(r.main, `push`, `origin`, `main`)
+    await git(r.main, `push`, r.bare, `main`)
     r.state.check = () => Promise.resolve(ok())
     await r.tag({ attempts: Number(r.state.saved.attempts), error: r.state.saved.error })
     expect(r.checks()).toEqual([...first, ...first])
@@ -990,6 +1107,16 @@ Deno.test(`a tag push origin refuses counts the started checks as the one attemp
     expect(await r.leftovers()).toEqual(NO_LEFTOVERS)
   }))
 
+Deno.test(`a failing pre-push hook stops the release tag's push`, () =>
+  withRig(async (r) => {
+    const hook = join(r.main, `.git`, `hooks`, `pre-push`)
+    await Deno.writeTextFile(hook, `#!/bin/sh\nexit 1\n`)
+    await Deno.chmod(hook, 0o755)
+    await r.tag()
+    expect(r.state.saved.error).toMatch(/^the checks step stopped: pushing the tag failed: /)
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+  }))
+
 Deno.test(`a fetch that fails before the checks start is retried, and the third one fails the release`, () =>
   withRig(async (r) => {
     r.state.broken = `fetch`
@@ -1080,7 +1207,7 @@ Deno.test(`a followed bump PR cut before main moved on is compared with the bump
     await Deno.writeTextFile(join(r.main, `later.ts`), `export {}\n`)
     await git(r.main, `add`, `.`)
     await git(r.main, `commit`, `-q`, `-m`, `later`)
-    await git(r.main, `push`, `-q`, `origin`, `main`)
+    await git(r.main, `push`, `-q`, r.bare, `main`)
     r.gh.bumpViews.set(PR, followed({ headRefOid: head }))
     r.gh.squashes.set(PR, r.squash)
     expect(await r.merge()).toEqual([`${NAME}: merged ${PR} as ${r.squash}`])
@@ -1266,4 +1393,63 @@ Deno.test(`a followed bump PR is held while the project's merging on green is of
     expect(await r.merge({ checks: NO_RULE })).toEqual([`${NAME}: ${PR} held: ${MERGING_OFF}`])
     expect(r.state.saved).toEqual({})
     expect(r.merges()).toEqual([])
+  }))
+
+/** A recipe released in batches. */
+const BATCHED = { ...RECIPE, batch: { everyHours: 3, ignore: [`infra`] } }
+
+/** Tags origin's first commit `v1.4.2`, then lands a commit titled `subject` on origin's main. */
+async function landSinceTag(r: Rig, subject: string): Promise<string> {
+  const first = await git(r.main, `rev-list`, `--max-parents=0`, `main`)
+  await git(r.main, `push`, `-q`, `origin`, `${first}:refs/tags/v1.4.2`)
+  await Deno.writeTextFile(join(r.main, `feature.txt`), `${subject}\n`)
+  await git(r.main, `add`, `.`)
+  await git(r.main, `commit`, `-q`, `-m`, subject)
+  await git(r.main, `push`, `-q`, r.bare, `main`)
+  return await git(r.main, `rev-parse`, `HEAD`)
+}
+
+const onBranch = (r: Rig) => git(r.bare, `rev-parse`, `-q`, `--verify`, `release/v1.4.3`)
+
+Deno.test(`a batched bump that needs a higher version loses its branch and is queued again`, () =>
+  withRig(async (r) => {
+    await landSinceTag(r, `feat: a panel (#8)`)
+    r.gh.bumpViews.set(PR, view({ headRefOid: r.branch }))
+    const lines = await r.merge({ recipe: BATCHED, head: r.branch })
+    expect(r.merges()).toEqual([])
+    expect(r.state.saved).toEqual({ recut: `` })
+    expect(await onBranch(r).catch(() => null)).toBeNull()
+    expect(lines.join()).toContain(`queued it again`)
+  }))
+
+Deno.test(`a batched bump PR whose branch moved is not queued again`, () =>
+  withRig(async (r) => {
+    await landSinceTag(r, `feat: a panel (#8)`)
+    r.gh.bumpViews.set(PR, view())
+    await r.merge({ recipe: BATCHED })
+    expect(r.state.saved).toEqual({ clock: `` })
+    expect(await onBranch(r)).toBe(r.branch)
+  }))
+
+Deno.test(`a followed PR, a checks row and a recipe without batch are never recut`, () =>
+  withRig(async (r) => {
+    await landSinceTag(r, `feat: a panel (#8)`)
+    r.gh.bumpViews.set(PR, view({ headRefOid: r.branch, headRefName: `lead/branch` }))
+    await r.merge({ recipe: BATCHED, head: r.branch })
+    expect(r.state.saved.recut).toBeUndefined()
+    r.gh.bumpViews.set(PR, view({ headRefOid: r.branch }))
+    await r.merge({ head: r.branch })
+    await r.tag({ recipe: BATCHED, mergeCommit: await git(r.main, `rev-parse`, `main`) })
+    expect(r.state.saved.recut).toBeUndefined()
+    expect(await onBranch(r)).toBe(r.branch)
+  }))
+
+Deno.test(`a batched squash holding a higher change is not tagged`, () =>
+  withRig(async (r) => {
+    const squash = await landSinceTag(r, `feat!: drop a prop (#8)`)
+    r.gh.compares.set(`${REPO}:${squash}...${FIX}`, `behind`)
+    const lines = await r.tag({ recipe: BATCHED, mergeCommit: squash })
+    expect(await r.tagOnOrigin(`v1.4.3`)).toBeNull()
+    expect(r.state.saved.tagged).toBeUndefined()
+    expect(lines.join()).toContain(`need a major release`)
   }))

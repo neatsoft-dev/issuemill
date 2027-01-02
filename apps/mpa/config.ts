@@ -3,21 +3,20 @@ import { readIndexNowKey } from "@domain/blog"
 import { REPOSITORY_URL } from "@ui/shell/brand.ts"
 
 /**
- * How far the product is open, which decides every call to action on the website
- * (`docs/design/website/report.md`, "Stages"). `closed`: only the author runs it, and its source
+ * How far the product is open, which decides every call to action on the website. `closed`: only the author runs it, and its source
  * is private. `source`: anyone can install it from the public source. Sign-ups stay closed at
  * every stage, so no page links to the app's sign-in.
  */
 export type SiteStage = `closed` | `source`
 
 /** The stage the website speaks for. Moving to the next stage is this one line. */
-export const SITE_STAGE: SiteStage = `closed`
+export const SITE_STAGE: SiteStage = `source`
 
 /** What every page offers at one stage. No page names an action of its own outside this table. */
 export interface StageActions {
   /** The public source, shown as the GitHub link; `undefined` while it is private. */
   source?: string
-  /** The install guide; `undefined` while it does not exist. */
+  /** The install guide on this website; `undefined` while the source is private. */
   install?: string
   /**
    * The message key of the newsletter button on the developers' page, which is about the code
@@ -31,7 +30,7 @@ export const STAGE_ACTIONS: Readonly<Record<SiteStage, StageActions>> = {
   closed: { subscribe: `NewsletterForm.submitClosed` },
   source: {
     source: REPOSITORY_URL,
-    install: `/install`,
+    install: `/docs/install`,
     subscribe: `NewsletterForm.submit`,
   },
 }
@@ -158,6 +157,9 @@ function readAnalytics(
   const url = URL.parse(origin)
   if (url?.protocol !== "https:" && url?.protocol !== "http:") {
     throw new Error("MPA_UMAMI_ORIGIN must be an address such as https://stats.example.com")
+  }
+  if (/[;,]/.test(url.origin)) {
+    throw new Error("MPA_UMAMI_ORIGIN must not contain a semicolon or comma in its origin")
   }
   return { origin: url.origin, websiteId }
 }

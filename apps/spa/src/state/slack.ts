@@ -82,6 +82,7 @@ export function createSlackStore(http: SlackHttp = slackHttp) {
     if (!answer.ok || !answer.data.enabled) return
     workspaces.value = answer.data.installs.map((install) => ({
       ...install,
+      generation,
       channels: null,
       loading: true,
       failure: null,

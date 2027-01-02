@@ -57,7 +57,7 @@ changing once the old engine is off (`own-settings.ts`):
 | Lead limits     | `v_lead_limits` ([engine-projects.md](engine-projects.md#set-the-lead-limit)), in the tick and the dispatcher.                                 |
 | Focus           | Registered live projects and shadow projects with a positive cap, in priority order. |
 | Priorities      | [Project priorities](queue-limits.md#set-the-priorities) give the order, the weights and the longest wait. |
-| Account holds   | `engine_accounts`, `engine_account_pauses` and `engine_account_holds`: an account with no sign-in, one the owner paused ([engine-pause.md](engine-pause.md#pause-one-account)), one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](queue-dispatch.md#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account. A [group pool](engine-providers.md#group-pools) can cover a quota hold or a pause. No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](queue-limits.md#the-ranking), [Accounts](queue-dispatch.md#accounts)). |
+| Account holds   | `engine_accounts`, `engine_account_pauses` and `engine_account_holds`: an account with no sign-in, one the owner paused ([engine-pause.md](engine-pause.md#pause-one-account)), one its provider refused at the usage limit or the sign-in whose hold has not ended ([A refusal at the usage limit](queue-dispatch.md#a-refusal-at-the-usage-limit)), or one whose last two lead runs failed whose hold has not ended ([engine-pause.md](engine-pause.md#a-failing-account-is-held)), holds only the projects on that account, and those only while no other account of their group can take a run ([group pools](engine-providers.md#group-pools)). No usage percentage holds anything; the ranking reads each account's weekly percent and reset from `engine_usage` only to break near ties ([The ranking](queue-limits.md#the-ranking), [Accounts](queue-dispatch.md#accounts)). |
 | Overall ceiling | `engine_ceiling` ([engine-projects.md](engine-projects.md#set-the-lead-ceiling)), 0 meaning none, in the tick and the dispatcher. The default is 0. |
 | CPU limit       | `engine_load_limits` ([Set the CPU limit](queue-limits.md#set-the-cpu-limit)), or the default. |
 | Project stops   | `project_stops` ([engine-projects.md](engine-projects.md#stop-a-project)): a manual stop blocks starts, continuations and planning until cleared. When a [group is deleted](engine-projects.md#groups), the same holds for each project until the group is restored or an administrator moves the project to an active group. In both cases, runs in progress finish, merges and queued releases wait, and releases whose tags were already pushed continue. The old engine has no such stop, so a pass with no live project reads none. |
@@ -160,6 +160,10 @@ search for an owner's
 note already filed and the step search of the [close-out](queue-merge.md#merge-on-green). Their
 answers keep the
 registered name, and the step search finds bodies that name the issue under either name.
+
+The recovery sweep also compares `queue_items.merges`, `closingIssuesReferences`, and open `asks`
+under the registered name, so conflicting or behind PRs of a renamed repository retry on their
+closing issue and open questions match under either name.
 
 The daily report and the merge log also show the current name; queue rows, scheduling and stored
 facts keep the registered one. The [daily report](engine-report.md#what-the-report-says) reads each

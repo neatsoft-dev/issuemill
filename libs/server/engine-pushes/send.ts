@@ -22,7 +22,7 @@ export interface PushDeps extends Omit<DeliverDeps, `slack`> {
 }
 
 /** Sends a push to the engine's topic; the port the run lifecycle and `engine:push` take. */
-export type Pusher = (push: Push, runId: string | null) => Promise<PushOutcome>
+export type Pusher = (push: Push, runId: string | null, askId?: string) => Promise<PushOutcome>
 
 /** Sends `push`, about run `runId` when given, and answers what came of it. */
 export async function sendPush(
@@ -78,5 +78,5 @@ export async function sendPush(
 
 /** {@link sendPush} bound to its deps. */
 export function pusher(deps: PushDeps): Pusher {
-  return (push, runId) => sendPush(deps, push, runId)
+  return (push, runId, askId) => sendPush({ ...deps, askId }, push, runId)
 }

@@ -20,28 +20,13 @@ import type { EngineDeps } from "./lifecycle.ts"
 import { holdAccount, type LimitRefusal } from "./limit-refusal.ts"
 import { answerPushes, warnOver } from "./pushes.ts"
 import { sendRunPushes } from "./push-request.ts"
-import { type Run, RunEventKind, runFiles } from "./run.ts"
+import { ClosingStep, type Run, RunEventKind, runFiles } from "./run.ts"
 import { addEvent, closeRun, getRun, ingestState } from "./store.ts"
 import { STOP_TIMEOUT_SEC } from "./systemd-runner.ts"
-
-/** One closing step, in the order `finish` does them; stored in `runs.closing_steps`. */
-export enum ClosingStep {
-  RunPushes = 1,
-  SignInNotice,
-  OverAlert,
-  AlertPush,
-  InjectionPush,
-  GoodPush,
-  /** Due only when the closing transaction could not store the asks. */
-  Asks,
-  Lessons,
-  FailureHold,
-}
 
 /** The end of the title of each push of {@link answerPushes}, by its step. */
 const ANSWER_TITLES = new Map([
   [ClosingStep.AlertPush, `alert`],
-  [ClosingStep.InjectionPush, `injection reported`],
   [ClosingStep.GoodPush, `good news`],
 ])
 
@@ -190,8 +175,10 @@ async function carryOut(
     }
     case ClosingStep.OverAlert:
       return await warnOver(sql, deps.push, run, run.costMicros ?? 0, `final`, deps.now())
-    case ClosingStep.AlertPush:
     case ClosingStep.InjectionPush:
+      // Retired: clear any legacy row without sending a push.
+      return null
+    case ClosingStep.AlertPush:
     case ClosingStep.GoodPush: {
       const title = `${run.name}: ${ANSWER_TITLES.get(step)}`
       const push = answerPushes(run).find((push) => push.title === title)

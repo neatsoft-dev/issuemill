@@ -31,6 +31,7 @@ const realFetch = globalThis.fetch
 const globals = globalThis as { document?: unknown; location?: unknown; WebSocket?: unknown }
 const realWebSocket = globals.WebSocket
 const signedOut = sessionState.value
+const user = (id: number) => ({ id }) as SessionUser
 
 /** The page as the sync runner reads it: visible, and able to hide and show itself. */
 function visiblePage() {
@@ -156,20 +157,73 @@ describe("the module switches", () => {
     expect([withSocket, connectionDisplay(state)]).toEqual(["closed", "open"])
   })
 
-  it("follow the browser's offline and online events on a started page with no socket, until it stops", () => {
-    visiblePage()
-    configureModules({ realtime: false, offline: false })
-    const state = { wsStatus: "open", wsResume: "none" } as const
-    startModules(7, { pull: () => {}, check: () => Promise.resolve() })
+  it("follow the browser's offline and online events with a 2 s delay on a started page with no socket, until it stops", async () => {
+    const time = new FakeTime()
+    try {
+      visiblePage()
+      configureModules({ realtime: false, offline: false })
+      const state = { wsStatus: "open", wsResume: "none" } as const
+      startModules(7, { pull: () => {}, check: () => Promise.resolve() })
 
-    dispatchEvent(new Event("offline"))
-    const offline = connectionDisplay(state)
-    dispatchEvent(new Event("online"))
-    const online = connectionDisplay(state)
-    stopChanges()
-    dispatchEvent(new Event("offline"))
+      dispatchEvent(new Event("offline"))
+      await time.tickAsync(1_900)
+      const beforeDelay = connectionDisplay(state)
+      await time.tickAsync(100)
+      const offline = connectionDisplay(state)
 
-    expect([offline, online, connectionDisplay(state)]).toEqual(["closed", "open", "open"])
+      dispatchEvent(new Event("online"))
+      const online = connectionDisplay(state)
+
+      // Back online within 2 s cancels the offline timer.
+      dispatchEvent(new Event("offline"))
+      await time.tickAsync(1_000)
+      dispatchEvent(new Event("online"))
+      await time.tickAsync(1_500)
+      const cancelled = connectionDisplay(state)
+
+      stopChanges()
+      dispatchEvent(new Event("offline"))
+      await time.tickAsync(2_500)
+
+      expect([beforeDelay, offline, online, cancelled, connectionDisplay(state)]).toEqual([
+        "open",
+        "closed",
+        "open",
+        "open",
+        "open",
+      ])
+    } finally {
+      time.restore()
+    }
+  })
+
+  it("show offline 2 s after a start on a page whose browser was offline before it", async () => {
+    const time = new FakeTime()
+    const online = Object.getOwnPropertyDescriptor(navigator, "onLine")
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false })
+    try {
+      visiblePage()
+      configureModules({ realtime: false, offline: false })
+      const state = { wsStatus: "open", wsResume: "none" } as const
+      const reads = { pull: () => {}, check: () => Promise.resolve() }
+      // The first start learns that the browser is offline, as the page's load does. The next
+      // start gets no new event about it.
+      startModules(7, reads)
+      stopChanges()
+      startModules(7, reads)
+
+      await time.tickAsync(1_900)
+      const beforeDelay = connectionDisplay(state)
+      await time.tickAsync(100)
+
+      expect([beforeDelay, connectionDisplay(state)]).toEqual(["open", "closed"])
+    } finally {
+      stopChanges()
+      if (online) Object.defineProperty(navigator, "onLine", online)
+      else Reflect.deleteProperty(navigator, "onLine")
+      dispatchEvent(new Event("online"))
+      time.restore()
+    }
   })
 })
 
@@ -281,7 +335,7 @@ describe("a page with no socket", () => {
         userId: 7,
         flushOutbox: done,
         profile: { refresh: done },
-        selection: { refresh: done },
+        selection: { refresh: done, groupId: signal(null) },
         groups: {
           groups: signal([]),
           // As the groups store: a read that failed rejects.
@@ -337,7 +391,6 @@ describe("a page with no socket", () => {
 })
 
 describe("the queue of writes", () => {
-  const user = (id: number) => ({ id }) as SessionUser
   const port = { command: () => Promise.resolve(), query: () => Promise.resolve() }
 
   it("may be sent only while its user is the one signed in on a started page", () => {
@@ -436,6 +489,7 @@ describe("a page whose socket module is on", () => {
   it("reads the engine again once the server has adopted a reconnected socket, not the first", async () => {
     pageWithSockets()
     configureModules({ realtime: true, offline: false })
+    sessionState.value = { ...signedOut, user: user(7) }
     const backoff = globalThis as { __REALTIME_BACKOFF__?: unknown }
     backoff.__REALTIME_BACKOFF__ = { baseMs: 1, maxMs: 1 }
     const { asked, reads } = engineReadsAsked()
@@ -496,7 +550,7 @@ describe("a page whose socket module is on", () => {
       userId: 7,
       flushOutbox: done,
       profile: { refresh: done },
-      selection: { refresh: done },
+      selection: { refresh: done, groupId: signal(null) },
       groups: { groups: signal([]), refresh: done },
       notes: { groupId: signal(null), refresh: done },
       members: { groupId: signal(null), refresh: done },
@@ -574,6 +628,7 @@ describe("the start-up reads of a page whose socket module is on", () => {
   beforeEach(() => {
     pageWithSockets()
     configureModules({ realtime: true, offline: false })
+    sessionState.value = { ...signedOut, user: user(7) }
     globalThis.fetch = (() => Promise.resolve(Response.json({ id: 7 }))) as typeof fetch
   })
 
@@ -811,7 +866,7 @@ describe("the start-up reads of a page whose socket module is on", () => {
       groups,
       advance: advanceGroupCursor,
       flushOutbox: refresh,
-      selection: { refresh },
+      selection: { refresh, groupId: signal<string | null>(null) },
       notifications: { refresh },
       profile: { refresh: () => Promise.resolve(void marker++) },
       members: { groupId: signal(null), refresh },

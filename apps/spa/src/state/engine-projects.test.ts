@@ -517,4 +517,37 @@ describe(`engine projects store, a save shown while a read is on its way`, () =>
     expect(data.error.value).toBe(`Sign in again`)
     expect(pending).toHaveLength(3)
   })
+
+  it(`keeps the fresher projects on screen when a failed read returns an older saved copy`, async () => {
+    const stale = { projects: [{ ...ROW, name: `old` }], pause: null, ceiling: 0 }
+    const fresh = { projects: [ROW], pause: null, ceiling: 2 }
+    let calls = 0
+    let resolveSecond!: () => void
+    const device = {
+      through: async <T>(_key: string, fn: () => Promise<T>) => {
+        calls++
+        if (calls === 1) return { value: await fn(), fresh: true, savedAt: 100 }
+        await new Promise<void>((r) => resolveSecond = r)
+        return { value: stale as T, fresh: false, savedAt: 1 }
+      },
+      clear: () => Promise.resolve(),
+    } as unknown as Parameters<typeof createEngineProjectsStore>[2]
+    const data = createEngineProjectsStore(
+      { read: () => Promise.resolve({ ok: true, ...fresh }) },
+      signal(null),
+      device,
+    )
+    data.open()
+    await tick()
+    expect(data.projects.value).toEqual([ROW])
+    expect(data.refreshing.value).toBe(false)
+
+    const second = data.refresh()
+    expect(data.refreshing.value).toBe(true)
+    resolveSecond()
+    await second
+    expect(data.refreshing.value).toBe(false)
+    expect(data.projects.value).toEqual([ROW])
+    expect(data.readAt.value).toBeNull()
+  })
 })

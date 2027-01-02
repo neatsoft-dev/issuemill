@@ -33,7 +33,7 @@ const VIDEO = {
   script: `media/limits/recipe/record.ts`,
   title: `Issuemill`,
   claim: `How it works: Limits and pace`,
-  /** The repository is private, so the end card names where the panel and its website live. */
+  /** The end card names where the panel and its website live. */
   end: `antonshubin.com`,
   /**
    * Served beside the other videos' files by one flat list of names (`routes/video/[file].ts`),

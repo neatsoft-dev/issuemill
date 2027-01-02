@@ -138,11 +138,7 @@ export function AdminCatalogSourcesScreen(props: AdminCatalogSourcesScreenProps)
                       <bdi translate={false}>{source.name}</bdi>
                     </Link>
                     <span class="text-sm text-muted wrap-anywhere">
-                      {/* A query parameter, no language changes it. The rule knows only translate="no", which Preact cannot set. */}
-                      <bdi translate={false}>
-                        {/* deno-lint-ignore ui-text/no-literal */}
-                        {`utm_source=${source.slug}`}
-                      </bdi>
+                      <bdi translate={false}>{`utm_source=${source.slug}`}</bdi>
                       {` · ${t.t(`AdminCatalogSources.links`, { count: source.linkCount })}`}
                     </span>
                   </div>
@@ -368,7 +364,7 @@ export function AdminCatalogSourceEditorScreen(
               </p>
             )}
             <ErrorState message={errors.form ?? null} />
-            <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
               <Button
                 href={back.href}
                 navigate={navigate}

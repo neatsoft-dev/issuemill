@@ -80,8 +80,9 @@ the demo is on, that job writes all sample groups in one transaction before writ
 note. The worker waits for the disk once instead of hundreds of times. If the transaction fails,
 none of the sample groups' rows remain in the database.
 A slow or failing write never fails a sign-up, and a failed job is retried. In the demo, a guest's
-start waits up to 3 seconds for this job, so `/try` opens on a sample group, not on an empty first
-group; a slower job still lands later. Sign-up and guest start outside the demo never wait for it.
+start waits up to 10 seconds for this job, so `/try` opens on a sample group, not on an empty first
+group; a slower job still lands later, and its commit tells the open page, which then moves to the
+sample group. Sign-up and guest start outside the demo never wait for it.
 An account that is in any group besides its first one has its sample groups already and gets
 nothing more, so a retry or a second sign-in adds nothing. The population's fake people get none.
 
@@ -178,6 +179,8 @@ updates the demo in the same PR:
   The seed gives nobody a previous subscription.
 - **Personal plans** (`user_subscriptions`, `user_billing_customers`) are wiped like the rest, and
   the seed writes none, because Seed ships no plan a person pays for.
+- **Weekly messages** (`weekly_messages`, `weekly_message_ideas`) are wiped like the rest, and the
+  seed writes none: only `engine:weekly` on the host creates them.
 - **Search counts** (`search_counts`, [Search insights](search-insights.md)) are wiped like the
   rest and seeded with sample queries over the last days (`apps/worker/demo/search-counts.ts`).
 - **Blog posts and newsletter history survive the wipe.** They are the website's own. The seed
@@ -193,9 +196,8 @@ updates the demo in the same PR:
   fake data must not imitate. The wipe empties the table like any other.
 - **Feedback is wiped and seeded again.** The wipe empties `feedback` and `feedback_replies` like
   every other table, and the seed writes four messages from the fake people
-  (`apps/worker/demo/feedback.ts`): two new and two done, one of them with the consent to be
-  quoted under its sender's name and one with a reply shown as sent, so the admin Feedback list
-  shows both of its filters.
+  (`apps/worker/demo/feedback.ts`). Two are new and two are done. One has the sender's consent
+  to be quoted by name and operator approval as a testimonial. Another has a reply shown as sent.
   Nobody can reply in a demo: the form opens, and the send is refused to every administrator. The
   public administrator sees only these seeded messages, even when a real sender uses an example
   address. In development a done item names the administrator.
@@ -225,13 +227,15 @@ updates the demo in the same PR:
   `oauth_client_id`, [mcp.md](mcp.md#connect-an-app)) are wiped like the rest and seeded with
   nothing: only a person can approve an app, and a secret is shown once, so seeded credentials
   could connect nothing.
-- **The engine's runs** (`runs`, `run_events`, [engine-runs.md](engine-runs.md)) are wiped like
+- **The engine's runs** (`runs`, `run_events`, `retained_runs`, `retained_run_prs`,
+  [engine-runs.md](engine-runs.md)) are wiped like
   the rest and seeded with nothing: only `engine:run start` on the host adds a run.
 - **Nightly documentation checks** (`docs_runs`, [engine-docs.md](engine-docs.md)) are wiped
   with their saved progress. The demo runs no checks and seeds none.
 - **The engine tables** (`engine_*`, the transcript tables `engine_sessions` to
   `engine_session_prs` included, [engine-mirror.md](engine-mirror.md)) are wiped like the rest and
-  seeded with nothing: only the host's mirror fills them, and a demo server runs none. The
+  seeded with nothing. This includes the [message expiry markers](engine-import.md#message-expiry).
+  The demo runs neither the mirror nor the transcript import. The
   dashboard views (`v_*`) read those tables, so they show no rows on a demo server and need no
   change.
 - **Added projects and checkouts** (`projects_added`, `engine_checkouts`,
@@ -254,6 +258,9 @@ updates the demo in the same PR:
 - **Account pauses** (`engine_account_pauses`, [engine-pause.md](engine-pause.md#pause-one-account))
   are wiped like the rest and seeded with nothing: only `engine:settings set account-pause` on the
   host fills it.
+- **Group pauses** (`engine_group_pauses`, [engine-pause.md](engine-pause.md#pause-a-group)) are
+  wiped like the rest and seeded with nothing: a demo server runs no engine for a group pause to
+  hold.
 - **Account groups** (`account_groups` and `project_accounts.group_id`,
   [engine-projects.md](engine-projects.md#groups)) are wiped like the rest and seeded with nothing:
   with no Claude sign-in and no project, there is no account to put in a group. A seeded group
@@ -293,8 +300,10 @@ updates the demo in the same PR:
   `red_main_streaks`, `tick_release_steps`, `tick_push_marks`, `queue_releases`, `pull_steps`,
   [engine-queue.md](engine-queue.md)) is wiped like the rest and seeded with nothing: only
   `engine:tick` and the dispatcher (`engine:dispatch`) on the host fill it. The demo has no
-  project opted into the merge trial or manual merging. Both `queue_projects.merge_all` and
-  `queue_projects.manual_only` default to false and reset with the project row. So does
+  project opted into the merge trial, manual merging or default-branch restart.
+  `queue_projects.merge_all`, `queue_projects.manual_only` and `queue_projects.restart_main`
+  default to false, `queue_projects.approval_checks` defaults to an empty list, and all reset with
+  the project row. So does
   `queue_projects.repo_name`, which is NULL until the tick reads it.
 - **The engine's pushes** (`pushes`, [engine-pushes.md](engine-pushes.md)) are wiped like the
   rest and seeded with nothing: only the engine on the host sends them.

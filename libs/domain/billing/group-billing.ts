@@ -106,10 +106,11 @@ export interface GroupGift {
  * `handedOver` is true when the group's provider customer belongs to an owner who has since
  * transferred the group: the subscription then is not the current owner's to manage, so the view
  * offers a checkout instead and gives no notice about it. `plans` is the catalog, {@link PLANS}
- * unless a test passes its own. `gift` is the group's gift ({@link StoredGift}): while it is active,
- * `planId` is its plan. `ownedPlan` is the plan the group bought for one payment
- * ({@link ownedPlanId}): a higher gift or subscription outranks it ({@link effectivePlanId}), and
- * nothing is said about the bill of a subscription to a plan it covers.
+ * unless a test passes its own. `gift` is the group's gift ({@link StoredGift});
+ * {@link effectivePlanId} says when it gives `planId`. `ownedPlan` is the plan the group bought for
+ * one payment ({@link ownedPlanId}): a higher gift or subscription outranks it
+ * ({@link effectivePlanId}), and nothing is said about the bill of a subscription to a plan it
+ * covers.
  */
 export function toGroupBilling(
   subscription: StoredSubscription | null,

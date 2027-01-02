@@ -30,6 +30,7 @@ import type {
   RunStop,
   TestPushRequest,
   WaitingAnswer,
+  WeeklyIdea,
   WorkstationCpuChange,
 } from "@domain/engine"
 export interface UserProfileUpdatePayload {
@@ -186,6 +187,18 @@ export class EngineAnswerUndoCommand implements Command<EngineWritePayload, { id
   constructor(public data: EngineWritePayload) {}
 }
 
+/** An administrator approves or skips an idea of a weekly message (docs/weekly-message.md). */
+export class EngineWeeklyIdeaAnswerCommand implements Command<EngineWritePayload, WeeklyIdea> {
+  __resultType?: WeeklyIdea
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator takes back their answer to an idea of a weekly message. */
+export class EngineWeeklyIdeaUndoCommand implements Command<EngineWritePayload, WeeklyIdea> {
+  __resultType?: WeeklyIdea
+  constructor(public data: EngineWritePayload) {}
+}
+
 /** What a stop asked of a run comes to: the run and the stop now pending. */
 export interface EngineRunStopResult {
   id: string
@@ -263,6 +276,12 @@ export class EnginePauseSetCommand implements Command<EngineWritePayload, PauseC
 
 /** An administrator pauses or resumes one account (docs/engine-pause.md). */
 export class EngineAccountPauseSetCommand implements Command<EngineWritePayload, PauseChange> {
+  __resultType?: PauseChange
+  constructor(public data: EngineWritePayload) {}
+}
+
+/** An administrator pauses or resumes one group (docs/engine-pause.md). */
+export class EngineGroupPauseSetCommand implements Command<EngineWritePayload, PauseChange> {
   __resultType?: PauseChange
   constructor(public data: EngineWritePayload) {}
 }

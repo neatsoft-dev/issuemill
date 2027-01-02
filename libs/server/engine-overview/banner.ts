@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import type { BannerFacts, OverviewBanner } from "@domain/engine"
-import { readPassActivePause } from "@server/engine-queue/+lib.ts"
+import { readGithubShortage, readPassActivePause, sqlMarks } from "@server/engine-queue/+lib.ts"
 import { type GroupScope, readHeldGroups, readLimitsSum } from "@server/engine-settings/+lib.ts"
 import { isoTime } from "./days.ts"
 import { readRecentRuns } from "./runs.ts"
@@ -13,7 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * only: a pause in the owner's own session is not the loop stalling. The view finds the gaps over
  * every message ever stored; this read looks only at the headless sessions whose newest message is
  * at or after `since`, over all their messages, so a gap that began before `since` still has its
- * first message. The newest message is one index lookup per session, and the gaps are worked out
+ * first message. The newest message takes one index lookup per table per session. Gaps are worked out
  * per session, so the plan reads by index whatever the planner guesses.
  */
 export async function readStalls(sql: postgres.Sql, since: Date): Promise<Date[]> {
@@ -21,9 +21,10 @@ export async function readStalls(sql: postgres.Sql, since: Date): Promise<Date[]
     SELECT g.to_at AS "toAt" FROM v_session_kind k CROSS JOIN LATERAL (
       SELECT at AS to_at, engine_round(
         (engine_julianday(at) - engine_julianday(LAG(at) OVER (ORDER BY at))) * 86400) AS gap_sec
-      FROM engine_messages WHERE session_id = k.id) g
+      FROM engine_message_times WHERE session_id = k.id) g
     WHERE k.kind = 'headless'
-      AND (SELECT MAX(at) FROM engine_messages WHERE session_id = k.id) >= ${since}
+      AND (SELECT at FROM engine_message_times WHERE session_id = k.id
+        ORDER BY at DESC LIMIT 1) >= ${since}
       AND g.gap_sec >= 600 AND g.to_at >= ${since}
     ORDER BY g.to_at`
   return rows.map((row) => row.toAt)
@@ -32,7 +33,7 @@ export async function readStalls(sql: postgres.Sql, since: Date): Promise<Date[]
 /**
  * What Now and the admin app show of the engine's state: the pause a pass obeys and its end
  * ({@link readPassActivePause}), the sum of the group limits ({@link readLimitsSum}) and the groups
- * held by theirs ({@link readHeldGroups}). With `limits`, the sum is of the groups it sees;
+ * held by theirs ({@link readHeldGroups}), and when GitHub's used-up requests are back. With `limits`, the sum is of the groups it sees;
  * everything else is the engine's, as on the old dashboard.
  */
 export async function readBanner(
@@ -42,10 +43,12 @@ export async function readBanner(
   limits: GroupScope | null = null,
 ): Promise<OverviewBanner> {
   const pause = await readPassActivePause(sql, now)
+  const github = await readGithubShortage(sqlMarks(sql), now)
   return {
     now: now.toISOString(),
     paused: pause?.reason ?? null,
     pausedUntil: pause?.until?.toISOString() ?? null,
+    githubUntil: github?.usedUp ? new Date(github.reset).toISOString() : null,
     todayMicros,
     limitsUsd: await readLimitsSum(sql, limits),
     held: await readHeldGroups(sql, now),

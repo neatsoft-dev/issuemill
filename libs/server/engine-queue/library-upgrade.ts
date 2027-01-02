@@ -9,7 +9,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { issueHeader } from "./issue-origin.ts"
+import { issueHeader, originLabel } from "./issue-origin.ts"
 import { install } from "@server/engine-settings/install.ts"
 import { MANIFESTS, parseManifest } from "./escapes.ts"
 import { ALL_OPEN_MAX, type GitHub } from "./github.ts"
@@ -217,7 +217,7 @@ async function settle(
       logged.add(key)
       return log(`${ref} was closed as ${reason.replace(`_`, ` `)}; no ${title}`)
     }
-    const labels = [`enhancement`, `p1-tooling`]
+    const labels = [`enhancement`, `p1-tooling`, originLabel(`upgrade`)]
     const ref = await deps.github.createIssue(app, title, upgradeBody(app, library, pin), labels)
     return log(`filed ${ref}: ${title}`)
   }

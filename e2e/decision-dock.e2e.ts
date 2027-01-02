@@ -134,6 +134,26 @@ test.describe("the decision dock", () => {
       await expect(page.locator("[data-e2e=decision-dock-collapse]")).toHaveCount(0)
       await expect(panel.getByRole(`button`, { name: /collapse/i })).toHaveCount(0)
 
+      // Next's keys show in its tooltip on hover and on keyboard focus, and only then.
+      const next = page.locator("[data-e2e=decision-dock-next]")
+      const tip = page.getByRole(`tooltip`, { name: `Next (J or Alt+↓)` })
+      await expect(tip).toBeHidden()
+      await next.hover()
+      await expect(tip).toBeVisible()
+      // The hint sits over the toggle's arrow, which still takes the click.
+      const bar = (await toggle.boundingBox())!
+      await toggle.click({
+        trial: true,
+        timeout: 5_000,
+        position: { x: bar.width - 20, y: bar.height - 10 },
+      })
+      await page.mouse.move(0, 0)
+      await expect(tip).toBeHidden()
+      await page.locator("[data-e2e=decision-dock-previous]").focus()
+      await page.keyboard.press(`Tab`)
+      await expect(next).toBeFocused()
+      await expect(tip).toBeVisible()
+
       // After the dock's last answer, "All answered." stands with no "0" badge on the toggle.
       await expect.poll(() => dockCount(toggle)).toBe(2)
       await expect(question).toHaveText(`Clear other ${tag}?`)

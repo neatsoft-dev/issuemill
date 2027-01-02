@@ -38,7 +38,8 @@ default branch held the first such PR in candidate order. The reason names the o
 action from [the pull record](queue-pulls.md). `MergeFailed` covers a failed or refused merge,
 `NoTurn` a PR seen without a decision, and `Other` an unclassified decision. A merge excludes
 only its own repository. The column stays `NULL` without a recorded wait, including before the
-sweep finishes. A standalone merge step has no pass to update.
+sweep finishes. Each merge pass adds its repositories' reasons to the tick's, the newest winning. A
+standalone merge step has no pass to update.
 
 `ci_pending` is the CI backlog the pass read (Woodpecker's pending workflows), a record that
 decides nothing, and
@@ -75,7 +76,7 @@ row, and of every queued item before it starts. A blocker holds while something 
 | What the blocker is                                                             | Holds | Shown as                |
 | ------------------------------------------------------------------------------- | ----- | ----------------------- |
 | A start date, a JSR version or a pipelines hold                                  | Until [its wake](#condition-wakes) | `not met yet` |
-| Closed or merged                                                                | No    |                         |
+| Closed or merged (unless an owner comment says `Superseded by`, `Replaced by`, `Duplicate of` or `Moved to` another issue, which is followed up to 5 hops) | No | |
 | On the owner's "Waiting on you" list, `blocked` in the queue, or labelled `manual` or `needs-decision` | Yes | `on your list` |
 | A run works on it, or it has a fresh `in-progress` claim in a registered project | Yes  | `running`               |
 | `queued` in a registered project                                                | Yes   | `queued`                |
@@ -221,17 +222,19 @@ base's own link at `node_modules` or `vendor` beside a tracked manifest stops it
 name stops it before any git command too, and only `main` or `master` may show in the reason.
 It runs `deno install` until `deno.lock` stops changing (at most 6 times), then
 `deno install --frozen` must pass, and it commits nothing while an older pin of a moved package
-survives. Then it commits once and pushes to the branch, never forced, with the repository's hooks.
+survives. Then it commits once and pushes to the branch, never forced and without the pre-push hook
+(`--no-verify`): CI on the pushed head runs the same checks, and the merge waits for them. Where the
+project may merge with no CI, or that setting cannot be read, the hook runs.
 
 What happened becomes the requeued item's reason, which the next lead brief shows: the commit it
 pushed, the packages it left because the branch pins them higher, or the step that stopped it. A
 stopped bump still wakes the item. The reason also names the JSR versions the item still waits for,
 since the wake clears its `waits_on`. A project in shadow mode only records the bump it would make;
 `engine:tick` bumps nothing and says the lead must. The bump runs under the pass's lock, so
-a slow `deno install` or pre-push hook holds the pass, with no transaction open; each step has its
-own deadline. The push runs under `timeout`, whose 15-minute deadline kills the whole process group,
-the pre-push hook and its children included, and the bump answers at that deadline even if something
-outlives it. Each `deno install` runs under `timeout` the same way, with a 10-minute deadline.
+a slow `deno install` or push holds the pass, with no transaction open; each step has its
+own deadline. The push runs under `timeout`, whose 5-minute deadline kills the whole process group,
+and the bump answers at that deadline even if something outlives it. Each `deno install` runs under
+`timeout` the same way, with a 10-minute deadline.
 
 A merge run skips the blocker and "Needs first" reads, and is still dropped
 when its issue is closed or no candidate. The overall ceiling, an exclusive item and "runs alone"

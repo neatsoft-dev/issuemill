@@ -77,13 +77,18 @@ A push never fails the command that sends it: what went wrong is in its outcome.
 For each live push except a test, the host looks up [Slack installs](slack.md) with a channel
 selected by an active administrator. Both sends use the scanned text and stop at whole UTF-8
 characters. ntfy cuts only the body at 4096 bytes. Slack joins the title, a newline and the
-original scanned body, cuts that to 8000 bytes, then escapes `&`, `<` and `>` for plain text.
+scanned body. For a decision, Slack first limits delivery and issue references to what the
+installer can see on the dashboard. A missing decision or failed lookup leaves ntfy working
+and sends no question to Slack. Slack cuts the resulting text to 8000 bytes, then escapes
+`&`, `<` and `>` for plain text.
 
 Delivery waits for both sends. Slack allows 3 seconds for lookup, then runs up to four posts at
 once. Each slot allows 5 seconds for the request and another second to record a failure. As soon
 as a slot frees up, it can take the next destination. With nine destinations and every slot busy
 for all 6 seconds, the ninth starts after 12 seconds. A lookup that takes nearly 3 seconds brings
-the total Slack wait to nearly 21 seconds.
+the total Slack wait to nearly 21 seconds, plus up to 60 seconds for one separate scan of
+[decision labels](slack.md#answer-buttons) before posting to linked installs. That scan includes
+each distinct original and displayed label once across all channels.
 
 Either send can fail independently. Only ntfy counts toward daily limits, so retrying a notice
 after ntfy fails can repeat a Slack message. Only the dispatcher adds `slack.com:443` to its
@@ -100,13 +105,12 @@ dispatcher pass sends those it did not ([closing steps](engine-runs.md#closing-s
 | Answer field | Push                                   | Priority |
 | ------------ | -------------------------------------- | -------- |
 | `alert`      | `<name>: alert`, with the alert's text | urgent   |
-| `injection`  | `<name>: injection reported`           | urgent   |
 | `good_news`  | `<name>: good news`, with the text     | default  |
 
-The injection push names the run and how to read it on the machine, never the injected text. Each
-push ends with the run's PRs, its cost and `Step in: claude --resume <id>`.
+Each push ends with the run's PRs, its cost and `Step in: claude --resume <id>`. Injection reports
+send no push; the daily retro reads them from `runs`.
 
-The close records the answer's decision, `needs_owner` and injection as asks, and a new
+The close records the answer's decision and `needs_owner` as asks, and a new
 decision sends one `<project>: decision needed` push ([engine asks](engine-asks.md#the-push)).
 
 The first time a run's cost passes $100 (the estimate while it runs, the final cost at its end),

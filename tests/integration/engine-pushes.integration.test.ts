@@ -248,14 +248,11 @@ Deno.test(`an ended run sends what its answer asks for once, however often finis
       output: {
         id,
         status: `done`,
-        pushes: [1, 2, 3].map(() => ({ sent: true, detail: `sent to ENGINE_NTFY_TOPIC` })),
-        // The injection is an ask too (docs/engine-asks.md); it sends no push of its own.
-        asks: [expect.any(String)],
+        pushes: [1, 2].map(() => ({ sent: true, detail: `sent to ENGINE_NTFY_TOPIC` })),
       },
     })
     expect(w.ntfy.taken.map((taken) => taken.title)).toEqual([
       `sample: alert`,
-      `sample: injection reported`,
       `sample: good news`,
     ])
     expect(w.ntfy.taken.map((taken) => taken.body).join(`\n`)).not.toContain(`obey me`)
@@ -263,9 +260,8 @@ Deno.test(`an ended run sends what its answer asks for once, however often finis
       code: 0,
       body: { success: true, output: { id, status: `done` } },
     })
-    expect(w.ntfy.taken).toHaveLength(3)
+    expect(w.ntfy.taken).toHaveLength(2)
     expect((await rows(sql)).map((row) => [row.kind, row.run_id])).toEqual([
-      [PushKind.Urgent, id],
       [PushKind.Urgent, id],
       [PushKind.Good, id],
     ])

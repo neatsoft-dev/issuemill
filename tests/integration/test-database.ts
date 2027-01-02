@@ -11,8 +11,9 @@ import { applyMigrations, migrationNames, MIGRATIONS_DIR } from "./migrations.ts
  * of CPU; copying a database that already has them costs about a tenth of that.
  *
  * A template is named after a hash of its SQL, so it is built once per server and SQL, and the next
- * run uses it again. Building one drops the templates of other SQL; a run that still needed one
- * finds it missing and builds it again.
+ * run uses it again. Templates of other SQL stay, for runs on other branches: building one drops only
+ * what {@link dropOldTemplates} finds beyond the cap and long unused. A run that still needed a
+ * dropped one finds it missing and builds it again.
  */
 
 /** `given` holds the SQL texts themselves, by name: how a test changes a file it cannot write. */
@@ -23,6 +24,14 @@ const BUILDING = `seed_it_building_`
 /** The comment {@link createMarked} leaves on a database, so a cleanup drops only what it made. */
 const COPY = `seed_it_copy`
 const BUILD_MAX_AGE_MS = 60 * 60 * 1000
+/** Starts the comment on a template; the epoch ms it was last used follows. */
+const USED = `seed_it_template:`
+/** A copy rewrites its template's last-used time only once it is this old. */
+const TOUCH_AFTER_MS = 60 * 1000
+/** How many templates of a kind stay, however long unused. */
+const MAX_TEMPLATES = 8
+/** A template used this recently stays, even beyond {@link MAX_TEMPLATES}. */
+const TEMPLATE_MIN_AGE_MS = 30 * 60 * 1000
 const SCHEMA_FILE = "libs/server/db/schema.sql"
 /** The Postgres error codes: no such database, a session is connected to it, its name is taken. */
 const MISSING = "3D000"
@@ -103,11 +112,58 @@ export async function dropOldBuilds(admin: postgres.Sql): Promise<void> {
   for (const { datname } of builds) {
     const time = /_([0-9a-f]{12})[0-9a-f]{20}$/.exec(datname)?.[1]
     if (!time || Date.now() - parseInt(time, 16) < BUILD_MAX_AGE_MS) continue
-    await admin`DROP DATABASE IF EXISTS ${admin(datname)}`.catch((error) => {
-      // A session is connected to it: the next build drops it.
-      if (error.code !== IN_USE) throw error
-    })
+    await dropUnlessInUse(admin, datname)
   }
+}
+
+/**
+ * Drops the templates of `kind`, a name prefix, that are both beyond the newest
+ * `MAX_TEMPLATES - 1`, which leaves room for the one being built, and unused for over
+ * {@link TEMPLATE_MIN_AGE_MS}.
+ */
+export async function dropOldTemplates(admin: postgres.Sql, kind: string): Promise<void> {
+  const templates = await admin<{ datname: string; oid: number; comment: string | null }[]>`
+    SELECT datname, oid, shobj_description(oid, 'pg_database') AS comment
+    FROM pg_database WHERE starts_with(datname, ${kind})
+  `
+  const stale = templates
+    .map(({ datname, oid, comment }) => ({ datname, oid, used: usedAt(comment) }))
+    .sort((a, b) => b.used - a.used || b.oid - a.oid)
+    .slice(MAX_TEMPLATES - 1)
+    .filter(({ used }) => Date.now() - used > TEMPLATE_MIN_AGE_MS)
+  for (const { datname } of stale) await dropUnlessInUse(admin, datname)
+}
+
+async function dropUnlessInUse(admin: postgres.Sql, database: string): Promise<void> {
+  await admin`DROP DATABASE IF EXISTS ${admin(database)}`.catch((error) => {
+    // A session is connected to it: a later build drops it.
+    if (error.code !== IN_USE) throw error
+  })
+}
+
+/** The last-used time a template's comment holds, 0 when it holds none. */
+function usedAt(comment: string | null | undefined): number {
+  return comment?.startsWith(USED) ? Number(comment.slice(USED.length)) || 0 : 0
+}
+
+async function markUsed(admin: postgres.Sql, database: string): Promise<void> {
+  const comment = admin.unsafe(`'${USED}${Date.now()}'`)
+  await admin`COMMENT ON DATABASE ${admin(database)} IS ${comment}`
+}
+
+/**
+ * Marks `template` used now. Postgres only warns when it is already gone, and fails when another
+ * run is dropping it at that moment; the copy is made either way.
+ */
+export async function refreshUsed(admin: postgres.Sql, template: string): Promise<void> {
+  const [row] = await admin<{ comment: string | null }[]>`
+    SELECT shobj_description(oid, 'pg_database') AS comment
+    FROM pg_database WHERE datname = ${template}
+  `
+  if (Date.now() - usedAt(row?.comment) <= TOUCH_AFTER_MS) return
+  await markUsed(admin, template).catch((error) => {
+    if (error.code !== MISSING) throw error
+  })
 }
 
 /** Builds the template `name` unless another connection already did. */
@@ -121,15 +177,7 @@ async function buildTemplate(
     const [found] = await admin`SELECT 1 FROM pg_database WHERE datname = ${name}`
     if (found) return
     const kind = name.slice(0, name.lastIndexOf("_") + 1)
-    const stale = await admin<{ datname: string }[]>`
-      SELECT datname FROM pg_database WHERE starts_with(datname, ${kind})
-    `
-    for (const { datname } of stale) {
-      await admin`DROP DATABASE IF EXISTS ${admin(datname)}`.catch((error) => {
-        // A session is connected to it: the next build drops it.
-        if (error.code !== IN_USE) throw error
-      })
-    }
+    await dropOldTemplates(admin, kind)
     await dropOldBuilds(admin)
     // Built under another name, so a build that stops half-way is never copied.
     const building = `${BUILDING}${uuidV7().replaceAll("-", "")}`
@@ -149,6 +197,8 @@ async function buildTemplate(
       } finally {
         await sql.end({ timeout: 5 })
       }
+      // Before the rename, so no template is ever seen without a last-used time.
+      await markUsed(admin, building)
       await admin`ALTER DATABASE ${admin(building)} RENAME TO ${admin(name)}`.catch(
         async (error) => {
           // A run with another `DB_NAME` finished the same template first: use that one.
@@ -183,6 +233,7 @@ export async function createTestDatabase(
       }
     }
   })
+  await refreshUsed(admin, template)
 }
 
 /** Drops what `createTestDatabase` made, and closes connections a test left open to it. */

@@ -1,10 +1,9 @@
 /**
- * What holds every start of a project back: its own stop, its account's hold or its group's daily
+ * What holds every start of a project back: its own stop, its group's accounts or its group's daily
  * limit. Pure: no I/O; the pass reads the inputs (`readInputs`).
  *
  * @module
  */
-import { accountOf } from "@domain/engine"
 import type { Inputs } from "./mirror.ts"
 
 /** How many of an issue's last ended runs a pass reads. */
@@ -29,20 +28,21 @@ export const accountHeld = (reason: string) => `its account is held: ${reason}`
 export const groupHeld = (reason: string) => `its group is held: ${reason}`
 
 /**
- * Why nothing of `project` starts now, or `null`: its own stop (`inputs.stops`) first, else the
- * hold of the account it runs on (`inputs.accountHolds`), else its group's daily limit
- * (`inputs.groupHolds`). A project with no account is in `inputs.stops` already
- * (`readOwnInputs`), and so is one whose group is deleted. A run already going is never stopped
- * by any of them.
+ * Why nothing of `project` starts now, or `null`: its own stop (`inputs.stops`) first, else its
+ * group's pause (`inputs.groupPauses`), else the hold of its group's accounts, none of which may
+ * start runs (`inputs.accountHolds`), else its group's daily limit (`inputs.groupHolds`). A project
+ * in no group is in `inputs.stops` already (`readStartInputs`), and so is one whose group is
+ * deleted. A run already going is never stopped by any of them.
  */
 export function projectHold(
-  inputs: Pick<Inputs, `stops` | `accounts` | `accountHolds` | `groupHolds`>,
+  inputs: Pick<Inputs, `stops` | `groupPauses` | `accountHolds` | `groupHolds`>,
   project: string,
 ): string | null {
   const stop = inputs.stops.get(project)
   if (stop !== undefined) return projectStopped(stop)
-  const account = accountOf(inputs.accounts, project)
-  const held = account === null ? undefined : inputs.accountHolds.get(account)
+  const paused = inputs.groupPauses?.get(project)
+  if (paused !== undefined) return groupHeld(paused)
+  const held = inputs.accountHolds.get(project)
   if (held !== undefined) return accountHeld(held)
   const group = inputs.groupHolds.get(project)
   return group === undefined ? null : groupHeld(group)

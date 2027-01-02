@@ -75,8 +75,9 @@ const rowsOf = (...items: QueueItem[]): Rows => ({
 /** What GitHub says of an issue when it is read: its body and "blocked by" links, or `null` to fail. */
 type Named = Record<string, { body?: string; links?: string[] } | null>
 
-/** The refs {@link released} read. */
+/** The refs {@link released} read, and the failures `releaseWaiting` recorded. */
 let reads: string[] = []
+let lastFailed: ReadonlyMap<string, string> = new Map()
 
 /** The lines of {@link releaseWaiting}, for a GitHub that answers `named` and the states of `known`. */
 async function released(
@@ -112,7 +113,7 @@ async function released(
       .flatMap((ref) => [ref.toLowerCase(), facts.canon(ref).toLowerCase()]),
   )
   const states = known.states && new Map([...known.states].filter(([ref]) => stored.has(ref)))
-  const done = await releaseWaiting(
+  const out = await releaseWaiting(
     github,
     rows,
     {
@@ -122,7 +123,8 @@ async function released(
     },
     repeats,
   )
-  return done.lines
+  lastFailed = out.facts.blockers.failed
+  return out.lines
 }
 
 Deno.test(`a blocker holds for as long as something moves it`, () => {
@@ -903,12 +905,7 @@ Deno.test(`in any mix, the check before a start agrees with every row released a
       })
     // Those the release read: one it did not need to read still waits for what its row names. In
     // another repository only a claim is read.
-    const failed = new Map<string, string>()
-    for (const { row: { issue }, waitsOn } of asked) {
-      if (!reads.includes(issue) || !focus.has(repoOf(issue).toLowerCase())) continue
-      if (named[issue] === null) failed.set(issue, `gh could not read it`)
-      else if (next(issue, waitsOn)) failed.set(issue, `what newly blocks it holds it`)
-    }
+    const failed = lastFailed
     for (const { row, waitsOn } of asked) {
       if (!focus.has(repoOf(row.issue).toLowerCase())) continue
       const waits = row.status === QueueStatus.Waiting
@@ -981,4 +978,254 @@ Deno.test(`a start waits for a blocker that moves or that the next pass queues, 
   expect(await starts([THREE])).toEqual({ unread: THREE })
   fake.failing.add(TWO)
   expect(await starts([TWO])).toEqual({ unread: TWO })
+})
+
+const OWNER_REPLACED = (body: string) => [{ author: { login: `acme` }, body }]
+
+/** Runs `releaseWaiting` or `holdsStart` against a fake GitHub with comments and states. */
+function replacedGh(
+  states: Record<string, ReturnType<typeof open> | ReturnType<typeof pull>>,
+  views: Record<
+    string,
+    {
+      body?: string
+      comments?: { author: { login: string } | null; body: string }[]
+      links?: string[]
+    } | null
+  >,
+  fake = fakeGh(),
+) {
+  const viewed: string[] = []
+  const github: GitHub = {
+    ...ghCli(fake.exec),
+    viewIssue: (ref) => {
+      viewed.push(ref)
+      const entry = views[ref]
+      if (entry === null) return Promise.reject(new Error(`HTTP 502`))
+      const base = fake.views.get(ref) ??
+        fake.view(issue(Number(ref.split(`#`)[1])), ref.split(`#`)[0])
+      return Promise.resolve({
+        ...base,
+        body: entry?.body ?? base.body,
+        comments: entry?.comments ?? [],
+      })
+    },
+    openBlockedBy: (ref) => Promise.resolve(views[ref]?.links ?? []),
+    parent: () => Promise.resolve(null),
+    blockerStates: (refs) =>
+      Promise.resolve(
+        new Map(refs.flatMap((ref) => {
+          const state = states[ref.toLowerCase()]
+          return state ? [[ref.toLowerCase(), state] as const] : []
+        })),
+      ),
+  }
+  return { github, viewed }
+}
+
+const waitFacts = (facts: Moving, known: Blockers): WaitFacts => ({
+  moving: facts,
+  blockers: known,
+  workers: () => Promise.resolve(known.workers),
+})
+
+type WaitFacts = Parameters<typeof releaseWaiting>[2]
+
+Deno.test(`releaseWaiting rewrites a closed blocker replaced by an open moving issue and keeps waiting`, async () => {
+  const row = waiting(ONE, TWO)
+  const rows = rowsOf(row, item(THREE))
+  const { github } = replacedGh(
+    { [TWO]: CLOSED, [THREE]: open() },
+    { [TWO]: { comments: OWNER_REPLACED(`Superseded by ${THREE}`) } },
+  )
+  await releaseWaiting(
+    github,
+    rows,
+    waitFacts(moving([...rows.items.values()]), blockers({ [TWO]: CLOSED })),
+  )
+  expect(row.status).toBe(QueueStatus.Waiting)
+  expect(row.waitsOn).toEqual([THREE])
+  expect(rows.changed.has(ONE)).toBe(true)
+})
+
+Deno.test(`releaseWaiting holds via failed when a closed blocker is replaced by an open issue queued next pass`, async () => {
+  const fake = fakeGh()
+  fake.views.set(THREE, fake.view(issue(3), `acme/shop`))
+  const row = waiting(ONE, TWO)
+  const rows = rowsOf(row)
+  const { github } = replacedGh(
+    { [TWO]: CLOSED, [THREE]: open() },
+    { [TWO]: { comments: OWNER_REPLACED(`Replaced by ${THREE}`) } },
+    fake,
+  )
+  const done = await releaseWaiting(
+    github,
+    rows,
+    waitFacts(moving([row]), blockers({ [TWO]: CLOSED })),
+  )
+  expect(row.status).toBe(QueueStatus.Waiting)
+  expect(row.waitsOn).toEqual([THREE])
+  expect(done.facts.blockers.failed.get(ONE)).toBe(`the next pass queues ${THREE}`)
+})
+
+Deno.test(`releaseWaiting releases when a closed blocker is replaced by an unmoved open issue`, async () => {
+  const row = waiting(ONE, TWO)
+  const rows = rowsOf(row)
+  const { github } = replacedGh(
+    { [TWO]: CLOSED, [THREE]: open(`manual`), [`other/lib#4`]: open() },
+    { [TWO]: { comments: OWNER_REPLACED(`Moved to other/lib#4`) } },
+  )
+  const done = await releaseWaiting(
+    github,
+    rows,
+    waitFacts(moving([row]), blockers({ [TWO]: CLOSED })),
+  )
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(rows.changed.has(ONE)).toBe(true)
+  expect(done.lines.some((line) => line.includes(`queued ${ONE} again`))).toBe(true)
+})
+
+Deno.test(`releaseWaiting follows a replacement chain to an open moving issue`, async () => {
+  const four = `acme/shop#4`
+  const row = waiting(ONE, TWO)
+  const rows = rowsOf(row, item(four))
+  const { github } = replacedGh(
+    { [TWO]: CLOSED, [THREE]: CLOSED, [four]: open() },
+    {
+      [TWO]: { comments: OWNER_REPLACED(`Superseded by ${THREE}`) },
+      [THREE]: { comments: OWNER_REPLACED(`Replaced by ${four}`) },
+    },
+  )
+  await releaseWaiting(
+    github,
+    rows,
+    waitFacts(moving([...rows.items.values()]), blockers({ [TWO]: CLOSED })),
+  )
+  expect(row.status).toBe(QueueStatus.Waiting)
+  expect(row.waitsOn).toEqual([four])
+})
+
+Deno.test(`releaseWaiting releases when a replacement chain ends at a normal closed issue`, async () => {
+  const row = waiting(ONE, TWO)
+  const rows = rowsOf(row)
+  const { github } = replacedGh(
+    { [TWO]: CLOSED, [THREE]: CLOSED },
+    {
+      [TWO]: { comments: OWNER_REPLACED(`Superseded by ${THREE}`) },
+      [THREE]: { comments: [] },
+    },
+  )
+  await releaseWaiting(github, rows, waitFacts(moving([row]), blockers({ [TWO]: CLOSED })))
+  expect(row.status).toBe(QueueStatus.Queued)
+})
+
+Deno.test(`releaseWaiting stops on replacement cycles and self-references and releases`, async () => {
+  const row = waiting(ONE, TWO)
+  const rows = rowsOf(row)
+  const cycle = replacedGh(
+    { [TWO]: CLOSED, [THREE]: CLOSED },
+    {
+      [TWO]: { comments: OWNER_REPLACED(`Superseded by ${THREE}`) },
+      [THREE]: { comments: OWNER_REPLACED(`Superseded by ${TWO}`) },
+    },
+  )
+  await releaseWaiting(cycle.github, rows, waitFacts(moving([row]), blockers({ [TWO]: CLOSED })))
+  expect(row.status).toBe(QueueStatus.Queued)
+
+  const selfRow = waiting(ONE, TWO)
+  const selfRows = rowsOf(selfRow)
+  const self = replacedGh(
+    { [TWO]: CLOSED },
+    { [TWO]: { comments: OWNER_REPLACED(`Superseded by ${ONE}`) } },
+  )
+  await releaseWaiting(
+    self.github,
+    selfRows,
+    waitFacts(moving([selfRow]), blockers({ [TWO]: CLOSED })),
+  )
+  expect(selfRow.status).toBe(QueueStatus.Queued)
+})
+
+Deno.test(`releaseWaiting does not inspect closed pull request blockers with viewIssue`, async () => {
+  const closedPull = { open: false, title: `t`, updatedAt: NOW.toISOString() }
+  const row = waiting(ONE, PULL)
+  const rows = rowsOf(row)
+  const { github, viewed } = replacedGh({ [PULL]: closedPull }, {})
+  await releaseWaiting(github, rows, waitFacts(moving([row]), blockers({ [PULL]: closedPull })))
+  expect(row.status).toBe(QueueStatus.Queued)
+  expect(viewed).not.toContain(PULL)
+})
+
+Deno.test(`releaseWaiting fails closed when viewIssue fails on a closed blocker`, async () => {
+  const row = waiting(ONE, TWO)
+  const rows = rowsOf(row)
+  const { github } = replacedGh({ [TWO]: CLOSED }, { [TWO]: null })
+  const done = await releaseWaiting(
+    github,
+    rows,
+    waitFacts(moving([row]), blockers({ [TWO]: CLOSED })),
+  )
+  expect(row.status).toBe(QueueStatus.Waiting)
+  expect(done.facts.blockers.failed.get(ONE)).toBe(`gh could not read ${TWO}`)
+})
+
+Deno.test(`releaseWaiting caches viewIssue replacement lookups for a shared closed blocker`, async () => {
+  const four = `acme/shop#4`
+  const first = waiting(ONE, TWO)
+  const second = waiting(THREE, TWO)
+  const rows = rowsOf(first, second, item(four))
+  const { github, viewed } = replacedGh(
+    { [TWO]: CLOSED, [four]: open() },
+    { [TWO]: { comments: OWNER_REPLACED(`Superseded by ${four}`) } },
+  )
+  await releaseWaiting(
+    github,
+    rows,
+    waitFacts(moving([...rows.items.values()]), blockers({ [TWO]: CLOSED })),
+  )
+  expect(viewed.filter((ref) => ref === TWO)).toEqual([TWO])
+  expect(first.waitsOn).toEqual([four])
+  expect(second.waitsOn).toEqual([four])
+})
+
+Deno.test(`releaseWaiting follows a newly discovered closed-as-replaced blocker from readNamed`, async () => {
+  const four = `acme/shop#4`
+  const row = waiting(ONE)
+  const rows = rowsOf(row, item(four))
+  const { github } = replacedGh(
+    { [TWO]: CLOSED, [four]: open() },
+    {
+      [ONE]: { body: `Blocked by ${TWO}` },
+      [TWO]: { comments: OWNER_REPLACED(`Superseded by ${four}`) },
+    },
+  )
+  await releaseWaiting(github, rows, waitFacts(moving([...rows.items.values()]), blockers({})))
+  expect(row.status).toBe(QueueStatus.Waiting)
+  expect(row.waitsOn).toEqual([four])
+})
+
+Deno.test(`holdsStart returns the replacement ref when a closed blocker is replaced by an open moving issue`, async () => {
+  const { github } = replacedGh(
+    { [TWO]: CLOSED, [THREE]: open() },
+    { [TWO]: { comments: OWNER_REPLACED(`Superseded by ${THREE}`) } },
+  )
+  const result = await holdsStart(
+    github,
+    ONE,
+    [TWO],
+    waitFacts(moving([item(ONE), item(THREE)]), blockers({})),
+  )
+  expect(result).toEqual({ held: [THREE] })
+})
+
+Deno.test(`holdsStart returns unread when viewIssue fails on a closed blocker`, async () => {
+  const { github } = replacedGh({ [TWO]: CLOSED }, { [TWO]: null })
+  const result = await holdsStart(github, ONE, [TWO], waitFacts(moving([item(ONE)]), blockers({})))
+  expect(result).toEqual({ unread: TWO })
+})
+
+Deno.test(`holdsStart returns empty held when a closed blocker is not replaced`, async () => {
+  const { github } = replacedGh({ [TWO]: CLOSED }, { [TWO]: { comments: [] } })
+  const result = await holdsStart(github, ONE, [TWO], waitFacts(moving([item(ONE)]), blockers({})))
+  expect(result).toEqual({ held: [] })
 })

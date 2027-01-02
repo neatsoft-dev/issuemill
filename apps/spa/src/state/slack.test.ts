@@ -190,11 +190,13 @@ describe(`the profile's Slack store`, () => {
     await store.load()
     const saving = store.pick(ID, `C2`)
     await store.pick(ID, `C3`)
+    const before = first(store).generation
     await store.disconnect(ID)
     save.resolve({ ok: false })
     await saving
     expect(sent).toEqual([`C2`])
     expect(deletes).toBe(1)
+    expect(first(store).generation).not.toBe(before)
     expect(first(store)).toMatchObject({
       teamName: `New`,
       channelId: null,

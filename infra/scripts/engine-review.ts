@@ -18,6 +18,7 @@ import { runtimeFileSystem } from "@spy4x/platform/server/runtime-fs"
 import {
   deployMarkerPath,
   deployRefusalAt,
+  ghCli,
   oldEngineState,
 } from "../../libs/server/engine-queue/+lib.ts"
 import {
@@ -37,10 +38,10 @@ import {
   type SignInReading,
   start,
 } from "../../libs/server/engine-runs/+lib.ts"
-import { createHostSql, HOST_LOCK_POOL_MAX } from "../../apps/api/services/db-direct.ts"
+import { createHostSql, HOST_LOCK_POOL_MAX } from "../../libs/server/db/host-sql.ts"
 import { hostEngineDeps } from "./engine-run.ts"
 import { RUNS_DIR } from "../../libs/domain/engine/machine-names.ts"
-import { claudeCommand, noSignIn } from "../../libs/domain/engine/account.ts"
+import { claudeCommand, DEFAULT_ACCOUNT, noSignIn } from "../../libs/domain/engine/account.ts"
 import { Provider, runPlacement } from "../../libs/domain/engine/provider.ts"
 import { RunMode } from "../../libs/domain/engine/run-mode.ts"
 import {
@@ -57,7 +58,7 @@ export const PERMISSIONS = [
   `-N=$DB_HOST:$DB_PORT$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts)`,
   `-R`,
   `-W=$HOME/${RUNS_DIR}`,
-  `--allow-run=systemctl,systemd-run,deno,claude,claude-as,gitleaks`,
+  `--allow-run=systemctl,systemd-run,deno,gh,claude,claude-as,gitleaks`,
 ] as const
 
 /** How long the read of the old engine's state may take. */
@@ -99,14 +100,13 @@ export async function dryRunEnv(
   const refused = (account: string | null, cause: string) => ({
     refused: `the dry run cannot sign in${account === null ? `` : ` as ${account}`}: ${cause}`,
   })
-  if (run.problem !== null) return refused(run.account, run.problem)
-  const placement = runPlacement(
-    RunMode.Read,
-    run.account,
-    await deps.provider(run.account),
-    run.pool,
-  )
-  if (!placement) return refused(run.account, `no eligible Claude account in its group`)
+  if (run.problem !== null) return refused(null, run.problem)
+  // A project's pool names the account; outside a project the run's own is the one.
+  const own = run.account ?? DEFAULT_ACCOUNT
+  const placement = runPlacement(RunMode.Read, own, await deps.provider(own), run.pool)
+  if (!placement) {
+    return refused(run.account, run.pool?.reason ?? `no eligible Claude account in its group`)
+  }
   const { account } = placement
   const reading = await deps.signIn(account)
   if (reading.signIn === null) return refused(account, noSignIn(account, reading.cause))
@@ -130,8 +130,7 @@ export async function askSignedIn(
   timeoutMs: number,
 ): Promise<{ code: number; text: string }> {
   const ready = await dryRunEnv({
-    runAccount: (dir) =>
-      readRunAccount(sql, runProject(null, dir), { mode: RunMode.Read, now: new Date() }),
+    runAccount: (dir) => readRunAccount(sql, runProject(null, dir), { now: new Date() }),
     signIn: (account) => signIn(Provider.Claude, account),
     provider: (account) => readAccountProvider(sql, account),
     get: (name) => processEnv.get(name),
@@ -189,7 +188,8 @@ export async function main(args: string[]): Promise<number> {
     return 1
   }
   try {
-    const engine = hostEngineDeps(sql, processEnv)
+    let engine: ReturnType<typeof hostEngineDeps> | null = null
+    const getEngine = () => (engine ??= hostEngineDeps(sql, processEnv))
     const now = () => new Date()
     const outcome = await reviewCli(args, {
       oldEngineState: () =>
@@ -211,17 +211,23 @@ export async function main(args: string[]): Promise<number> {
       exists: (path) => runtimeFileSystem.exists(path),
       signals: (cwd, out) =>
         answer([`deno`, `task`, `signals`, `--days`, `1`, `--out`, out], cwd, SIGNALS_TIMEOUT_MS),
-      start: (input) => start(engine, input),
-      push: (push) => engine.push(push, null),
+      ensureLabels: (repo, labels) =>
+        ghCli((argv, { signal }) => runCommand(argv, { signal })).ensureLabels(repo, labels),
+      start: (input) => start(getEngine(), input),
+      push: (push) => getEngine().push(push, null),
       ask: (argv, brief, cwd) =>
-        askSignedIn(sql, engine.signIn, argv, brief, cwd, REVIEW_DEADLINE_SEC * 1000),
+        askSignedIn(sql, getEngine().signIn, argv, brief, cwd, REVIEW_DEADLINE_SEC * 1000),
       now,
       home,
     })
     console.log(outcome.text)
     return outcome.code
   } catch (error) {
-    console.log(`the review could not run: ${(error as Error).message}`)
+    console.log(
+      args.includes(`--check-briefs`)
+        ? `review: could not check briefs`
+        : `the review could not run: ${(error as Error).message}`,
+    )
     return 1
   } finally {
     await sql.end({ timeout: 5 })

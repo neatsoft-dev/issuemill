@@ -86,6 +86,7 @@ export async function securityHeadersMiddleware(config: MpaConfig) {
     } catch (error) {
       response = errorResponse(error)
     }
+    console.log(`website status=${response.status}`)
     const image = response.headers.get(`content-type`)?.toLowerCase().startsWith(`image/`)
     return withSecurityHeaders(
       response,

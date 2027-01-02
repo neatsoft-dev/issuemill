@@ -25,7 +25,9 @@ A run can end while its item stays claimed, because `finish` failed or was kille
 moved. Its other unfinished work is its [closing steps](engine-runs.md#closing-steps). Each
 dispatcher pass, also while paused, settles such a run from its stored answer before the
 tick (`settle-ended.ts`), once it ended 870 seconds (`STOP_TIMEOUT_SEC`) ago; until then its claim
-does not expire. A failed try is an `Error` event `the ended run's item was not settled: …` on the
+does not expire. The dispatcher checks lease expiry at the time it began collecting ended runs.
+If the timeout passes during collection, the next pass can still settle the run first.
+A failed try is an `Error` event `the ended run's item was not settled: …` on the
 run. The claim still expires when its lease passes, and after 20 failed tries the run is not tried
 again. A failed start and an expired lease both keep the item's `run_id`, so a lead's
 `in-progress` label still on the issue stays this item's own claim and the next pass does not drop
@@ -159,8 +161,8 @@ and a [pin bump](queue-waits.md#pin-bump),
 which `deno` refreshes the lock for and `timeout` bounds. Beyond Postgres its own code reads only
 the account tokens file, the lead brief, the runs folder `~/.local/state/issuemill/runs` (a
 dead run's event log) and the pins folder `~/.local/state/issuemill/pins`, writes only those
-two folders, and reaches only Postgres, the ntfy server, `jsr.io`, the host of
-`ENGINE_WOODPECKER_URL` and, with a valid `SLACK_TOKEN_KEY`, `slack.com:443`
+two folders, and reaches only Postgres, the ntfy server, `jsr.io`, `api.github.com:443`, the host
+of `ENGINE_WOODPECKER_URL` and, with a valid `SLACK_TOKEN_KEY`, `slack.com:443`
 (`engine-net-hosts.ts`). The commands it runs are not held
 to that. `cat` reads the CPU pressure file. `ENGINE_RUNS_DIR` does not
 widen that grant, so a dispatcher with another

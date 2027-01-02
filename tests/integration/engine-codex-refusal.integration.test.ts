@@ -95,10 +95,11 @@ for (const refill of [`weekly-only`, `both windows`]) {
   Deno.test(`a refused session cannot restore a hold lifted after an early refill (${refill})`, async () => {
     await withSchema(async (sql) => {
       const files = refused(own(`one`))
+      await account(sql, `one`)
       await record(sql, files)
       const [{ createdAt }] = await sql<{ createdAt: Date }[]>`
         SELECT created_at AS "createdAt" FROM engine_account_holds WHERE account = 'one'`
-      const hold = { account: `one`, until: RESET, runId: RUN_ID, createdAt }
+      const hold = { account: `one`, subscription: `one`, until: RESET, runId: RUN_ID, createdAt }
       await sql`
         INSERT INTO engine_usage (account, session, weekly, session_resets_at, read_at)
         VALUES ('one', 100, 100, ${RESET}, ${at(-10)})`
@@ -433,13 +434,15 @@ Deno.test(`a hold the database refuses to write refuses no call and stops no lea
   })
 })
 
-/** Starts a run over the session `files` and answers its brief. */
+/** Starts a run on `personal`, the first by weight, over the session `files`; answers its brief. */
 async function started(
   sql: postgres.Sql,
   files: Record<string, string>,
   input: Partial<StartInput> = {},
   over: Partial<EngineDeps> = {},
 ) {
+  await account(sql, `personal`, Provider.Claude)
+  await sql`UPDATE account_groups SET weight = 10 WHERE account = 'personal'`
   const host = accountHost(files)
   const runFiles: FakeFiles = fakeFiles()
   const deps = fakeEngineDeps(sql, {

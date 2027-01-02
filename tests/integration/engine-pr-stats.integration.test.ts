@@ -279,6 +279,36 @@ Deno.test("open PRs checked under an hour ago make no gh call, then 50 are read 
   })
 })
 
+Deno.test("PR stats and main CI accept repository prefixes only in safe owner/name paths", async () => {
+  await withSchema(async (sql) => {
+    const valid = [`o/tools`, `o/.github`, `o/-tools`]
+    const invalid = [
+      `/tools`,
+      `o/`,
+      `o/r/x`,
+      `o/.`,
+      `o/..`,
+      `o/r?`,
+      `o/r x`,
+      `--web/x`,
+      `.owner/x`,
+      `o!/x`,
+    ]
+    for (const [i, repo] of [...valid, ...invalid].entries()) {
+      await linkPr(sql, repo, 1, i)
+      await mergedRow(sql, 2, at(i), { repo, merge_commit: SHA })
+    }
+    const calls: string[] = []
+    const fake = gh({}, calls)
+    await refresh(sql, fake, 30)
+    await ciRefresh(sql, fake)
+    expect(calls).toEqual([
+      ...valid.map((repo) => `${repo}#1`),
+      ...valid.map((repo) => `${repo}@${SHA}`),
+    ])
+  })
+})
+
 Deno.test("a repository name that could pass as a gh flag, or a number that is no PR, never reaches gh", async () => {
   await withSchema(async (sql) => {
     await linkPr(sql, `--web/x`, 1, 1)
@@ -584,7 +614,8 @@ Deno.test("a canceled pipeline counts as canceled, not red", async () => {
       ),
     })
     expect(await ciRefresh(sql, fake)).toEqual({ stored: 2, changed: 2 })
-    expect(await ciStates(sql)).toEqual([`canceled`, `error`])
+    // The errored status was canceled, leaving the real failure as the worst state.
+    expect(await ciStates(sql)).toEqual([`canceled`, `failure`])
   })
 })
 
@@ -786,5 +817,124 @@ Deno.test("untrusted repository text from a run reaches no gh call and stops no 
     const calls: string[] = []
     await refresh(sql, gh({ "o/r#3": OPEN }, calls), 10)
     expect(calls).toEqual([`o/r#3`])
+  })
+})
+
+/** One GraphQL `statusCheckRollup` page response. */
+const rollupPage = (
+  state: string | null,
+  nodes: Record<string, unknown>[],
+  hasNextPage = false,
+  endCursor: string | null = null,
+) => ({
+  data: {
+    repository: {
+      object: {
+        statusCheckRollup: {
+          state,
+          contexts: { pageInfo: { hasNextPage, endCursor }, nodes },
+        },
+      },
+    },
+  },
+})
+
+const checkNode = (
+  status: string,
+  conclusion: string | null,
+  event: string | null = `push`,
+  name = `ci`,
+) => ({
+  __typename: `CheckRun`,
+  name,
+  status,
+  conclusion,
+  checkSuite: { workflowRun: event === null ? null : { event } },
+})
+
+const statusNode = (state: string, description: string | null, context: string) => ({
+  __typename: `StatusContext`,
+  context,
+  state,
+  description,
+})
+
+Deno.test("Actions push failures, canceled, skipped, scheduled and mixed checks map to main_ci", async () => {
+  await withSchema(async (sql) => {
+    for (const n of [1, 2, 3, 4, 5, 6]) await mergedRow(sql, n, at(0))
+    const fake = gh({
+      // Actions push failure alone -> failure.
+      [`o/r@${sha(`1`)}`]: rollupPage(`FAILURE`, [checkNode(`COMPLETED`, `FAILURE`, `push`)]),
+      // Actions push canceled -> canceled.
+      [`o/r@${sha(`2`)}`]: rollupPage(`FAILURE`, [
+        checkNode(`COMPLETED`, `CANCELLED`, `push`),
+        checkNode(`COMPLETED`, `SUCCESS`, `push`),
+      ]),
+      // Actions push all skipped -> canceled.
+      [`o/r@${sha(`3`)}`]: rollupPage(`SUCCESS`, [checkNode(`COMPLETED`, `SKIPPED`, `push`)]),
+      // Actions push success + skipped -> success.
+      [`o/r@${sha(`4`)}`]: rollupPage(`SUCCESS`, [
+        checkNode(`COMPLETED`, `SUCCESS`, `push`),
+        checkNode(`COMPLETED`, `SKIPPED`, `push`),
+      ]),
+      // Actions scheduled failure beside green push -> success.
+      [`o/r@${sha(`5`)}`]: rollupPage(`FAILURE`, [
+        checkNode(`COMPLETED`, `FAILURE`, `schedule`),
+        checkNode(`COMPLETED`, `SUCCESS`, `push`),
+      ]),
+      // Mixed Woodpecker canceled status + Actions push failure -> failure.
+      [`o/r@${sha(`6`)}`]: rollupPage(`FAILURE`, [
+        statusNode(`FAILURE`, `Pipeline was canceled`, `ci/woodpecker/push/ci`),
+        checkNode(`COMPLETED`, `FAILURE`, `push`),
+      ]),
+    })
+    expect(await ciRefresh(sql, fake)).toEqual({ stored: 6, changed: 6 })
+    expect(await ciStates(sql)).toEqual([
+      `failure`,
+      `canceled`,
+      `canceled`,
+      `success`,
+      `success`,
+      `failure`,
+    ])
+  })
+})
+
+Deno.test("main CI paginates statusCheckRollup contexts and stops on missing cursor, >10 pages, or null object", async () => {
+  await withSchema(async (sql) => {
+    for (const n of [1, 2, 3, 4]) await mergedRow(sql, n, at(0))
+    const answers: Record<string, GhAnswer> = {
+      // 2 pages: page 1 has 100 green checks, page 2 has 1 failure -> failure.
+      [`o/r@${sha(`1`)}`]: rollupPage(
+        `SUCCESS`,
+        Array.from({ length: 100 }, (_, i) => checkNode(`COMPLETED`, `SUCCESS`, `push`, `j${i}`)),
+        true,
+        `c1`,
+      ),
+      [`o/r@${sha(`1`)}#c1`]: rollupPage(`SUCCESS`, [checkNode(`COMPLETED`, `FAILURE`, `push`)]),
+      // hasNextPage without endCursor -> unread.
+      [`o/r@${sha(`2`)}`]: rollupPage(`SUCCESS`, [checkNode(`COMPLETED`, `SUCCESS`, `push`)], true),
+      // More than 10 pages -> unread.
+      [`o/r@${sha(`3`)}`]: rollupPage(
+        `SUCCESS`,
+        [checkNode(`COMPLETED`, `SUCCESS`, `push`)],
+        true,
+        `p1`,
+      ),
+      // Missing commit object -> unread.
+      [`o/r@${sha(`4`)}`]: { data: { repository: { object: null } } },
+    }
+    for (let i = 1; i <= 10; i++) {
+      answers[`o/r@${sha(`3`)}#p${i}`] = rollupPage(
+        `SUCCESS`,
+        [checkNode(`COMPLETED`, `SUCCESS`, `push`)],
+        true,
+        `p${i + 1}`,
+      )
+    }
+    const calls: string[] = []
+    expect(await ciRefresh(sql, gh(answers, calls))).toEqual({ stored: 1, changed: 1 })
+    expect(await ciStates(sql)).toEqual([`failure`, null, null, null])
+    expect(calls.filter((c) => c.startsWith(`o/r@${sha(`3`)}`))).toHaveLength(10)
   })
 })

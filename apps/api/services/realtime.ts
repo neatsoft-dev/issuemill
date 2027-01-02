@@ -221,6 +221,9 @@ const ENGINE_ERROR_CODES: Record<
   LOAD_LIMITS_CHANGED: "conflict",
   PRIORITIES_INVALID: "bad_request",
   PRIORITIES_CHANGED: "conflict",
+  WEEKLY_IDEA_INVALID: "bad_request",
+  WEEKLY_IDEA_NOT_FOUND: "not_found",
+  WEEKLY_IDEA_ANSWERED: "conflict",
 }
 
 /** The REST routes' names for the idempotency refusals, so both transports give one reason. */
@@ -265,6 +268,7 @@ const NOTE_ERROR_CODES: Record<
   ROLE_INSUFFICIENT: "forbidden",
   SAME_GROUP: "bad_request",
   SEARCH_RATE_LIMITED: "rate_limited",
+  SEARCH_TOO_SLOW: "bad_request",
   VERSION_CONFLICT: "conflict",
 }
 

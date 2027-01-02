@@ -200,6 +200,26 @@ const pushesAndCreates = (w: World) => [
   w.calls.filter((argv) => argv[2] === `create`).length,
 ]
 
+for (
+  const reason of [`manual merge required`, `no such project`, `could not verify merge permission`]
+) {
+  Deno.test(`the retro closes one PR and stops when Issuemill reports ${reason}`, async () => {
+    const refusal = `gh: Issuemill ${reason}`
+    const w = world((argv) => argv[2] === `merge` ? refusal : null)
+    expect(await main([`row`], w.deps)).toEqual({
+      code: 1,
+      text: `not logged: gh pr merge failed: ${refusal}`,
+    })
+    expect(w.calls.filter(([cmd]) => cmd === `gh`).map((argv) => argv[2])).toEqual([
+      `create`,
+      `merge`,
+      `close`,
+      `view`,
+    ])
+    expect(w.removed).toHaveLength(1)
+  })
+}
+
 Deno.test(`a merge that lands and then times out is logged, once`, async () => {
   const w = world(() => null, undefined, `MERGED`)
   const { exec } = w.deps

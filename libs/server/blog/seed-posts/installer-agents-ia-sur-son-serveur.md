@@ -177,7 +177,7 @@ a tourné jusqu’ici.
 
 Vous pouvez aussi faire chaque étape vous-même. {product} est gratuit et open source sous licence
 AGPL-3.0 (vous pouvez l’utiliser et le modifier, et les modifications que vous partagez restent
-ouvertes), avec toutes ses fonctions, dès l’ouverture du code source. Si vous préférez que je
+ouvertes), avec toutes ses fonctions. Si vous préférez que je
 continue à le faire tourner après la première semaine, c’est le service managé, et
 [son fonctionnement semaine par semaine](/fr/blog/developpement-agents-ia-service-manage) a son
 propre article. Si vous voulez l’installation, [parlez-moi de vos dépôts](/fr/contact).

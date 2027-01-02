@@ -3,9 +3,20 @@ ARG DENO_VERSION=2.9.7
 ARG BASE_IMAGE=localhost/app/deno-base:${DENO_VERSION}
 FROM ${BASE_IMAGE}
 
-# Copy application code with proper ownership
+# Only what this image loads: the API, the worker, migrations, the demo seed and the operator
+# commands. A new input needs a COPY line here (tests/affected-graph.test.ts).
 USER root
-COPY --chown=1000:1000 . .
+COPY --chown=1000:1000 libs/domain libs/domain
+COPY --chown=1000:1000 libs/platform libs/platform
+COPY --chown=1000:1000 libs/ui libs/ui
+COPY --chown=1000:1000 libs/server libs/server
+COPY --chown=1000:1000 i18n i18n
+COPY --chown=1000:1000 infra/scripts/db-migrate.ts infra/scripts/db-migrate.ts
+COPY --chown=1000:1000 infra/scripts/migration-run.ts infra/scripts/migration-run.ts
+COPY --chown=1000:1000 infra/scripts/seed-data.ts infra/scripts/seed-data.ts
+COPY --chown=1000:1000 apps/healthcheck.ts apps/healthcheck.ts
+COPY --chown=1000:1000 apps/worker apps/worker
+COPY --chown=1000:1000 apps/api apps/api
 USER 1000:1000
 
 # The release pipeline names the tag and the commit it builds from; the operator area's System page

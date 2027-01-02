@@ -9,15 +9,25 @@ import {
   type FailedCheck,
   failingTestsOf,
   FIX_LABELS,
+  fixBody,
   type LiveRedDeps,
   liveRedMains,
+  MAIN_RESTART_DEADLINE_MS,
   namingIssue,
   namingPull,
   readMain,
   type RedStore,
   stillFailing,
 } from "./live-red-main.ts"
-import { canceled, deciding, MergeAct, type MergeCandidate, verdict } from "./merge-green.ts"
+import {
+  canceled,
+  type CheckRule,
+  deciding,
+  MergeAct,
+  type MergeCandidate,
+  RedAct,
+  verdict,
+} from "./merge-green.ts"
 import type { RedMain } from "./red-main.ts"
 import { fakeCi as emptyCi, fakeRedHeads } from "./testing/fake-ci.ts"
 import { type FakeGh, fakeGh } from "./testing/fake-gh.ts"
@@ -92,9 +102,10 @@ function memoryStore(
 interface Setup {
   fake: FakeGh
   store: ReturnType<typeof memoryStore>
+  heads: ReturnType<typeof fakeRedHeads>
   pushes: Push[]
   log: string[]
-  pass(): Promise<void>
+  pass(at?: number): Promise<void>
 }
 
 /** A pass over {@link REPO} with `main`'s commits and the store's `rows`. */
@@ -108,6 +119,8 @@ function setup(
     github?: Partial<LiveRedDeps[`github`]>
     ended?: string[]
     failed?: FailedCheck[]
+    checkRules?: Map<string, CheckRule>
+    heads?: ReturnType<typeof fakeRedHeads>
   } = {},
 ): Setup {
   const fake = fakeGh()
@@ -117,19 +130,21 @@ function setup(
   if (over.failed) store.failed.set(REPO, over.failed)
   const pushes: Push[] = []
   const log: string[] = []
-  const heads = fakeRedHeads()
+  const heads = over.heads ?? fakeRedHeads(() => new Date(over.now ?? NOW))
   return {
     fake,
     store,
+    heads,
     pushes,
     log,
-    pass: () => {
+    pass: (at?: number) => {
       const deps: LiveRedDeps & { push(push: Push): Promise<unknown> } = {
         github: { ...ghCli(fake.exec), ...over.github },
         store,
         ci: over.ci ?? null,
         redHeads: heads,
-        now: () => over.now ?? NOW,
+        checkRules: () => Promise.resolve(over.checkRules ?? new Map()),
+        now: () => at ?? over.now ?? NOW,
         // A dependency the step no longer has: a pass that still reached for it would record it.
         push(push: Push) {
           pushes.push(push)
@@ -561,11 +576,12 @@ Deno.test(`a repository missing p1-critical gets the label created and its fix i
   s.fake.missingLabels.add(`p1-critical`)
   await s.pass()
   expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
-  expect(s.fake.calls.filter(([, a, b]) => a === `label` && b === `create`).length).toBe(2)
+  expect(s.fake.calls.filter(([, a, b]) => a === `label` && b === `create`).length).toBe(3)
   expect(s.fake.missingLabels.has(`p1-critical`)).toBe(false)
   expect(s.fake.issues.get(REPO)?.find((i) => i.number === 1)?.labels).toEqual([
     { name: `bug` },
     { name: `p1-critical` },
+    { name: `origin-agent` },
   ])
 })
 
@@ -840,6 +856,7 @@ function fakeCi(logs: (string[] | null)[], readable = true) {
       reads.push(`log ${step}`)
       return Promise.resolve(logs[step - 1] ?? null)
     },
+    restart: () => Promise.resolve(false),
   }
   return { ci, reads }
 }
@@ -1684,6 +1701,8 @@ Deno.test(`a check that newly fails is told once on the open fix issue`, async (
   const body = comment[comment.indexOf(`--body`) + 1]
   expect(body.startsWith(`<!-- agent -->\n`)).toBe(true)
   expect(body).toContain(`on the default branch`)
+  expect(body).toContain(`Refs`)
+  expect(body).toContain(`another issue`)
   expect(body).not.toMatch(/\bmain\b/i)
   expect(body).toContain(`${PUSH} at 2222222: ${PIPELINE}`)
   expect(body).not.toContain(CRON_CI)
@@ -1779,4 +1798,697 @@ Deno.test(`#2646 a failed look for main's lost push still settles its red main`,
   await s.pass()
   expect(s.log[0]).toBe(`red-main: the build on the default branch of ${REPO} not checked: offline`)
   expect(s.store.rows.has(REPO)).toBe(true)
+})
+
+const RESTART_RULE = (over: Partial<CheckRule> = {}): Map<string, CheckRule> =>
+  new Map([[`seed`, {
+    required: [`ci/woodpecker/pr/ci`],
+    withoutCi: false,
+    merging: true,
+    restartMain: true,
+    ...over,
+  }]])
+
+const NETWORK_LOG = [`error sending request for url (https://example.com)`]
+const REAL_LOG = [`error: Test failed`, `FAILURES`, `real.test.ts => ./real.test.ts:1:1`]
+
+function restartCi(lines: string[] = NETWORK_LOG, workflowName = `ci`, stepId = 7) {
+  const ci = emptyCi()
+  ci.pipelines.set(`19/1203`, {
+    status: `failure`,
+    workflows: [{
+      name: workflowName,
+      state: `failure`,
+      children: [{ id: stepId, name: `check`, state: `failure` }],
+    }],
+  })
+  ci.logs.set(`19/1203/${stepId}`, lines)
+  return ci
+}
+
+for (
+  const [name, lines, step] of [
+    [`network`, NETWORK_LOG, undefined],
+    [`timeout`, [`did not finish within 60 s`], undefined],
+    [`registry`, [`503 Service Unavailable`], undefined],
+    [
+      `load`,
+      [
+        `error building image: error building stage: failed to execute command: copying dir: copying dir: readdirent /w/tests/.scratch-1/x: no such file or directory`,
+      ],
+      undefined,
+    ],
+    [`oom`, [], { name: `check`, state: `killed`, exit_code: 137, error: `received oom kill` }],
+  ] as const
+) {
+  Deno.test(`#3407 main push ${name} fault restarts once after claiming in ci_red_heads`, async () => {
+    const ci = restartCi([...lines])
+    if (step) {
+      ci.pipelines.set(`19/1203`, {
+        status: `failure`,
+        workflows: [{ name: `ci`, state: `failure`, children: [{ ...step }] }],
+      })
+    }
+    let claimedBeforeRestart = false
+    const heads = fakeRedHeads(() => new Date(NOW))
+    const origRestart = ci.restart.bind(ci)
+    ci.restart = (ref) => {
+      claimedBeforeRestart = heads.rows.has(`${REPO}#main@${RED_SHA}:${RedAct.Restarted}`)
+      return origRestart(ref)
+    }
+    const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE(), heads })
+    await s.pass()
+    expect(claimedBeforeRestart).toBe(true)
+    expect(ci.restarts).toEqual([`19/1203`])
+    expect(writes(s.fake)).toEqual([])
+    expect(s.store.rows.get(REPO)?.issue).toBeNull()
+    expect(s.log.some((l) => l.includes(`restarted 19/1203`))).toBe(true)
+  })
+}
+
+Deno.test(`#3407 pending rerun waits without restarting again or filing, then clears green`, async () => {
+  const ci = restartCi()
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass(NOW)
+  await s.pass(NOW + 5 * 60_000)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(writes(s.fake)).toEqual([])
+  s.fake.mainCommits.set(REPO, [
+    {
+      oid: RED_SHA,
+      state: `SUCCESS`,
+      contexts: [{ context: `ci/woodpecker/push/ci`, state: `SUCCESS`, targetUrl: GREEN_PIPELINE }],
+    },
+    redCommit(OLDER_RED),
+  ])
+  await s.pass(NOW + 10 * 60_000)
+  expect(s.store.rows.has(REPO)).toBe(false)
+  expect(s.heads.ends.get(`${REPO}#main@${RED_SHA}`)).toBe(true)
+  expect(writes(s.fake)).toEqual([])
+})
+
+Deno.test(`#3407 rerun failing with a new pipeline number on same commit files without a second restart`, async () => {
+  const ci = restartCi()
+  const heads = fakeRedHeads(() => new Date(NOW))
+  const first = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE(), heads })
+  await first.pass(NOW)
+  expect(ci.restarts).toEqual([`19/1203`])
+
+  // Simulate a fresh engine pass with persisted redHeads and a new failed pipeline number 1205.
+  const NEW_PIPELINE = `https://ci.example.com/repos/19/pipeline/1205/1`
+  ci.pipelines.set(`19/1205`, ci.pipelines.get(`19/1203`)!)
+  ci.logs.set(`19/1205/7`, NETWORK_LOG)
+  const second = setup([redCommit(RED_SHA, NEW_PIPELINE), greenCommit()], [], {
+    ci,
+    checkRules: RESTART_RULE(),
+    heads,
+  })
+  await second.pass(NOW + 5 * 60_000)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(heads.ends.get(`${REPO}#main@${RED_SHA}`)).toBe(false)
+  expect(writes(second.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 real failure on main files in same pass without restarting`, async () => {
+  const ci = restartCi(REAL_LOG)
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+for (
+  const [name, lines] of [
+    [
+      `untouched`,
+      [
+        `ERRORS`,
+        `a.test.ts => ./tests/a.test.ts:1:1`,
+        `AssertionError: boom`,
+        `FAILURES`,
+        `a.test.ts => ./tests/a.test.ts:1:1`,
+        `FAILED | 1 passed | 1 failed (2s)`,
+        `error: Test failed`,
+      ],
+    ],
+    [
+      `timing`,
+      [
+        `ERRORS`,
+        `t.test.ts => ./tests/t.test.ts:1:1`,
+        `AssertionError: Expected 500 to be lower than 400`,
+        `FAILURES`,
+        `t.test.ts => ./tests/t.test.ts:1:1`,
+        `FAILED | 1 passed | 1 failed (2s)`,
+        `error: Test failed`,
+      ],
+    ],
+    [
+      `axeTimeout`,
+      [
+        `  1) [chromium] › e2e/a.e2e.ts:10:5 › checks a11y`,
+        `    Test timeout of 30000ms exceeded.`,
+        `    at AxeBuilder.analyze (node_modules/@axe-core/playwright/dist/index.js:1:1)`,
+        `  1 failed`,
+        `    [chromium] › e2e/a.e2e.ts:10:5 › checks a11y`,
+      ],
+    ],
+    [
+      `hung`,
+      [`  FAIL Dialog — no result after 30000ms`],
+    ],
+  ] as const
+) {
+  Deno.test(`#3407 ${name} fault is not main-safe and files without restarting`, async () => {
+    const ci = restartCi([...lines])
+    const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+    await s.pass()
+    expect(ci.restarts).toEqual([])
+    expect(writes(s.fake)).toHaveLength(1)
+  })
+}
+
+for (const kind of [`pipeline`, `log`] as const) {
+  Deno.test(`#3407 unread ${kind} files without restarting`, async () => {
+    const ci = emptyCi()
+    if (kind === `log`) {
+      ci.pipelines.set(`19/1203`, {
+        status: `failure`,
+        workflows: [{
+          name: `ci`,
+          state: `failure`,
+          children: [{ id: 7, name: `check`, state: `failure` }],
+        }],
+      })
+    }
+    const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+    await s.pass()
+    expect(ci.restarts).toEqual([])
+    expect(writes(s.fake)).toHaveLength(1)
+  })
+}
+
+Deno.test(`#3407 Woodpecker refusing restart records refusal and files in same pass`, async () => {
+  const ci = restartCi()
+  ci.refused.add(`19/1203`)
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass()
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(s.heads.rows.has(`${REPO}#main@${RED_SHA}:${RedAct.Refused}`)).toBe(true)
+  expect(s.heads.ends.get(`${REPO}#main@${RED_SHA}`)).toBe(false)
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 lost restart reply waits until deadline without second restart, then files`, async () => {
+  const ci = restartCi()
+  ci.restart = (ref) => {
+    ci.restarts.push(`${ref.id}/${ref.number}`)
+    return Promise.reject(new Error(`connection reset`))
+  }
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass(NOW)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(writes(s.fake)).toEqual([])
+  await s.pass(NOW + MAIN_RESTART_DEADLINE_MS - 1)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(writes(s.fake)).toEqual([])
+  await s.pass(NOW + MAIN_RESTART_DEADLINE_MS)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 rerun passing MAIN_RESTART_DEADLINE_MS files without a second restart`, async () => {
+  const ci = restartCi()
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass(NOW)
+  await s.pass(NOW + MAIN_RESTART_DEADLINE_MS)
+  expect(ci.restarts).toEqual([`19/1203`])
+  expect(s.heads.ends.get(`${REPO}#main@${RED_SHA}`)).toBe(false)
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 restartMain off (default) files without restarting`, async () => {
+  const ci = restartCi()
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE({ restartMain: false }) })
+  await s.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 workflow outside required_checks or empty required_checks does not restart`, async () => {
+  const ciDeploy = restartCi(NETWORK_LOG, `deploy`)
+  const s1 = setup(RED_MAIN, [], { ci: ciDeploy, checkRules: RESTART_RULE() })
+  await s1.pass()
+  expect(ciDeploy.restarts).toEqual([])
+  expect(writes(s1.fake)).toHaveLength(1)
+
+  const ciEmpty = restartCi()
+  const s2 = setup(RED_MAIN, [], {
+    ci: ciEmpty,
+    checkRules: RESTART_RULE({ required: [] }),
+  })
+  await s2.pass()
+  expect(ciEmpty.restarts).toEqual([])
+  expect(writes(s2.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 non-Woodpecker or non-push check on main does not restart`, async () => {
+  const ci = restartCi()
+  const ghaCommit: MainCommit = {
+    oid: RED_SHA,
+    state: `FAILURE`,
+    contexts: [{
+      context: `ci / test`,
+      state: `FAILURE`,
+      targetUrl: `https://github.com/${REPO}/actions/runs/123/job/456`,
+    }],
+  }
+  const s1 = setup([ghaCommit, greenCommit()], [], { ci, checkRules: RESTART_RULE() })
+  await s1.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(s1.fake)).toHaveLength(1)
+
+  const cronCommit: MainCommit = {
+    oid: RED_SHA,
+    state: `FAILURE`,
+    contexts: [{
+      context: `ci/woodpecker/cron/nightly`,
+      state: `FAILURE`,
+      targetUrl: PIPELINE,
+    }],
+  }
+  const s2 = setup([cronCommit, greenCommit()], [], { ci, checkRules: RESTART_RULE() })
+  await s2.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(s2.fake)).toHaveLength(1)
+})
+
+Deno.test(`#3407 open fix issue skips restarting main, and filing checks existingFix once`, async () => {
+  const ci = restartCi()
+  const sOpen = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  openIssue(sOpen.fake, 42, `Red default branch: old failure`)
+  await sOpen.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(sOpen.fake)).toEqual([])
+  expect(sOpen.store.rows.get(REPO)?.issue).toBe(`${REPO}#42`)
+
+  const ciFile = restartCi(REAL_LOG)
+  let openChecks = 0
+  const sFile = setup(RED_MAIN, [], {
+    ci: ciFile,
+    checkRules: RESTART_RULE(),
+    github: {
+      openIssueByTitle: () => {
+        openChecks++
+        return Promise.resolve(null)
+      },
+    },
+  })
+  await sFile.pass()
+  expect(writes(sFile.fake)).toHaveLength(1)
+  expect(openChecks).toBe(2) // once per FIX_PREFIX, not repeated in fileFix
+})
+
+Deno.test(`#3407 mixed [ci, deploy] workflow pipeline is not restarted`, async () => {
+  const ci = emptyCi()
+  ci.pipelines.set(`19/1203`, {
+    status: `failure`,
+    workflows: [
+      {
+        name: `ci`,
+        state: `failure`,
+        children: [{ id: 7, name: `check`, state: `failure` }],
+      },
+      {
+        name: `deploy`,
+        state: `success`,
+        children: [{ id: 8, name: `publish`, state: `success` }],
+      },
+    ],
+  })
+  ci.logs.set(`19/1203/7`, NETWORK_LOG)
+  const s = setup(RED_MAIN, [], { ci, checkRules: RESTART_RULE() })
+  await s.pass()
+  expect(ci.restarts).toEqual([])
+  expect(writes(s.fake)).toHaveLength(1)
+})
+
+const GHA_RUN = `https://github.com/${REPO}/actions/runs/500/job`
+const GHA_TEST_URL = `${GHA_RUN}/101`
+const GHA_FINAL_URL = `${GHA_RUN}/102`
+const GHA_RETRY_URL = `${GHA_RUN}/199`
+const GHA_OTHER_RUN_URL = `https://github.com/${REPO}/actions/runs/501/job/102`
+const GHA_FIX_SHA = `d`.repeat(40)
+const GHA_NEW_JOB_URL = `${GHA_RUN}/103`
+
+const ghaTwoFailures = (): MainCommit[] => [
+  {
+    oid: RED_SHA,
+    state: `FAILURE`,
+    contexts: [
+      { context: `ci / test`, state: `FAILURE`, targetUrl: GHA_TEST_URL },
+      { context: `ci / final`, state: `FAILURE`, targetUrl: GHA_FINAL_URL },
+    ],
+  },
+  greenCommit(),
+]
+
+const ghaReplacement = (
+  finalState: string,
+  finalUrl: string | null = GHA_FINAL_URL,
+  extra: MainCommit[`contexts`] = [],
+): MainCommit[] => [
+  {
+    oid: GHA_FIX_SHA,
+    state: finalState === `SUCCESS` || finalState === `NEUTRAL` ? `SUCCESS` : finalState,
+    contexts: [
+      { context: `ci / test`, state: `SUCCESS`, targetUrl: `${GHA_RUN}/201` },
+      { context: `ci / final`, state: finalState, targetUrl: finalUrl },
+      ...extra,
+    ],
+  },
+  ...ghaTwoFailures(),
+]
+
+const ghaClosedIssue = (
+  number: number,
+  body: string,
+  over: Partial<Texted> = {},
+): Texted =>
+  texted(number, {
+    title: `Red default branch: ci / test, ci / final failed at aaaaaaa`,
+    body,
+    closedAt: new Date(NOW - HOUR).toISOString(),
+    ...over,
+  })
+
+const ghaRed = (commits: MainCommit[], remembered: FailedCheck[] = []) => {
+  const call = readMain({ commits }, remembered)
+  if (call.kind !== `red`) throw new Error(`expected red main`)
+  return call.red
+}
+
+const ghaCheckBody = (
+  testUrl = GHA_TEST_URL,
+  finalUrl = GHA_FINAL_URL,
+  commit = RED_SHA,
+) =>
+  `## Evidence\n\n- Pipeline: ${testUrl}\n- First red commit: ${commit}\n` +
+  `- Newest red commit: ${commit}\n- Failed checks: ci / test, ci / final\n` +
+  `- Check: ci / test at ${commit}: ${testUrl}\n` +
+  `- Check: ci / final at ${commit}: ${finalUrl}\n`
+
+Deno.test(`#3485 fixBody records exact per-check evidence lines without mentioning main`, () => {
+  const red = ghaRed(ghaTwoFailures())
+  const body = fixBody(REPO, red)
+  expect(body).toContain(`- Pipeline: ${GHA_TEST_URL}`)
+  expect(body).toContain(`- First red commit: ${RED_SHA}`)
+  expect(body).toContain(`- Newest red commit: ${RED_SHA}`)
+  expect(body).toContain(`- Failed checks: ci / test, ci / final`)
+  expect(body).toContain(`- Check: ci / test at ${RED_SHA}: ${GHA_TEST_URL}`)
+  expect(body).toContain(`- Check: ci / final at ${RED_SHA}: ${GHA_FINAL_URL}`)
+  expect(body).toContain(`Refs`)
+  expect(body).toContain(`another issue`)
+  expect(body).not.toMatch(/\bmain\b/i)
+})
+
+Deno.test(`#3485 successive passes defer duplicate repair while pending replacement runs`, async () => {
+  let closed: Texted | null = null
+  const s = setup(ghaTwoFailures(), [], {
+    github: {
+      closedIssueTexts: () => Promise.resolve([]),
+      issueText: (ref) =>
+        closed && ref === `${REPO}#${closed.number}`
+          ? Promise.resolve(closed)
+          : Promise.reject(new Error(`HTTP 404`)),
+    },
+  })
+  await s.pass()
+  expect(writes(s.fake)).toHaveLength(1)
+  const filed = writes(s.fake)[0]
+  const title = filed[filed.indexOf(`--title`) + 1]
+  const body = filed[filed.indexOf(`--body`) + 1]
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+  expect(s.store.failed.get(REPO)).toEqual([
+    { context: `ci / test`, commit: RED_SHA, url: GHA_TEST_URL },
+    { context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL },
+  ])
+
+  // Fix merges and closes #1; test passes while final is pending on the new commit.
+  closed = texted(1, {
+    title,
+    body,
+    closedAt: new Date(NOW - HOUR).toISOString(),
+  })
+  s.fake.issues.set(REPO, [])
+  openIssue(s.fake, 1, title, `closed`)
+  s.fake.mainCommits.set(REPO, ghaReplacement(`PENDING`))
+
+  await s.pass()
+  expect(writes(s.fake)).toHaveLength(1)
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+  expect(s.store.failed.get(REPO)).toEqual([
+    { context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL },
+  ])
+  expect(body).toContain(`- Check: ci / final at ${RED_SHA}: ${GHA_FINAL_URL}`)
+
+  // Next pass while replacement is still pending keeps the row without filing.
+  await s.pass()
+  expect(writes(s.fake)).toHaveLength(1)
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#1`)
+  expect(s.store.failed.get(REPO)).toEqual([
+    { context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL },
+  ])
+})
+
+Deno.test(`#3485 green replacement clears the hold and removes the row`, async () => {
+  for (const state of [`SUCCESS`, `NEUTRAL`]) {
+    const remembered: FailedCheck[] = [
+      { context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL },
+    ]
+    const s = setup(ghaReplacement(state), [row({ pipeline: 0, issue: `${REPO}#1` })], {
+      failed: remembered,
+      github: byNumber([ghaClosedIssue(1, ghaCheckBody())]),
+    })
+    openIssue(s.fake, 1, `Red default branch: ci / test, ci / final failed at aaaaaaa`, `closed`)
+    await s.pass()
+    expect(s.store.rows.has(REPO)).toBe(false)
+    expect(writes(s.fake)).toEqual([])
+  }
+})
+
+Deno.test(`#3485 failed replacement on newer commit files a new repair`, async () => {
+  const remembered: FailedCheck[] = [
+    { context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL },
+  ]
+  const s = setup(
+    ghaReplacement(`FAILURE`, `${GHA_RUN}/202`),
+    [row({ pipeline: 0, issue: `${REPO}#1` })],
+    {
+      failed: remembered,
+      github: byNumber([ghaClosedIssue(1, ghaCheckBody())]),
+    },
+  )
+  openIssue(s.fake, 1, `Red default branch: ci / test, ci / final failed at aaaaaaa`, `closed`)
+  await s.pass()
+  expect(writes(s.fake)).toHaveLength(1)
+  expect(s.store.rows.get(REPO)?.issue).toBe(`${REPO}#2`)
+})
+
+Deno.test(`#3485 no pending replacement files a new repair`, () => {
+  const closed = [ghaClosedIssue(1, ghaCheckBody())]
+  const red = ghaRed(ghaTwoFailures(), [
+    { context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL },
+  ])
+  const onlyFinal = { ...red, url: GHA_FINAL_URL, checks: [red.checks[1]], failed: [`ci / final`] }
+
+  // No newer commit at all.
+  expect(coveringIssue(onlyFinal, closed, `acme`, NOW, ghaTwoFailures())).toBeNull()
+
+  // Absent on newer commit.
+  const absent: MainCommit[] = [
+    {
+      oid: GHA_FIX_SHA,
+      state: `SUCCESS`,
+      contexts: [{ context: `ci / test`, state: `SUCCESS`, targetUrl: `${GHA_RUN}/201` }],
+    },
+    ...ghaTwoFailures(),
+  ]
+  expect(coveringIssue(onlyFinal, closed, `acme`, NOW, absent)).toBeNull()
+
+  // SKIPPED or CANCELLED on newer commit.
+  expect(coveringIssue(onlyFinal, closed, `acme`, NOW, ghaReplacement(`SKIPPED`))).toBeNull()
+  expect(coveringIssue(onlyFinal, closed, `acme`, NOW, ghaReplacement(`CANCELLED`))).toBeNull()
+})
+
+Deno.test(`#3485 new job failing alongside covered job files a repair`, () => {
+  const closed = [ghaClosedIssue(1, ghaCheckBody())]
+
+  // Extra failing job on the same commit.
+  const sameCommit = [
+    {
+      oid: RED_SHA,
+      state: `FAILURE`,
+      contexts: [
+        { context: `ci / test`, state: `FAILURE`, targetUrl: GHA_TEST_URL },
+        { context: `ci / final`, state: `FAILURE`, targetUrl: GHA_FINAL_URL },
+        { context: `ci / lint`, state: `FAILURE`, targetUrl: GHA_NEW_JOB_URL },
+      ],
+    },
+    greenCommit(),
+  ]
+  expect(coveringIssue(ghaRed(sameCommit), closed, `acme`, NOW, sameCommit)).toBeNull()
+
+  // Extra failing job on the newer commit while covered job is pending.
+  const newerWithLint = ghaReplacement(`PENDING`, GHA_FINAL_URL, [
+    { context: `ci / lint`, state: `FAILURE`, targetUrl: GHA_NEW_JOB_URL },
+  ])
+  expect(coveringIssue(ghaRed(newerWithLint), closed, `acme`, NOW, newerWithLint)).toBeNull()
+})
+
+Deno.test(`#3485 retry with new job ID or different workflow run URL does not match`, () => {
+  const closed = [ghaClosedIssue(1, ghaCheckBody())]
+  const commits = ghaReplacement(`PENDING`)
+
+  const retryRed = {
+    ...ghaRed(ghaTwoFailures()),
+    url: GHA_RETRY_URL,
+    failed: [`ci / final`],
+    checks: [{ context: `ci / final`, commit: RED_SHA, url: GHA_RETRY_URL }],
+  }
+  expect(coveringIssue(retryRed, closed, `acme`, NOW, commits)).toBeNull()
+
+  const otherRunRed = {
+    ...ghaRed(ghaTwoFailures()),
+    url: GHA_OTHER_RUN_URL,
+    failed: [`ci / final`],
+    checks: [{ context: `ci / final`, commit: RED_SHA, url: GHA_OTHER_RUN_URL }],
+  }
+  expect(coveringIssue(otherRunRed, closed, `acme`, NOW, commits)).toBeNull()
+})
+
+Deno.test(`#3485 inconclusive evidence files a repair`, () => {
+  const commits = ghaReplacement(`PENDING`)
+  const red = {
+    ...ghaRed(ghaTwoFailures()),
+    url: GHA_FINAL_URL,
+    failed: [`ci / final`],
+    checks: [{ context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL }],
+  }
+
+  // No - Check: lines and different - Pipeline:.
+  const legacyDiffPipeline = [ghaClosedIssue(1, `- Pipeline: ${GHA_TEST_URL}\n`)]
+  expect(coveringIssue(red, legacyDiffPipeline, `acme`, NOW, commits)).toBeNull()
+
+  // Check with null URL cannot match pending replacement.
+  const nullUrlRed = {
+    ...red,
+    url: null,
+    checks: [{ context: `ci / final`, commit: RED_SHA, url: null }],
+  }
+  const closedWithNoLink = [
+    ghaClosedIssue(
+      1,
+      `- Pipeline: ${GHA_TEST_URL}\n- Check: ci / final at ${RED_SHA}: no check named a link\n`,
+    ),
+  ]
+  expect(coveringIssue(nullUrlRed, closedWithNoLink, `acme`, NOW, commits)).toBeNull()
+})
+
+Deno.test(`#3485 pending replacement past 24 hours files a repair`, () => {
+  const commits = ghaReplacement(`PENDING`)
+  const red = {
+    ...ghaRed(ghaTwoFailures()),
+    url: GHA_FINAL_URL,
+    failed: [`ci / final`],
+    checks: [{ context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL }],
+  }
+  const old = [
+    ghaClosedIssue(1, ghaCheckBody(), { closedAt: new Date(NOW - 25 * HOUR).toISOString() }),
+  ]
+  expect(coveringIssue(red, old, `acme`, NOW, commits)).toBeNull()
+})
+
+Deno.test(`#3485 owner, title, and exact link prefix/suffix guards apply to pending replacement`, () => {
+  const commits = ghaReplacement(`PENDING`)
+  const red = {
+    ...ghaRed(ghaTwoFailures()),
+    url: GHA_FINAL_URL,
+    failed: [`ci / final`],
+    checks: [{ context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL }],
+  }
+  expect(
+    coveringIssue(
+      red,
+      [ghaClosedIssue(1, ghaCheckBody(), { author: `stranger` })],
+      `acme`,
+      NOW,
+      commits,
+    ),
+  ).toBeNull()
+  expect(
+    coveringIssue(
+      red,
+      [ghaClosedIssue(1, ghaCheckBody(), { title: `Fix: something` })],
+      `acme`,
+      NOW,
+      commits,
+    ),
+  ).toBeNull()
+  expect(
+    coveringIssue(
+      red,
+      [ghaClosedIssue(1, ghaCheckBody(GHA_TEST_URL, `${GHA_FINAL_URL}0`))],
+      `acme`,
+      NOW,
+      commits,
+    ),
+  ).toBeNull()
+  expect(
+    coveringIssue(
+      red,
+      [ghaClosedIssue(1, ghaCheckBody(GHA_TEST_URL, `${GHA_FINAL_URL} extra`))],
+      `acme`,
+      NOW,
+      commits,
+    ),
+  ).toBeNull()
+})
+
+Deno.test(`#3485 read-by-number path and closed-search fallback both defer while replacement is pending`, async () => {
+  const remembered: FailedCheck[] = [
+    { context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL },
+  ]
+  const closed = ghaClosedIssue(9, ghaCheckBody())
+
+  // Read-by-number path (empty closed search).
+  const byNum = setup(ghaReplacement(`PENDING`), [row({ pipeline: 0, issue: `${REPO}#9` })], {
+    failed: remembered,
+    github: byNumber([closed], []),
+  })
+  openIssue(byNum.fake, 9, `Red default branch: ci / test, ci / final failed at aaaaaaa`, `closed`)
+  await byNum.pass()
+  expect(writes(byNum.fake)).toEqual([])
+  expect(byNum.store.rows.get(REPO)?.issue).toBe(`${REPO}#9`)
+
+  // Closed-search fallback (row has no issue and no recent streaks).
+  const bySearch = setup(ghaReplacement(`PENDING`), [row({ pipeline: 0, issue: null })], {
+    failed: remembered,
+    github: { closedIssueTexts: () => Promise.resolve([closed]) },
+  })
+  await bySearch.pass()
+  expect(writes(bySearch.fake)).toEqual([])
+  expect(bySearch.store.rows.get(REPO)?.issue).toBe(`${REPO}#9`)
+})
+
+Deno.test(`#3485 EXPECTED state on newer commit counts as pending and defers`, () => {
+  const commits = ghaReplacement(`EXPECTED`)
+  const red = {
+    ...ghaRed(ghaTwoFailures()),
+    url: GHA_FINAL_URL,
+    failed: [`ci / final`],
+    checks: [{ context: `ci / final`, commit: RED_SHA, url: GHA_FINAL_URL }],
+  }
+  expect(coveringIssue(red, [ghaClosedIssue(7, ghaCheckBody())], `acme`, NOW, commits)?.number)
+    .toBe(7)
 })

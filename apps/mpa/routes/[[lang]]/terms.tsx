@@ -15,7 +15,7 @@ const TERMS_SECTIONS = [
 export const TERMS_HEAD = {
   title: `Terms of the ${SITE_NAME} website and code`,
   description: `The terms of the ${SITE_NAME} website, and the licence its code comes under.`,
-  updated: `2026-11-10`,
+  updated: `2026-12-27`,
 } as const
 
 /** The few terms of this website and the licence of the code. */
@@ -46,7 +46,7 @@ export default define.page(function Terms({ state }) {
               The source is on <a href={source}>GitHub</a>, and that
             </>
           )
-          : <>The source is not public yet. Once it is, that</>}{" "}
+          : `That`}{" "}
         licence, not this page, governs what you may do with the code. It comes with no warranty.
       </p>
       <h2 id="changes">Changes</h2>

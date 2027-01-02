@@ -154,14 +154,17 @@ e2e/palette-commands.e2e.ts
 e2e/search-offline.e2e.ts
 i18n/site
 infra/ci/runtimes.dockerfile
+infra/compose/compose.images.yml
 infra/envs/.env.age
 infra/envs/.env.backup.age
 infra/envs/.env.prod.stale-2026-01.age
+infra/envs/images.env.example
 infra/scripts/browser-plan.test.ts
 infra/scripts/browser-plan.ts
 infra/scripts/ci-check.test.ts
 infra/scripts/ci-check.ts
 infra/scripts/close-fds.sh
+infra/scripts/deploy-copy.test.sh
 infra/scripts/e2e-local-ports.test.ts
 infra/scripts/e2e-local-ports.ts
 infra/scripts/e2e-local-reclaim.sh

@@ -1,0 +1,216 @@
+# Pull-request checks for Issuemill on GitHub Actions. Mirrors `.woodpecker/ci.yml` for pull
+# requests against `main` (tests/github-ci-workflow.test.ts keeps images, services, path filters
+# and the summary gate in step).
+#
+# Every job is skipped while the repository is private: its runner minutes are paid and run out,
+# and Woodpecker runs the same checks there. A skipped check counts as green on GitHub.
+#
+# No `types:` filter on `pull_request`: title and body edits must never cancel or replace a run.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      integration: ${{ steps.plan.outputs.integration }}
+      video: ${{ steps.plan.outputs.video }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.9.7
+      - run: if [ -f linked.txt ]; then sh infra/scripts/linked.sh fetch; fi
+      - run: sh infra/scripts/linked.sh gate
+      - id: plan
+        run: |
+          integration=false
+          video=false
+          changed="$(mktemp)"
+          trap 'find "${changed:?}" -delete' EXIT
+          git diff -z --name-only --no-renames HEAD^1 HEAD > "$changed"
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              libs/server/db/migrations/*|libs/server/db/schema.sql|tests/integration/*)
+                integration=true
+                ;;
+            esac
+            case "$file" in
+              media/demo/recipe/encode.ts|infra/scripts/video-cut*.ts|.woodpecker/ci.yml)
+                video=true
+                ;;
+            esac
+          done < "$changed"
+          echo "integration=$integration" >> "$GITHUB_OUTPUT"
+          echo "video=$video" >> "$GITHUB_OUTPUT"
+
+  secrets:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: ghcr.io/gitleaks/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$PWD"
+      - run: gitleaks git --redact --verbose --no-banner .
+
+  lint-fmt:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$PWD"
+      - run: &install |
+          if [ -f linked.txt ]; then
+            sh infra/scripts/linked.sh install
+          else
+            timeout 300 deno install --frozen || { sleep 10; timeout 300 deno install --frozen; } || { sleep 30; timeout 300 deno install --frozen; }
+          fi
+      - run: deno task lint:check
+      - run: deno task fmt:check
+      - run: deno task only:check
+      - run: deno task clock:check
+
+  ts-check:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$PWD"
+      - run: *install
+      - run: deno task ts:check
+
+  unit-tests:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container:
+      image: antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
+      options: --init
+    env:
+      CI_PIPELINE_EVENT: pull_request
+      CI_COMMIT_TARGET_BRANCH: main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$PWD"
+      - run: *install
+      - run: deno task test:runtime
+
+  integration:
+    needs: changes
+    if: needs.changes.outputs.integration == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
+      options: --init
+    env:
+      CI_PIPELINE_EVENT: pull_request
+      CI_COMMIT_TARGET_BRANCH: main
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: tester
+      DB_PASS: ci-throwaway
+      DB_NAME: template_test
+      KV_HOSTNAME: valkey
+      KV_PORT: "6379"
+      KV_PASSWORD: ci-throwaway
+    services:
+      postgres:
+        image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_USER: tester
+          POSTGRES_PASSWORD: ci-throwaway
+          POSTGRES_DB: template_test
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -h 127.0.0.1 -U tester -d template_test"
+          --health-interval 2s --health-retries 30
+      valkey:
+        image: valkey/valkey:8.1@sha256:d7fbb828d41b0d6859be1f33d53f65b5f7c3f07a4052e6b83b3b3664d2f147cd
+        env:
+          VALKEY_EXTRA_FLAGS: --requirepass ci-throwaway
+        options: >-
+          --health-cmd "valkey-cli -a ci-throwaway ping"
+          --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$PWD"
+      - run: *install
+      - run: DENO_JOBS=4 deno task test:integration --parallel --no-check
+
+  video:
+    needs: changes
+    if: needs.changes.outputs.video == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: antonshubin/template-ci-tools:89994a0594cfa1ebce910a5aa211a5ffe8de6f2803fc65ba0c4ff89902fca8f7@sha256:78339011cee53de9b8efbeb7697fe1a9c680931f3d930353a6aa346c1feb4ccd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$PWD"
+      - run: *install
+      - run: deno task video:test
+
+  ci:
+    needs: [changes, secrets, lint-fmt, ts-check, unit-tests, integration, video]
+    if: ${{ always() && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          SECRETS: ${{ needs.secrets.result }}
+          LINT_FMT: ${{ needs.lint-fmt.result }}
+          TS_CHECK: ${{ needs.ts-check.result }}
+          UNIT_TESTS: ${{ needs.unit-tests.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+          NEED_INTEGRATION: ${{ needs.changes.outputs.integration }}
+          VIDEO: ${{ needs.video.result }}
+          NEED_VIDEO: ${{ needs.changes.outputs.video }}
+        run: |
+          echo "changes: $CHANGES, secrets: $SECRETS, lint-fmt: $LINT_FMT, ts-check: $TS_CHECK, unit-tests: $UNIT_TESTS, integration: $INTEGRATION, video: $VIDEO"
+          [ "$CHANGES" = success ] || exit 1
+          [ "$SECRETS" = success ] || exit 1
+          [ "$LINT_FMT" = success ] || exit 1
+          [ "$TS_CHECK" = success ] || exit 1
+          [ "$UNIT_TESTS" = success ] || exit 1
+          [ "$INTEGRATION" = success ] || { [ "$INTEGRATION" = skipped ] && [ "$NEED_INTEGRATION" = false ]; } || exit 1
+          [ "$VIDEO" = success ] || { [ "$VIDEO" = skipped ] && [ "$NEED_VIDEO" = false ]; } || exit 1

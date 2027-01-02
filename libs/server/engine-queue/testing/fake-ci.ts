@@ -142,6 +142,16 @@ export function fakeRedHeads(
       if (ends.has(`${pr}@${head}`)) return Promise.resolve({})
       return Promise.resolve(batches.get(of(pr, head, RedAct.Restarted)))
     },
+    restartRecord(pr, head) {
+      const key = of(pr, head, RedAct.Restarted)
+      const row = rows.get(key)
+      if (!row) return Promise.resolve(null)
+      return Promise.resolve({
+        restarts: batches.get(key) ?? null,
+        at: row.since,
+        ended: ends.has(`${pr}@${head}`),
+      })
+    },
     advance(pr, head, pipeline, state) {
       const key = of(pr, head, RedAct.Restarted)
       const batch = batches.get(key)

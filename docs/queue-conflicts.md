@@ -21,7 +21,7 @@ pin bump (`scratch-tree.ts`).
 | `deno install` or a generator changes any other file, or one of them fails   | A lead run                               |
 | The lock does not settle                                                     | A lead run                               |
 | The PR head already includes the base tip                                    | Held                                     |
-| A step fails: the fetch, the worktree, the merge, the push or its hook       | A lead run, naming the step              |
+| A step fails: the fetch, the worktree, the merge, the push                   | A lead run, naming the step              |
 
 Three kinds of conflicted file are settled in code, alone or together. Any other file among them
 sends the whole PR to a lead run, before any `deno` command runs.
@@ -95,11 +95,12 @@ open and the next sweep tries again. If it cannot verify the
 landing for another reason, the same scratch merge goes on to the usual push or conflict handling,
 with no second merge. Taking the base lock alone never proves a landing.
 
-The push keeps the pre-push hook and is never forced; it goes onto the gate's head, so a branch that
-moved since refuses it. It may take 60 minutes, since the hook can wait 30 for a machine-wide check
-slot before its checks run; once the dispatcher was asked to stop, it gets at most 15 more. A clean
-merge of main keeps the gate (the owner's decision on
-spy4x/ringmaster#262): the comment, starting `<!-- agent -->`, says the engine merged
+The push skips the pre-push hook (`--no-verify`): CI on the pushed head runs the same checks, and
+the merge waits for them. Where the project may merge with no CI, or that setting cannot be read,
+the hook runs. The push is never forced; it goes onto the gate's head, so a branch that moved since
+refuses it. It may take 5 minutes, or 15 with the hook.
+A clean merge of main keeps the gate (the owner's decision
+on spy4x/ringmaster#262): the comment, starting `<!-- agent -->`, says the engine merged
 `origin/<base>` because GitHub reported a conflict, that the gate passed on the old head, and ends
 with `Reviewer gate passed on <new head>.` and its gate marker, so the next sweep finds the new
 head. CI runs on it, and a later sweep merges it on green. A settled conflict keeps the gate the

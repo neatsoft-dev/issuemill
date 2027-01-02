@@ -10,8 +10,10 @@ import os
 import re
 import runpy
 import subprocess
+import sys
 import time
 import uuid
+from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
 
 state = runpy.run_path(str(Path(__file__).with_name("scan-state.py")))
@@ -156,7 +158,8 @@ def search_for(project, *, owner, seconds=30, gh="gh"):
             item for item in items
             if isinstance(item, dict)
             and isinstance(item.get("author"), dict)
-            and item["author"].get("login") == owner
+            and isinstance(login := item["author"].get("login"), str)
+            and login.isascii() and login.lower() == owner.lower()
         ]
         if not owned:
             return ""
@@ -182,7 +185,7 @@ def search_for(project, *, owner, seconds=30, gh="gh"):
             line = _format_issue(item, with_body=overlap > 0)
             added = len(line) + (1 if lines else 0)
             if total + added > SEARCH_MAX_CHARS:
-                break
+                continue
             lines.append(line)
             total += added
         return "\n".join(lines)
@@ -227,12 +230,15 @@ def build_brief(evidence, matches):
 
 def _stop_run(engine_cmd, run_id):
     try:
-        subprocess.run(
+        result = subprocess.run(
             [*engine_cmd, "stop", run_id, "--now"],
-            capture_output=True, text=True, timeout=30,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
         )
-    except (OSError, subprocess.SubprocessError):
-        pass
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"review stop failed: {type(error).__name__}", file=sys.stderr)
+    else:
+        if result.returncode:
+            print(f"review stop failed: exit {result.returncode}", file=sys.stderr)
 
 
 def reviewer_for(
@@ -248,8 +254,10 @@ def reviewer_for(
     if effort not in _EFFORTS:
         raise ValueError("invalid effort")
     if (isinstance(budget_usd, bool) or not isinstance(budget_usd, (int, float))
-            or not math.isfinite(budget_usd) or not 0 < budget_usd <= 10):
-        raise ValueError("budget_usd must be over 0 and at most 10")
+            or not 0.000001 <= budget_usd <= 10):
+        raise ValueError("budget_usd must be between 0.000001 and 10")
+    budget = Decimal(str(budget_usd)).quantize(Decimal("0.000001"), rounding=ROUND_DOWN)
+    budget_arg = format(budget, "f").rstrip("0").rstrip(".")
     if type(max_turns) is not int or not 1 <= max_turns <= 10:
         raise ValueError("max_turns must be between 1 and 10")
     if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
@@ -274,7 +282,7 @@ def reviewer_for(
             *engine_cmd, "start", "--mode", "read", "--no-tools",
             "--model", model, "--effort", effort, "--cwd", repo_str,
             "--name", name, "--deadline", f"{seconds}s",
-            "--budget-usd", f"{budget_usd:g}", "--max-turns", str(max_turns),
+            "--budget-usd", budget_arg, "--max-turns", str(max_turns),
             *(("--account", account) if account else ()),
             "--brief", "-",
         ]
@@ -386,6 +394,8 @@ if __name__ == "__main__":
     parser.add_argument("--budget-usd", type=float, default=1.0)
     parser.add_argument("--owner", required=True)
     args = parser.parse_args()
+    if args.seconds < 1:
+        parser.error("--seconds must be a positive whole number")
     review_project(
         args.ledger, args.repo, args.project,
         seconds=args.seconds, budget_usd=args.budget_usd, owner=args.owner, dry_run=True,

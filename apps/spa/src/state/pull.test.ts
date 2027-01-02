@@ -5,6 +5,7 @@ import { ENGINE_CHANGE_GROUP_ID } from "@domain/engine"
 import { userChangeGroupId } from "@domain/identity"
 import { createChangeCheck, createPull } from "./pull.ts"
 import { stub } from "@std/testing/mock"
+import { weeklyHttp, weeklyListStore, weeklyStore } from "./engine-weekly.ts"
 import { digestsHttp, digestsStore, digestStore } from "./engine-digests.ts"
 import { engineReads } from "./engine-reads.ts"
 import { engineOverviewStore, needsYouStore } from "./engine-overview.ts"
@@ -30,6 +31,8 @@ function harness(
     engine?: typeof engineReads
     importing?: string | null
     tags?: string | null
+    /** The selected group the server answers; left out, "home". */
+    selected?: string
     /** The copy pull of a group that is not open; omitted, the pull has no `copies`. */
     copy?: (groupId: string) => Promise<void>
   },
@@ -43,12 +46,20 @@ function harness(
   }])
   const advanced: [string, number][] = []
   const open = signal(options.open)
+  const selected = signal<string | null>("home")
   const pull = createPull({
     advance: (id, sequence) => advanced.push([id, sequence]),
     userId: USER,
     flushOutbox: () => Promise.resolve(void calls.push("flush")),
     profile: { refresh: () => Promise.resolve(void calls.push("profile")) },
-    selection: { refresh: () => Promise.resolve(void calls.push("selection")) },
+    selection: {
+      groupId: selected,
+      refresh: () => {
+        calls.push("selection")
+        selected.value = options.selected ?? "home"
+        return Promise.resolve()
+      },
+    },
     groups: {
       groups,
       refresh: () => {
@@ -278,6 +289,19 @@ describe("the pull after a hint", () => {
     expect([...calls].sort()).toEqual(["profile", "selection"])
   })
 
+  it("reads the groups for this person's own hint when the selected group is not in the list", async () => {
+    const { pull, calls } = harness({
+      open: null,
+      selected: "sample",
+      groupsAfterRead: ["home", "team", "sample"],
+    })
+
+    await pull({ groupId: userChangeGroupId(USER) })
+
+    expect(calls.filter((call) => call === "groups")).toHaveLength(1)
+    expect(calls.indexOf("groups")).toBeGreaterThan(calls.indexOf("selection"))
+  })
+
   it("reads the first-steps checklist again for the person's own hint, and not for a group's", async () => {
     const own = harness({ open: null, groupsAfterRead: ["home"] })
     await own.pull({ groupId: userChangeGroupId(USER) })
@@ -345,6 +369,8 @@ describe("the pull after a hint", () => {
       engineSpendStore,
       digestsStore,
       digestStore,
+      weeklyListStore,
+      weeklyStore,
     }
     for (const [name, store] of Object.entries(stores)) {
       observers.use(stub(store, "refresh", () => {
@@ -401,6 +427,12 @@ describe("the pull after a hint", () => {
       await digestStore.open("today")
       await check("needsYouStore", "digestStore")
       digestStore.reset()
+      await weeklyListStore.open()
+      await check("needsYouStore", "weeklyListStore")
+      weeklyListStore.reset()
+      await weeklyStore.open("week")
+      await check("needsYouStore", "weeklyStore")
+      weeklyStore.reset()
       await pull()
       expect(calls.splice(0)).toEqual(["needsYouStore"])
       closeBadge()
@@ -439,6 +471,37 @@ describe("the pull after a hint", () => {
       digestsStore.reset()
       digestStore.reset()
     }
+  })
+
+  it("clears the weekly messages when the engine reads are reset, as signing out does", async () => {
+    const row = {
+      id: "week",
+      weekStart: "2026-12-21",
+      weekEnd: "2026-12-27",
+      shippedCount: 0,
+      ideaCount: 0,
+      openCount: 0,
+    }
+    const page = {
+      ...row,
+      shipped: [],
+      ideas: [],
+      previousId: null,
+      previousWeekStart: null,
+      nextId: null,
+      nextWeekStart: null,
+    }
+    using _list = stub(
+      weeklyHttp,
+      "list",
+      () => Promise.resolve({ ok: true, list: { messages: [row], next: null } } as const),
+    )
+    using _read = stub(weeklyHttp, "read", () => Promise.resolve({ ok: true, page } as const))
+    await weeklyListStore.open()
+    await weeklyStore.open("week")
+    expect([weeklyListStore.rows.value, weeklyStore.page.value]).toEqual([[row], page])
+    engineReads.reset()
+    expect([weeklyListStore.rows.value, weeklyStore.page.value]).toEqual([null, null])
   })
 
   it("reads once more for several engine hints that arrive during a slow read", async () => {
@@ -505,7 +568,10 @@ function checkHarness(
     userId: USER,
     flushOutbox: () => Promise.resolve(void calls.push("flush")),
     profile: { refresh: () => Promise.resolve(void calls.push("profile")) },
-    selection: { refresh: () => Promise.resolve(void calls.push("selection")) },
+    selection: {
+      groupId: signal<string | null>(null),
+      refresh: () => Promise.resolve(void calls.push("selection")),
+    },
     groups: {
       groups,
       refresh: () => {

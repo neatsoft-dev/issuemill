@@ -1273,12 +1273,21 @@ describe(`The engine group`, () => {
 
   it(`keeps the pause dialog open and busy until the API answered`, async () => {
     let answer = () => {}
-    await mount({ onPause: () => new Promise<void>((resolve) => answer = resolve) })
+    let count = 0
+    await mount({
+      onPause: () =>
+        new Promise<void>((resolve) => {
+          count++
+          answer = resolve
+        }),
+    })
     await click(pauseButton())
     await typeReason(`deploy freeze`)
     await click(confirm())
     expect(dialog(`limits-pause-dialog`)?.open).toBe(true)
     expect(confirm()?.getAttribute(`aria-busy`)).toBe(`true`)
+    await click(confirm())
+    expect(count).toBe(1)
     answer()
     await settle()
     expect(dialog(`limits-pause-dialog`)).toBeNull()
@@ -1349,7 +1358,7 @@ describe(`The engine group`, () => {
     })
   }
 
-  it(`offers the seven end choices as one radio group named Resume, In 1 hour checked`, async () => {
+  it(`offers nine end choices as one radio group named Resume, In 1 hour checked`, async () => {
     await mount()
     await click(pauseButton())
     const radios = [
@@ -1362,11 +1371,147 @@ describe(`The engine group`, () => {
       `In 4 hours`,
       `In 8 hours`,
       `Tomorrow 09:00`,
+      `In hours and minutes`,
+      `At a date and time`,
       `Until I resume`,
     ])
     expect(radios.every((radio) => radio.type === `radio`)).toBe(true)
     expect(radios.filter((radio) => radio.checked).map((radio) => radio.value)).toEqual([`60`])
     expect(radios[0].closest(`fieldset`)?.querySelector(`legend`)?.textContent).toBe(`Resume`)
+  })
+
+  const custom = (name: string) => document.querySelector<HTMLInputElement>(`#limits-pause-${name}`)
+  const preview = () => one(`limits-pause-preview`)?.querySelector(`time`)?.getAttribute(`datetime`)
+  async function edit(name: string, value: string) {
+    const input = custom(name)!
+    await act(() => {
+      input.value = value
+      input.dispatchEvent(new window.Event(`input`, { bubbles: true }) as unknown as Event)
+    })
+  }
+
+  it(`keeps both drafts through chip changes and discards them on close`, async () => {
+    await mount({ now: () => new Date(2026, 10, 30, 18) })
+    await click(pauseButton())
+    await click(endChip(`duration`))
+    expect(custom(`date`)).toBeNull()
+    expect(custom(`hours`)?.value).toBe(`1`)
+    await edit(`minutes`, `45`)
+    await click(endChip(`date`))
+    expect(custom(`hours`)).toBeNull()
+    expect(custom(`date`)?.value).toBe(`2026-12-01T09:00`)
+    await edit(`date`, `2026-12-02T10:00`)
+    await click(endChip(`duration`))
+    expect(custom(`minutes`)?.value).toBe(`45`)
+    await click(endChip(`date`))
+    expect(custom(`date`)?.value).toBe(`2026-12-02T10:00`)
+    await click(cancel())
+    await click(pauseButton())
+    await click(endChip(`duration`))
+    expect(custom(`minutes`)?.value).toBe(`0`)
+    await click(endChip(`date`))
+    expect(custom(`date`)?.value).toBe(`2026-12-01T09:00`)
+  })
+
+  it(`refreshes the preview for every preset and counts a duration from confirm`, async () => {
+    using clock = new FakeTime(CLOCK)
+    const calls = await mount()
+    await click(pauseButton())
+    await typeReason(`work`)
+    for (const choice of [`30`, `60`, `120`, `240`, `480`, `tomorrow`]) {
+      await click(endChip(choice))
+      expect(preview()).toBe(pauseEndAt(choice, CLOCK))
+    }
+    await click(endChip(`never`))
+    expect(text(`limits-pause-preview`)).toBe(`Stays paused until you resume it.`)
+    await click(endChip(`duration`))
+    await edit(`minutes`, `45`)
+    expect(preview()).toBe(`2026-11-30T11:45:00.000Z`)
+    await act(() => {
+      clock.tick(60_000)
+    })
+    expect(preview()).toBe(`2026-11-30T11:46:00.000Z`)
+    clock.tick(500)
+    await click(confirm())
+    expect(calls.ends).toEqual([`2026-11-30T11:46:00.500Z`])
+  })
+
+  for (
+    const [hours, minutes, total] of [[``, `90`, 90], [`0`, `90`, 90], [
+      `8784`,
+      ``,
+      527040,
+    ]] as const
+  ) {
+    it(`accepts ${hours || "blank"} hours and ${minutes || "blank"} minutes`, async () => {
+      const calls = await mount({ now: () => CLOCK })
+      await click(pauseButton())
+      await typeReason(`work`)
+      await click(endChip(`duration`))
+      await edit(`hours`, hours)
+      await edit(`minutes`, minutes)
+      await click(confirm())
+      expect(calls.ends).toEqual([new Date(+CLOCK + total * 60_000).toISOString()])
+    })
+  }
+
+  it(`checks the reason first then focuses each invalid duration without sending`, async () => {
+    const calls = await mount()
+    await click(pauseButton())
+    await click(endChip(`duration`))
+    await edit(`hours`, `-1`)
+    await click(confirm())
+    expect(document.activeElement).toBe(reason())
+    await typeReason(`work`)
+    for (
+      const [hours, minutes, target, message] of [
+        [`-1`, `0`, `hours`, `Use whole numbers, 0 or more.`],
+        [`1`, `0.5`, `minutes`, `Use whole numbers, 0 or more.`],
+        [``, ``, `hours`, `Enter at least 1 minute.`],
+        [`0`, `0`, `hours`, `Enter at least 1 minute.`],
+        [`8784`, `1`, `hours`, `A pause can last 366 days at most.`],
+      ]
+    ) {
+      await edit(`hours`, hours)
+      await edit(`minutes`, minutes)
+      await click(confirm())
+      expect(text(`limits-pause-dialog`)).toContain(message)
+      expect(document.activeElement).toBe(custom(target))
+      expect(one(`limits-pause-preview`)).toBeNull()
+      expect(calls.ends).toEqual([])
+    }
+  })
+
+  it(`rechecks a device date at confirm and accepts exactly 366 days`, async () => {
+    const chosen = new Date(2027, 0, 2, 12, 34)
+    let now = new Date(+chosen - 366 * 86_400_000 - 1)
+    const calls = await mount({ now: () => now })
+    await click(pauseButton())
+    await typeReason(`work`)
+    await click(endChip(`date`))
+    for (
+      const [value, message] of [
+        [`0002-01-01T12:34`, `Pick a date and time.`],
+        [``, `Pick a date and time.`],
+        [`2027-01-02T12:34`, `Pick a time within 366 days.`],
+        [`2027-01-02T12:33`, `That time has passed. Pick a later one.`],
+      ]
+    ) {
+      await edit(`date`, value)
+      if (value.endsWith(`33`)) {
+        expect(preview()).toBe(new Date(+chosen - 60_000).toISOString())
+        now = chosen
+      }
+      await click(confirm())
+      expect(text(`limits-pause-dialog`)).toContain(message)
+      expect(document.activeElement).toBe(custom(`date`))
+      expect(one(`limits-pause-preview`)).toBeNull()
+      expect(calls.ends).toEqual([])
+    }
+    now = new Date(+chosen - 366 * 86_400_000)
+    await edit(`date`, `2027-01-02T12:34`)
+    await click(confirm())
+    expect(calls.ends).toEqual([chosen.toISOString()])
   })
 
   it(`pauses for 1 hour when no end was chosen`, async () => {
@@ -2352,8 +2497,13 @@ describe(`Pausing an account`, () => {
       `[data-e2e="limits-pause-end-reset"]`,
     )
     expect(resetChip).not.toBeNull()
+    expect(
+      [...document.querySelectorAll<HTMLInputElement>(`input[name="limits-pause-end"]`)]
+        .slice(-4).map((radio) => radio.value),
+    ).toEqual([`reset`, `duration`, `date`, `never`])
     await fillReason(`Manual work`)
     await click(resetChip)
+    expect(one(`limits-pause-preview`)?.querySelector(`time`)?.getAttribute(`datetime`)).toBe(RESET)
     await click(document.querySelector<HTMLButtonElement>(`[data-e2e="limits-dialog-confirm"]`))
     expect(calls).toEqual([{ account: `personal`, reason: `Manual work`, until: RESET }])
 

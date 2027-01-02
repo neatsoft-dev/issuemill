@@ -30,6 +30,8 @@ export const READ_KEYS = {
   engineRuns: (query: string) => `engine-runs:${query}`,
   engineDigests: "engine-digests",
   engineDigest: (id: string) => `engine-digest:${id}`,
+  engineWeeklyList: "engine-weekly-list",
+  engineWeekly: (id: string) => `engine-weekly:${id}`,
   /** Spend for one range of days. */
   engineSpend: (from: string, to: string) => `engine-spend:${from}:${to}`,
   /** Spend for the current month, which the engine picks in its own zone. */
@@ -46,5 +48,5 @@ export const READ_KEYS = {
 
 /** These pages share one limit on the number of copies saved per user. */
 export function countsTowardEngineLimit(key: string): boolean {
-  return /^engine-(runs?|chats?|digest|spend):/.test(key)
+  return /^engine-(runs?|chats?|digest|weekly|spend):/.test(key)
 }

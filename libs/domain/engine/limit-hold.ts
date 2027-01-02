@@ -81,6 +81,10 @@ export const failureHold = (account: string, until: string): string =>
 export const pauseHold = (account: string, reason: string, until: string | null): string =>
   `${account} is paused: ${reason}; it waits until ${until ?? `it is resumed`}`
 
+/** Why a group's projects and accounts wait while the owner pauses it, ISO `until`, `null` for no end. */
+export const groupPauseStop = (name: string, reason: string, until: string | null): string =>
+  `group ${name} is paused: ${reason}; it waits until ${until ?? `it is resumed`}`
+
 /** The length of the weekly window in minutes, as providers report it. */
 export const WEEKLY_MINUTES = WEEK_MS / 60_000
 /** How far a window's reset may sit from a hold's end and still be the same reset. */

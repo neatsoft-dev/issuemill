@@ -2,12 +2,14 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { stub } from "@std/testing/mock"
 import { UserRole } from "@domain/identity"
+import { pushAsk, pushDueAsks, recordAsk } from "@server/engine-asks/+lib.ts"
 import { PushKind } from "@server/engine-pushes/+lib.ts"
 import { ACCOUNTS, envOf, fakeNtfy } from "@server/engine-pushes/testing/fake-ntfy.ts"
 import { hostPusher } from "../../infra/scripts/engine-run.ts"
 import type postgres from "postgres"
 import { CryptoService } from "@spy4x/server/crypto"
 import { createSlackInstalls, type SlackInstallInput } from "../../apps/api/services/slack.ts"
+import { accountInGroup, joinEngineGroup, onAccount, otherGroup } from "./engine-groups.ts"
 import { insertUser, operatorUser, withSchema } from "./group-team.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -56,7 +58,7 @@ async function rows(sql: postgres.Sql) {
 const single = migratedSchema({ max: 1, camel: true })
 
 /** A live host with local HTTP and a passing scan. */
-async function host(sql: postgres.Sql) {
+async function host(sql: postgres.Sql, engine = sql) {
   const installs = createSlackInstalls({ sql, cipher })
   const owner = await operatorUser(sql, UserRole.ADMIN)
   await installs.save(install(owner))
@@ -69,21 +71,186 @@ async function host(sql: postgres.Sql) {
   }
   const ntfy = fakeNtfy()
   const messages: unknown[][] = []
-  const send = hostPusher(sql, envOf(env), {
+  const posts: { channel: string; blocks?: { elements?: { value: string }[] }[] }[] = []
+  const send = hostPusher(engine, envOf(env), {
     readAccounts: () => Promise.resolve(ACCOUNTS),
     scan: () => Promise.resolve(true),
     fetch: async (input, init) => {
       const request = new Request(input, init)
       if (request.url !== `https://slack.com/api/chat.postMessage`) return ntfy.fetch(input, init)
-      const { channel, text } = await request.json()
+      const post = await request.json()
+      posts.push(post)
+      const { channel, text } = post
       messages.push([channel, text, request.headers.get(`authorization`)])
       if (channel === `Cbad`) throw new Error(`private response`)
       return Response.json({ ok: true, channel, ts: `1.0` })
     },
   })
   const push = (kind = PushKind.Ask, title = `Question`) => send({ kind, title, body: `A&B` }, null)
-  return { push, installs, first, owner, ntfy, messages, env }
+  return { push, installs, first, owner, ntfy, messages, env, send, posts }
 }
+
+const decisions = migratedSchema({ max: 1, appMax: 1 })
+
+Deno.test(`host Slack: initial and due questions follow each installer's dashboard access`, async () => {
+  await decisions.withSchema(async (sql, app) => {
+    const { send, posts, installs, owner, env, messages } = await host(app, sql)
+    const second = await operatorUser(app, UserRole.ADMIN)
+    await installs.save(install(second, { teamId: `T2`, installerSlackId: `U2` }))
+    await installs.setChannel(second, (await rows(app))[1].id, `C2`)
+    await installs.save(install(owner, { teamId: `T3`, installerSlackId: null }))
+    await installs.setChannel(owner, (await rows(app))[2].id, `C3`)
+    await onAccount(sql, `shop`, `own`)
+    await joinEngineGroup(sql, owner)
+    const client = await otherGroup(sql)
+    await accountInGroup(sql, `client`, client)
+    await onAccount(sql, `site`, `client`)
+    await joinEngineGroup(sql, second, client)
+    const ask = { project: `shop`, question: `acme/site#7 or acme/shop#8?` }
+    const labels = [`Wait for acme/site#7`, `Wait for acme/site#6`]
+    const id = (await recordAsk(sql, new Date(`2026-10-01T00:00:00Z`), {
+      ...ask,
+      source: `ask:session`,
+      kind: `decision`,
+      issue: null,
+      runId: null,
+      options: labels.map((label) => ({ label, detail: `` })),
+      context: ``,
+    }))!
+    const push = () => pushAsk(sql, send, { ...ask, id }, `https://example.org/`, null)
+    const blocks = (channel: string) => posts.find((post) => post.channel === channel)!.blocks
+    await push()
+    const check = () => {
+      expect(posts.map((p) => p.channel).sort()).toEqual([`C1`, `C3`])
+      expect(blocks(`C3`)).toBeUndefined()
+      const shown = `another group's issue or acme/shop#8?`
+      for (const [, text] of messages) expect(text).toContain(shown)
+      expect(JSON.stringify(blocks(`C1`))).toContain(shown)
+      expect(JSON.stringify(posts)).not.toContain(`site#`)
+      posts.length = messages.length = 0
+    }
+    check()
+    await installs.save(install(second, { teamId: `T2`, installerSlackId: null }))
+    const at = new Date(`2026-10-02T00:00:00Z`)
+    await sql`UPDATE asks SET push_due_at = ${at}`
+    await pushDueAsks({
+      sql,
+      push: send,
+      env: envOf(env),
+      now: () => at,
+      readAccounts: () => Promise.resolve(ACCOUNTS),
+      log: (line) => {
+        throw new Error(line)
+      },
+    })
+    check()
+    await installs.save(install(second, { teamId: `T2`, installerSlackId: `U2` }))
+    await joinEngineGroup(sql, second)
+    await push()
+    expect(blocks(`C1`)!.at(-1)!.elements).toMatchObject([
+      { value: `Wait for another group's issue (2)` },
+      { value: `Wait for another group's issue (1)` },
+    ])
+    expect(JSON.stringify(blocks(`C1`))).not.toContain(`site#`)
+    expect(messages.find(([channel]) => channel === `C2`)![1]).toContain(ask.question)
+    expect(blocks(`C2`)!.at(-1)!.elements).toMatchObject(labels.map((value) => ({ value })))
+    const optionLabel = blocks(`C1`)!.at(-1)!.elements![0].value
+    expect(
+      await installs.answer({
+        teamId: `T1`,
+        appId: `A1`,
+        channelId: `C1`,
+        userId: `U1`,
+        messageTs: `4102444800`,
+        input: { askId: id, option: 0, optionLabel },
+        requestId: null,
+      }),
+    ).toBe(true)
+  })
+})
+
+Deno.test(`host Slack: immediate and due decisions offer only current pending choices`, async () => {
+  await decisions.withSchema(async (sql, app) => {
+    const { send, posts, installs, owner, env } = await host(app)
+    const at = new Date(`2026-10-01T00:00:00Z`)
+    const ask = { project: `seed`, question: `Ship?` }
+    const id = (await recordAsk(sql, at, {
+      ...ask,
+      source: `ask:session`,
+      kind: `decision`,
+      issue: null,
+      runId: null,
+      options: [{ label: `Ship`, detail: `private` }],
+      context: ``,
+    }))!
+    const immediate = () => pushAsk(sql, send, { ...ask, id }, `https://example.org/`, null)
+    await immediate()
+    expect(posts.shift()!.blocks).toMatchObject([
+      { text: { text: `seed: decision needed\nShip?\nAnswer: https://example.org/` } },
+      { elements: [{ action_id: `answer:${id}:0`, value: `Ship` }] },
+    ])
+    await sql`UPDATE asks SET push_due_at = ${at}, options = '[{"label":"Wait","detail":""}]'`
+    const logs: string[] = []
+    await pushDueAsks({
+      sql,
+      push: send,
+      env: envOf(env),
+      now: () => at,
+      readAccounts: () => Promise.resolve(ACCOUNTS),
+      log: (line) => logs.push(line),
+    })
+    expect(logs).toEqual([])
+    expect(posts.shift()!.blocks?.[1].elements).toMatchObject([
+      { action_id: `answer:${id}:0`, value: `Wait` },
+    ])
+    for (const field of [`closed_at`, `answered_at`]) {
+      await sql`UPDATE asks SET ${sql(field)} = ${at}`
+      await immediate()
+      expect(posts.shift()!.blocks).toBeUndefined()
+      await sql`UPDATE asks SET ${sql(field)} = NULL`
+    }
+    await sql`INSERT INTO ask_answers (id, ask_id, kind, answered_by) VALUES (${id}, ${id}, 'done', ${owner})`
+    await immediate()
+    expect(posts.shift()!.blocks).toBeUndefined()
+    await sql`UPDATE ask_answers SET undone_at = now()`
+    await immediate()
+    expect(posts.shift()!.blocks?.[1].elements?.[0].value).toBe(`Wait`)
+    await installs.save(install(owner, { installerSlackId: null }))
+    await immediate()
+    expect(posts.shift()!.blocks).toBeUndefined()
+  })
+})
+
+Deno.test(`host Slack: missing decisions and failed group reads leave only ntfy`, async () => {
+  await decisions.withFreshSchema(async (sql, app) => {
+    const { send, posts, ntfy } = await host(app, sql)
+    const ask = { project: `shop`, question: `Ship?` }
+    const id = (await recordAsk(sql, new Date(`2026-10-01T00:00:00Z`), {
+      ...ask,
+      source: `ask:session`,
+      kind: `decision`,
+      issue: null,
+      runId: null,
+      options: [{ label: `Yes`, detail: `` }],
+      context: ``,
+    }))!
+    const push = () => pushAsk(sql, send, { ...ask, id }, `link`, null)
+    await push()
+    expect(posts.shift()!.blocks).toBeDefined()
+    using log = stub(console, `error`, () => {})
+    await sql`UPDATE asks SET options = '[]'`
+    await push()
+    expect(posts.shift()!.blocks).toBeUndefined()
+    await sql`ALTER TABLE group_members RENAME TO unavailable`
+    await push()
+    expect(posts).toEqual([])
+    expect(log.calls.map((call) => call.args)).toEqual([[`Slack lookup failed`]])
+    await sql`DELETE FROM asks WHERE id = ${id}`
+    await push()
+    expect(posts).toEqual([])
+    expect(ntfy.taken).toHaveLength(4)
+  })
+})
 
 Deno.test(`host Slack: questions, failed gates, merges and supplied digests mirror ntfy`, async () => {
   await single.withSchema(async (sql) => {

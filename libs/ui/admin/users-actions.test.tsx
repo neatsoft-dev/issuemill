@@ -278,21 +278,23 @@ describe("one person in the admin app, with the people actions", () => {
     expect(calls).toEqual([["open", "change-role"]])
   })
 
-  it("offers only the roles below the administrator's own, and sends the one picked", async () => {
+  it(`names the user, labels the available role chips, marks the current role and sends the pick`, async () => {
     const calls: unknown[][] = []
     await mount(
       <AdminUserScreen
         {...userProps(calls, { operator: administrator, dialog: "change-role" })}
       />,
     )
+    expect(find(`[data-e2e=admin-action-dialog] h2`).textContent).toBe(`Change Ada Lovelace's role`)
     const radios = [...document.querySelectorAll<HTMLInputElement>("[name=role]")]
     // Each radio sits inside its label, so a press anywhere on the choice picks it.
     expect(radios.every((radio) => radio.closest("label") !== null)).toBe(true)
-    expect(radios.map((radio) => [radio.value, radio.checked])).toEqual([
-      [String(UserRole.VIEWER), true],
-      [String(UserRole.OPERATOR), false],
-      [String(UserRole.SUPERVISOR), false],
-    ])
+    expect(radios.map((radio) => [radio.value, radio.checked, radio.closest(`label`)?.textContent]))
+      .toEqual([
+        [String(UserRole.VIEWER), true, `Viewer (now)`],
+        [String(UserRole.OPERATOR), false, `Operator`],
+        [String(UserRole.SUPERVISOR), false, `Supervisor`],
+      ])
     // The role the person has already changes nothing, so the button waits for another.
     expect(find<HTMLButtonElement>("[data-e2e=admin-action-submit]").disabled).toBe(true)
 

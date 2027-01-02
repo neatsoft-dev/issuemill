@@ -11,7 +11,14 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { canceledWip, type Pipeline, pipelineRef, type RedKind } from "./ci-flake.ts"
 import { gateOutdated, gatePassedHead, requiresMergeCommit } from "./gate-sweep.ts"
 import { failureCategory } from "./failure.ts"
-import { checkState, type GitHub, type MainCommit, type MergeView, RED } from "./github.ts"
+import {
+  checkState,
+  type GitHub,
+  type MainCommit,
+  type MergeView,
+  pushedCommits,
+  RED,
+} from "./github.ts"
 import {
   activeChecks,
   checksHold,
@@ -31,6 +38,7 @@ import {
   RedAct,
   redChecks,
   snapshotRollup,
+  splitApprovals,
   WIP,
 } from "./merge-green.ts"
 import { install } from "@server/engine-settings/install.ts"
@@ -121,12 +129,17 @@ function checksOf(
   const rollup = errored && (!run || canceledWip(run, head))
     ? current.filter((check) => check !== errored)
     : current
-  if (redChecks(rollup)) return Checks.Red
+  const rest = splitApprovals(rollup, rule)
+  if (redChecks(rest.rollup)) return Checks.Red
   if (errored && !run) return null
-  return checksHold(rollup, rule) === null ? Checks.Green : Checks.Pending
+  const why = checksHold(rest.rollup, rest.rule)
+  if (rest.awaited.length > 0 && (why === null || why === NO_CI)) return Checks.Approval
+  return why === null ? Checks.Green : Checks.Pending
 }
 
-function mainOf(commits: readonly MainCommit[]): Main {
+/** What main is to merge on green's hold, which this must agree with. */
+function mainOf(all: readonly MainCommit[]): Main {
+  const commits = pushedCommits(all)
   const at = deciding(commits)
   if (at === null) return Main.Unread
   const { state } = commits[at]
@@ -223,7 +236,9 @@ export function recordPulls(
   ports: MergeDeps,
 ): { ports: MergeDeps; rows(): PullRow[]; waits(): Record<string, string> } {
   const candidates = new Map(toMerge.map((pr) => [pr.pr, pr]))
-  const pushes = new Map(toMerge.map((pr) => [repoOf(pr.pr), pushContext(pr.checks)]))
+  const pushes = new Map(
+    toMerge.map((pr) => [repoOf(pr.pr), pushContext(pr.checks, repoOf(pr.pr))]),
+  )
   const byItem = Map.groupBy(toMerge, (pr) => pr.item)
   const notes = new Map<string, Notes>()
   const mains = new Map<string, Pick<PullFacts, `main` | `push` | `lastPushGreen`>>()
@@ -329,7 +344,12 @@ export function recordPulls(
         async has(pr, head, act) {
           const has = await ports.redHeads.has(pr, head, act)
           // One of another commit, such as the default branch's tip, is not about this head.
-          if (has && act !== RedAct.BaseTried) noting(() => note(pr).acts.add(act))
+          if (
+            has && act !== RedAct.BaseTried && act !== RedAct.TrainFailed &&
+            act !== RedAct.TrainCancelled
+          ) {
+            noting(() => note(pr).acts.add(act))
+          }
           return has
         },
         async tally(pr, head, act) {
@@ -464,34 +484,55 @@ export async function storeMergeWaits(
 ) {
   if (!tickId || !Object.keys(waits).length) return
   try {
-    const write = sql`UPDATE tick_passes SET merge_waits = ${
-      sql.json(waits)
-    } WHERE tick_id = ${tickId}`
+    // Added to what another repository's pass of the same tick stored.
+    const write = sql`UPDATE tick_passes
+      SET merge_waits = COALESCE(merge_waits, '{}'::jsonb) || ${sql.json(waits)}
+      WHERE tick_id = ${tickId}`
     await withDeadline(write, SAVE_LIMIT_MS, () => write.cancel().catch(() => {}))
   } catch (error) {
     report(log, `dispatcher: merge waits not saved`, { error })
   }
 }
 
-const storing = new WeakSet<postgres.Sql>()
+interface Save {
+  /** The rows that wait, one per pull request. */
+  rows: Map<string, PullRow>
+  done: Promise<void>
+}
 
-/** A pass never waits for a save. Ignore a late connection and let the next pass try again. */
-export async function storePullSteps(
+/** The newest save of each database, and the one that waits for the save before it. */
+const saving = new WeakMap<postgres.Sql, Promise<void>>()
+const waiting = new WeakMap<postgres.Sql, Save>()
+
+/**
+ * Saves the rows one save at a time: rows that arrive while one runs wait in the next one, the
+ * newest of a pull request winning. A pass never waits for a save. Never rejects.
+ */
+export function storePullSteps(
   sql: postgres.Sql,
   rows: readonly PullRow[],
   now: () => Date,
   log: (line: string) => void,
 ): Promise<void> {
-  const failed = `dispatcher: pull steps not saved`
-  if (storing.has(sql)) return report(log, `${failed}: the last save still runs`)
-  storing.add(sql)
-  try {
-    const limit = new AbortController()
-    const writing = savePullSteps(sql, rows, now(), limit.signal)
-    await withDeadline(writing, SAVE_LIMIT_MS, () => limit.abort())
-  } catch (error) {
-    report(log, failed, { error })
-  } finally {
-    storing.delete(sql)
+  const queued = waiting.get(sql)
+  const batch = queued?.rows ?? new Map<string, PullRow>()
+  for (const row of rows) batch.set(row.pr, row)
+  if (queued) return queued.done
+  const save = async () => {
+    waiting.delete(sql)
+    try {
+      const limit = new AbortController()
+      const writing = savePullSteps(sql, [...batch.values()], now(), limit.signal)
+      await withDeadline(writing, SAVE_LIMIT_MS, () => limit.abort())
+    } catch (error) {
+      report(log, `dispatcher: pull steps not saved`, { error })
+    }
   }
+  const running = saving.get(sql)
+  const done: Promise<void> = (running ? running.then(save) : save()).then(() => {
+    if (saving.get(sql) === done) saving.delete(sql)
+  })
+  saving.set(sql, done)
+  if (running) waiting.set(sql, { rows: batch, done })
+  return done
 }

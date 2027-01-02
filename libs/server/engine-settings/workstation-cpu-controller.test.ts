@@ -1,4 +1,5 @@
 import { expect } from "@std/expect"
+import { FakeTime } from "@std/testing/time"
 import type { WorkstationCpu } from "@domain/engine"
 import { type Desktop, quotaCpus, type SliceCpu } from "@server/engine-runs/slice-cpu.ts"
 import type { WorkstationCpuStatus } from "./workstation-cpu.ts"
@@ -316,7 +317,7 @@ Deno.test(`a failure is logged when its message changes, not on every step`, asy
   expect(it.logs).toEqual([`no bus`, `still no bus`, `no bus`])
 })
 
-Deno.test(`the loop never runs two steps at once and stops after the step in hand`, async () => {
+Deno.test(`the loop never overlaps steps and discards a read on stop`, async () => {
   const it = world()
   const stop = new AbortController()
   let running = 0
@@ -331,5 +332,97 @@ Deno.test(`the loop never runs two steps at once and stops after the step in han
     return await read()
   }
   await runWorkstationCpu(it.deps, stop.signal)
-  expect([most, reads, it.reports.length]).toEqual([1, 3, 3])
+  expect([most, reads, it.reports.length]).toEqual([1, 3, 2])
 })
+
+for (const operation of [`read`, `record`, `report`] as const) {
+  Deno.test(`a stalled ${operation} times out once, queues nothing and resumes with fresh settings`, async () => {
+    using time = new FakeTime()
+    const it = world()
+    const stop = new AbortController()
+    const pending = Promise.withResolvers<void>()
+    const store = it.deps.store
+    const read = store.read
+    const original = { ...store }
+    let reads = 0
+    let waits = 0
+    store.read = () => {
+      reads++
+      const result = read()
+      return operation === `read` ? pending.promise.then(() => result) : result
+    }
+    if (operation !== `read`) store[operation] = () => pending.promise
+    it.deps.sleep = () => {
+      waits++
+      return new Promise((resolve) => setTimeout(resolve, 5000))
+    }
+    const running = runWorkstationCpu(it.deps, stop.signal)
+    await time.runMicrotasks()
+    for (let i = 0; i < 3; i++) {
+      await time.tickAsync(5000)
+      await time.runMicrotasks()
+    }
+    expect(it.logs).toEqual([`the CPU budget step failed: store.${operation} timed out`])
+    expect(waits).toBe(3)
+    expect(reads).toBe(1)
+    it.now.settings = { ...budgets, selection: `away` }
+    Object.assign(store, original)
+    pending.resolve()
+    await time.runMicrotasks()
+    expect(it.sets).toEqual(operation === `read` ? [] : [4])
+    expect(it.reports).toEqual([])
+    await time.tickAsync(5000)
+    await time.runMicrotasks()
+    expect(it.reports.map((report) => report.targetPercent)).toEqual([100])
+    stop.abort()
+    await time.tickAsync(5000)
+    await running
+  })
+
+  Deno.test(`stop exits during a pending ${operation} without waiting for its deadline`, async () => {
+    using time = new FakeTime()
+    const it = world()
+    const stop = new AbortController()
+    let started = false
+    it.deps.store[operation] = () => {
+      started = true
+      return new Promise<never>(() => {})
+    }
+    let done = false
+    const running = runWorkstationCpu(it.deps, stop.signal).then(() => done = true)
+    await time.runMicrotasks()
+    expect(started).toBe(true)
+    stop.abort()
+    await time.runMicrotasks()
+    expect(done).toBe(true)
+    await running
+    expect(it.logs).toEqual([])
+  })
+
+  Deno.test(`a rejected ${operation} logs once and retries until success`, async () => {
+    const it = world()
+    const original = { ...it.deps.store }
+    it.deps.store[operation] = () => Promise.reject<never>(new Error(`offline`))
+    await loop(it, 3, (at) => {
+      if (at === 1) Object.assign(it.deps.store, original)
+    })
+    expect(it.logs).toEqual([`the CPU budget step failed: offline`])
+    expect(it.reports).toHaveLength(1)
+  })
+}
+
+for (const live of [2, null, undefined] as const) {
+  Deno.test(`a matching configured quota is restored only for readable drift (live ${live})`, async () => {
+    const it = world({ quota: 4 })
+    const quota = it.deps.host.quota
+    it.deps.host.quota = () =>
+      it.sets.length ? quota() : Promise.resolve({
+        configured: { cpus: 4, step: 1e-6 },
+        live: live === 2 ? { cpus: live, step: 1e-6 } : live,
+      })
+    const status = await it.step()
+    expect(it.sets).toEqual(live === 2 ? [4] : [])
+    expect(it.records).toEqual(live === null ? [] : [50])
+    expect(status.actualCpus).toBe(live === null ? null : 4)
+  })
+}

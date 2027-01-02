@@ -1,9 +1,9 @@
 # The Issuemill website: the first ten posts
 
-Part of [the website requirements](report.md). Each post below is a proposal in the shape the
-`blog-post` skill asks for: the title, the reader, the exact search question, the one next step,
-the outline, the interactive part if a claim is worth testing, and the first-hand proof that must
-exist before the post is written.
+Part of the website requirements, `report.md` (not in the public copy). Each post below is a
+proposal in the shape the `blog-post` skill asks for: the title, the reader, the exact search
+question, the one next step, the outline, the interactive part if a claim is worth testing, and the
+first-hand proof that must exist before the post is written.
 
 ## Rules for all ten
 

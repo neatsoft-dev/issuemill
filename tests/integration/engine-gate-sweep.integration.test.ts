@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import { ghCli, sweepGates } from "@server/engine-queue/+lib.ts"
+import { oweSweeps } from "@server/engine-queue/gate-sweep.ts"
 import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
 import { migratedSchema } from "./migrated-schema.ts"
 
@@ -86,3 +87,93 @@ for (const [live, which] of [[true, `the own pause`], [false, `the mirrored paus
     })
   })
 }
+
+const sweepRow = (sql: postgres.Sql) => sql`SELECT swept_at, owed FROM gate_sweep`
+const later = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000)
+
+/** A gate sweep at {@link NOW} that owes acme/rostok its own search. */
+const owing = (sql: postgres.Sql) =>
+  sql`INSERT INTO gate_sweep (swept_at, owed) VALUES (${NOW}, ${[`acme/rostok`]}::text[])`
+
+Deno.test(`asking for a search adds each repository once and needs no newer full search`, async () => {
+  await withSchema(async (sql) => {
+    // No sweep stored: a full one is due anyway.
+    await oweSweeps(sql, [`acme/rostok`], NOW)
+    expect(await sweepRow(sql)).toEqual([])
+    await owing(sql)
+    await oweSweeps(sql, [`acme/rostok`, `acme/seed`], later(1))
+    const [row] = await sweepRow(sql)
+    expect([...row.owed].sort()).toEqual([`acme/rostok`, `acme/seed`])
+    expect(row.swept_at).toEqual(NOW)
+    await sql`UPDATE gate_sweep SET swept_at = ${later(20)}, owed = '{}'`
+    await oweSweeps(sql, [`acme/rostok`], later(1))
+    expect(await sweepRow(sql)).toEqual([{ swept_at: later(20), owed: [] }])
+  })
+})
+
+for (
+  const [when, minutes, paused, searched, left] of [
+    [`a full one is due`, 20, false, undefined, []],
+    [`none is due`, 1, false, [`acme/rostok`], []],
+    [`merges are paused`, 1, true, undefined, [`acme/rostok`]],
+  ] as const
+) {
+  Deno.test(`a sweep with a repository owed, when ${when}`, async () => {
+    await withSchema(async (sql) => {
+      await owing(sql)
+      if (paused) await pause(sql, false, OWNER_PAUSE)
+      const result = await sweepGates({ sql, github: ghCli(gatePassed().exec) }, later(minutes))
+      expect(result.searched).toEqual(searched && [...searched])
+      expect(result.found.map(({ pr }) => pr)).toEqual(paused ? [] : [GATE_PR])
+      expect(await sweepRow(sql)).toEqual([
+        { swept_at: minutes === 20 ? later(20) : NOW, owed: [...left] },
+      ])
+    })
+  })
+}
+
+Deno.test(`#3528 with few GitHub requests left a due full sweep waits and an owed search goes on`, async () => {
+  await withSchema(async (sql) => {
+    await owing(sql)
+    const sweep = async (low: boolean) => {
+      const github = ghCli(gatePassed().exec)
+      const { searched, found } = await sweepGates({ sql, github, restLow: () => low }, later(20))
+      return { searched, found: found.map(({ pr }) => pr) }
+    }
+    expect(await sweep(true)).toEqual({ searched: [`acme/rostok`], found: [GATE_PR] })
+    expect(await sweep(true)).toEqual({ searched: undefined, found: [] })
+    expect(await sweepRow(sql)).toEqual([{ swept_at: NOW, owed: [] }])
+    expect(await sweep(false)).toEqual({ searched: undefined, found: [GATE_PR] })
+  })
+})
+
+Deno.test(`a sweep with nothing due or owed reads nothing`, async () => {
+  await withSchema(async (sql) => {
+    await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
+    const fake = gatePassed()
+    const result = await sweepGates({ sql, github: ghCli(fake.exec) }, later(1))
+    expect(result).toEqual({ found: [], lines: [] })
+    expect(fake.calls).toEqual([])
+  })
+})
+
+Deno.test(`of two overlapping sweeps only one gets the owed repositories`, async () => {
+  await withSchema(async (sql) => {
+    await owing(sql)
+    const held = Promise.withResolvers<void>()
+    const locked = Promise.withResolvers<void>()
+    // Holds the row so that both sweeps wait on it together.
+    const holder = sql.begin(async (tx) => {
+      await tx`SELECT 1 FROM gate_sweep FOR UPDATE`
+      locked.resolve()
+      await held.promise
+    })
+    await locked.promise
+    const both = [1, 2].map(() => sweepGates({ sql, github: ghCli(gatePassed().exec) }, later(1)))
+    await new Promise((done) => setTimeout(done, 300))
+    held.resolve()
+    await holder
+    const results = await Promise.all(both)
+    expect(results.filter((result) => result.searched)).toHaveLength(1)
+  })
+})

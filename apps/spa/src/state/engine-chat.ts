@@ -20,13 +20,8 @@ import { RealtimeRequestError } from "@spy4x/realtime"
 import { ReadRefused } from "@spy4x/realtime/read-cache"
 import { callCommand, type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
-import {
-  copyTime,
-  type EngineReadFailure,
-  failedRead,
-  readFailure,
-  refusedRead,
-} from "./engine-read.ts"
+import { createDataAge } from "./data-age.ts"
+import { type EngineReadFailure, failedRead, readFailure, refusedRead } from "./engine-read.ts"
 import { READ_KEYS } from "./read-keys.ts"
 import type { ChatImageDraft } from "@ui/chat-screen.tsx"
 import type { Message } from "@ui/shell/message.ts"
@@ -180,8 +175,11 @@ export function createEngineChatStore(
 ) {
   const chat = signal<EngineChat | null>(null)
   const list = signal<EngineChatList | null>(null)
-  const chatReadAt = signal<string | null>(null)
-  const listReadAt = signal<string | null>(null)
+  const chatAge = createDataAge()
+  const listAge = createDataAge()
+  const chatReadAt = chatAge.readAt
+  const listReadAt = listAge.readAt
+  const refreshing = signal(false)
   const error = signal<string | null>(null)
   const missing = signal<string | null>(null)
   const sending = signal(false)
@@ -219,7 +217,9 @@ export function createEngineChatStore(
     const open = target
     if (!isOpen() || open === null) return
     const read = ++reads
+    const startedAt = Date.now()
     const current = () => read === reads && opened > 0 && target === open
+    refreshing.value = true
     try {
       if (`chat` in open) {
         const id = open.chat
@@ -234,12 +234,18 @@ export function createEngineChatStore(
           (copy) => {
             if (!current() || (copy && chat.value !== null)) return false
             chat.value = copy?.value ?? null
-            chatReadAt.value = copy ? copyTime(copy) : null
+            if (copy) chatAge.copied(copy.savedAt)
+            else chatAge.reset()
           },
         )
         if (!current()) return
-        chat.value = answer.value
-        chatReadAt.value = copyTime(answer)
+        if (answer.fresh) {
+          chat.value = answer.value
+          chatAge.fresh()
+        } else if (chat.value === null) {
+          chat.value = answer.value
+          chatAge.copied(answer.savedAt)
+        } else chatAge.failed(startedAt)
       } else {
         const run = askedRun(open)
         const answer = await device.through(
@@ -251,12 +257,18 @@ export function createEngineChatStore(
           (copy) => {
             if (!current() || (copy && list.value !== null)) return false
             list.value = copy?.value ?? null
-            listReadAt.value = copy ? copyTime(copy) : null
+            if (copy) listAge.copied(copy.savedAt)
+            else listAge.reset()
           },
         )
         if (!current()) return
-        list.value = answer.value
-        listReadAt.value = copyTime(answer)
+        if (answer.fresh) {
+          list.value = answer.value
+          listAge.fresh()
+        } else if (list.value === null) {
+          list.value = answer.value
+          listAge.copied(answer.savedAt)
+        } else listAge.failed(startedAt)
       }
       error.value = null
       missing.value = null
@@ -264,7 +276,7 @@ export function createEngineChatStore(
       if (!current()) return
       if (cause instanceof ReadRefused && (cause.failure as { missing?: boolean }).missing) {
         chat.value = null
-        chatReadAt.value = null
+        chatAge.reset()
         error.value = null
         missing.value = `chat` in open ? open.chat : null
         return
@@ -273,10 +285,13 @@ export function createEngineChatStore(
       if (failed.refused) {
         chat.value = null
         list.value = null
-        chatReadAt.value = null
-        listReadAt.value = null
-      }
+        chatAge.reset()
+        listAge.reset()
+      } else if (`chat` in open && chat.value !== null) chatAge.failed(startedAt)
+      else if (!(`chat` in open) && list.value !== null) listAge.failed(startedAt)
       error.value = failed.error
+    } finally {
+      if (current()) refreshing.value = false
     }
   }
 
@@ -308,10 +323,11 @@ export function createEngineChatStore(
       }
       // Another page: drop what the last one showed, so it never stands in for this one.
       reads++
+      refreshing.value = false
       chat.value = null
       list.value = null
-      chatReadAt.value = null
-      listReadAt.value = null
+      chatAge.reset()
+      listAge.reset()
       error.value = null
       missing.value = null
       // `asked` stays: a new chat's question opens that chat's page, which focuses its answer.
@@ -508,11 +524,12 @@ export function createEngineChatStore(
     imageError.value = null
     draft.value = ``
     reads++
+    refreshing.value = false
     target = null
     chat.value = null
     list.value = null
-    chatReadAt.value = null
-    listReadAt.value = null
+    chatAge.reset()
+    listAge.reset()
     error.value = null
     missing.value = null
     sending.value = false
@@ -529,6 +546,7 @@ export function createEngineChatStore(
     list,
     chatReadAt,
     listReadAt,
+    refreshing,
     error,
     missing,
     sending,

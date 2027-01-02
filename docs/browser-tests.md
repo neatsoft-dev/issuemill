@@ -4,8 +4,18 @@ This page runs the Playwright specs in `e2e/` and says which of them CI runs, an
 
 You need:
 
-- A container tool: Podman, or Docker with `CONTAINER_PROVIDER=docker`.
-- The Chromium of the pinned Playwright.
+- A container tool, installed and running: Podman or Docker. `e2e:local` takes the one that is
+  installed, and Podman when both are; `CONTAINER_PROVIDER` names another choice.
+- `curl` and `openssl`.
+- The Chromium of the pinned Playwright: `deno task e2e:browser`. `E2E_CHROMIUM` names another
+  Chromium binary to use instead.
+- For every spec but the website's, a system that resolves `app.localhost`. Many do by themselves.
+  Where `getent hosts app.localhost` prints nothing, `e2e:local` stops and asks for this line in
+  `/etc/hosts`:
+
+  ```text
+  127.0.0.1 app.localhost
+  ```
 
 ## Run them
 
@@ -23,6 +33,7 @@ deno task e2e:local
 | One spec                    | `deno task e2e:local e2e/sessions.e2e.ts`        |
 | The test at one line        | `deno task e2e:local e2e/sessions.e2e.ts:42`     |
 | Tests by name               | `deno task e2e:local -g "signing another"`       |
+| The specs of some tiers     | `deno task e2e:local --tier=issuemill,core`      |
 | One website spec            | `deno task e2e:local e2e/mpa/site.mpa.ts`        |
 | Against the `dev` stack     | `deno task e2e`, at http://app.localhost         |
 | The report of the last run  | `deno task e2e:report`                           |
@@ -60,10 +71,40 @@ dark, at 390, 360 and 1440 px, on the same stack of its own, and prints the fold
 | Now, with a group that stands still  | `deno task screens --setup now-standstill` |
 | Projects, with a long project name | `deno task screens --setup projects-long-name` |
 
+On a busy machine, `--once` saves one screenshot (English, light, 390 px) instead of twelve, and
+`--with` runs one app spec on the same stack, so the two need one start:
+
+```sh
+deno task screens /notes --once --with e2e/notes.e2e.ts
+```
+
 A page that needs data first takes `--setup <name>` in place of the route: the setup seeds the data
 for each language's new account and returns the route to open. To add one, add its name and role to
 `SETUPS` in `e2e/fixtures/screen-walk.ts` and a function in `e2e/fixtures/screen-walk-setups.ts`
 that calls the `/api/test/*` dev routes and returns the route.
+
+## Tiers
+
+Every `e2e/*.e2e.ts` is in one tier, listed in `TIERS` in
+[`infra/scripts/e2e-local-plan.ts`](../infra/scripts/e2e-local-plan.ts). The
+hourly run leaves out `seed-hidden` when every changed file is known to spare the hidden pages
+([the engine update](homelab-engine-jobs.md#the-engine-update)); every other run takes every spec.
+
+| Tier          | Holds                                                                          |
+| ------------- | ------------------------------------------------------------------------------ |
+| `issuemill`   | The pages Issuemill shows                                                      |
+| `core`        | What every page relies on, such as sign-in, the shell, groups and offline      |
+| `seed-hidden` | Seed's pages the SPA links from nowhere, and admin pages without an engine part |
+
+To add a spec, add its file name to one tier. When in doubt, pick `core`: a spec wrongly in
+`seed-hidden` could miss a break. A `seed-hidden` spec must not open a page whose files `SHOWN_ONLY`
+in [`infra/scripts/affected.ts`](../infra/scripts/affected.ts) lists. `deno task check` fails and
+names a spec with no tier or two, and a tier's name with no file.
+
+`--tier` takes one tier or several, separated by commas. It refuses a named spec, `--smoke` and a
+website spec beside it. `--shard=<i>/<n>` (or `--shard <i>/<n>`) then takes every n-th spec of the
+chosen ones, from the i-th on, so the n shards together run each once. A shard that gets no spec
+says so and passes without starting anything. Without `--tier`, `--shard` goes to Playwright.
 
 ## The two passes
 
@@ -81,14 +122,17 @@ A run that needs both makes two passes: the dev server first, then the built SPA
 - The traces of a pass's failed tests stay in `results/` of its report folder, whatever the
   reporter: open one with `deno run -A npm:playwright@1.57.0 show-trace <trace.zip>`. A run with
   `CI` set records none.
-- `E2E_SPA=dev` or `E2E_SPA=built` puts every spec on that one server.
+- `E2E_SPA=dev` or `E2E_SPA=built` puts every spec on that one server. The hourly and nightly
+  `e2e-full` step sets `built`.
 - A spec that saves screenshots for a reviewer saves them under `e2e/results/shots/`, which git
   ignores. The HTML reporter empties `e2e/report` when it writes the report, so a file saved there
   is gone when the run ends.
 
 ## What CI runs
 
-The hourly release check requests a manual run on the pinned main commit.
+The hourly release check requests a manual run on the pinned main commit. It starts the browser
+steps only when the changes since the last green commit can reach them, and every step in any doubt
+([the CI guide](woodpecker-ci-setup.md)).
 A PR never starts a browser workflow. Run the affected specs locally before pushing.
 See [the CI guide](woodpecker-ci-setup.md) for the workflows.
 

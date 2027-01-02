@@ -11,7 +11,8 @@ through PgBouncer, read access to `~/.claude/projects`, and `gh` signed in to Gi
 
 ## What it does
 
-One pass, every 10 minutes from a systemd timer ([homelab-engine-data.md](homelab-engine-data.md#the-transcript-import)):
+One pass, every 10 minutes from a systemd timer
+([homelab-engine-data.md](homelab-engine-data.md#the-transcript-import)):
 
 1. Takes a session-level advisory lock, so two passes run one after the other.
 2. Reads `import_since` from `engine_meta`, or stores the current time there when it is missing.
@@ -73,12 +74,29 @@ transcript is gone. A subagent's lines carry their main session's id and still b
 subagent. A `pr-link` row is keyed by its session too, so a copied link adds a row for the fork, as
 the old engine did.
 
-Values go through the mirror's column types ([engine-mirror-views.md](engine-mirror-views.md#type-mapping)),
+Values go through the mirror's column types
+([engine-mirror-views.md](engine-mirror-views.md#type-mapping)),
 and text is stored as SQLite would read it back: cut at its first NUL, with half a surrogate pair
 replaced by U+FFFD. So an imported row equals the row the old engine stored. `cost_micros` comes
 from the one price table, `libs/server/engine-runs/cost.ts`; a model it does not list leaves the
 cost empty. `duration_ms` is computed with the migration's `engine_julianday` and `engine_round`,
 which give SQLite's result to the millisecond.
+
+## Message expiry
+
+No job expires messages yet. The future 90-day cleanup chooses eligible run IDs and calls
+`expireMessages` first in its READ COMMITTED transaction. It takes the import lock until commit.
+A pass already running finishes first. A rollback restores the messages and removes the markers.
+
+`engine_expired_transcripts` records each supplied ID once, even before its first import.
+Expiry removes the root and subagent messages whose owning session has that `transcript_session`.
+`engine_expired_messages` keeps only the message UUID, session ID and time. Both stall reports
+read live and expired times through `engine_message_times`.
+
+An import skips messages from an expired transcript, lines naming one as their source and any
+previously removed UUID, even in a copy without a source ID. A fork that already owned a copy
+because the original was missing keeps it until the fork expires. Calls, costs, tools, links,
+session metadata and file offsets still follow the usual import rules.
 
 ## Untrusted input
 
@@ -99,6 +117,9 @@ in the host's transcripts since 2026-11-06 is 3 MB. A last line with no newline 
 again on every pass until it ends.
 
 ## PR stats
+
+While GitHub's REST requests [run low](queue-dispatch.md#when-githubs-requests-run-out), a pass
+skips this step and the main CI one, and asks GitHub nothing.
 
 After the transcripts, the pass reads the state, merge time, size, title and merge commit of
 those PRs with
@@ -126,8 +147,8 @@ as the old engine did (`libs/server/engine-import/pr-stats.ts`):
 - A `gh` failure, a call that takes over 30 seconds, output that is not the JSON above (a missing
   `title` or `mergeCommit` included), or a value the column refuses (a merge time that is no ISO
   8601 UTC time, a size above 2,147,483,647) only moves the PR's `checked_at`, and it keeps the
-  values it had. So the PR is tried again an hour later. An empty `mergedAt` is stored as no merge time; a `mergeCommit` of `null` keeps
-  the stored one.
+  values it had. So the PR is tried again an hour later. An empty `mergedAt` is stored as no merge
+  time; a `mergeCommit` of `null` keeps the stored one.
 - A row counts as changed, and so wakes the dashboard, only when its state, merge time, size, title
   or merge commit changed. A PR read again with the same answer only moves `checked_at`.
 
@@ -138,41 +159,56 @@ the pass; the PRs stored before stay, and the next pass reads the rest.
 
 The task may run `gh` and no other program (`--allow-run=gh`). The unit's `PATH` holds
 `/usr/bin/gh`, which signs in as the user who runs the timer, as for the old engine's
-`agent-import.service`. Until the old engine stops, both read up to 50 PRs and 50 commit statuses
-every 10 minutes: at most 600 `gh pr view` calls an hour against GitHub's GraphQL limit and 600
-`gh api` calls against its REST limit, each 5,000 an hour for a signed-in user. `gh` prints what
-GitHub returns: a `state` or `title` of any length is stored as text, costing its size in memory
-and the row.
+`agent-import.service`. Until the old engine stops, both read up to 50 PRs and 50 commit rollups
+every 10 minutes: at most 600 `gh pr view` calls and 600 `gh api graphql` rollup calls an hour
+against GitHub's GraphQL limit (more for commits with over 100 checks), 5,000 points an hour for a
+signed-in user. `gh` prints what GitHub returns: a `state` or `title` of any length is stored as
+text, costing its size in memory and the row.
 
 ## Main CI
 
-Then the pass reads whether each recent merge broke the default branch: the combined status of
-its merge commit, where the push pipeline reports, with `gh api repos/<repo>/commits/<sha>/status`,
-as the old engine's `refreshMainCi` did (`libs/server/engine-import/main-ci.ts`). It fills
+Then the pass reads whether each recent merge broke the default branch: the GraphQL
+`statusCheckRollup` of its merge commit, which includes both commit statuses and GitHub Actions
+check runs, with `gh api graphql` (`libs/server/engine-import/main-ci.ts`). It fills
 `engine_pr_stats.main_ci`, whose red merges `v_red_main` lists and whose red periods `v_goal`'s
 `red_main` counts ([engine-mirror-views.md](engine-mirror-views.md#the-views)).
 
 - It reads up to 50 MERGED rows with a merge commit, merged in the 3 days before the pass, whose
   `main_ci` is empty or `pending`: earliest merge first, then by URL compared byte for byte.
-- Only the statuses that decide the merge count: a status whose context starts with
-  `ci/woodpecker/` but not `ci/woodpecker/push/` (Woodpecker's cron, pr, tag, manual and
-  deployment pipelines, such as the nightly browser run) is dropped. Any other CI, and a status
-  without a context, counts.
-- With no status dropped, `success`, `failure`, `error` and `pending` are stored as GitHub gives
-  them. With one dropped, the state is the worst counted one: `failure`, then `error`, then
-  `pending`, else `success`; a counted state GitHub may add later leaves the row as it was.
-- A `failure` or `error` whose every failed or errored counted status says `Pipeline was canceled`
-  or `Pipeline was skipped` (any case, spaces trimmed) is stored as `canceled`, so a pipeline a
-  newer push dropped does not count as red.
-- A commit with no counted status stays `pending` for 2 hours after the merge, then is stored as
-  `none`, a repository without CI.
+- It paginates `contexts(first: 100, after: $after)` up to 10 pages (1,000 checks) per commit,
+  matching `libs/server/engine-queue/github.ts`. A commit with more than 10 pages, or one that
+  reports `hasNextPage` without an `endCursor`, leaves the row as it was.
+- Only the checks that decide the merge count:
+  - A `StatusContext` whose context starts with `ci/woodpecker/` but not `ci/woodpecker/push/`
+    (Woodpecker's cron, pr, tag, manual and deployment pipelines, such as the nightly browser run)
+    is dropped. Any other CI status, and a status without a context, counts.
+  - A `CheckRun` with a `checkSuite.workflowRun` counts only when its event is `push` (dropping
+    `schedule`, `pull_request`, `pull_request_target`, `pull_request_review`, `merge_group`,
+    `workflow_dispatch`, `release`, `create`, `deployment` and any other non-push event). A
+    non-Actions `CheckRun` without a `workflowRun` still counts.
+- Per counted check:
+  - `StatusContext`: `success` stays `success`; `pending` and `expected` become `pending`;
+    `failure` and `error` become `canceled` when the description is `Pipeline was canceled` or
+    `Pipeline was skipped` (any case, spaces trimmed), else stay `failure`/`error`.
+  - `CheckRun`: `QUEUED`, `IN_PROGRESS`, `WAITING`, `PENDING` and `REQUESTED` become `pending`.
+    When `COMPLETED`, `SUCCESS` and `NEUTRAL` become `success`; `FAILURE`, `TIMED_OUT`,
+    `STARTUP_FAILURE` and `ACTION_REQUIRED` become `failure`; `CANCELLED` and `STALE` become
+    `canceled`; `SKIPPED` becomes `skipped`. Any other status or conclusion is unknown.
+- With no contexts returned (including `statusCheckRollup: null`), a `null`, `pending` or
+  `expected` rollup state stays `pending` for 2 hours after the merge, then becomes `none`;
+  `failure`, `error` and `success` are stored lowercase. With contexts returned but none counted,
+  it also becomes `pending` for 2 hours, then `none`.
+- Otherwise, any unknown counted check leaves the row as it was. Known checks combine by
+  precedence: `failure`, then `error`, then `pending`, then `canceled`, then `success`. When every
+  counted check is `skipped`, the result is `canceled` (so `SUCCESS` beside `SKIPPED` is `success`,
+  and `CANCELLED` beside `SUCCESS` is `canceled`).
 - Every state but `pending` is final and never read again; nor is a merge older than 3 days.
   Older merges, and a `pending` the import left, take the old file's state through the
   [mirror](engine-mirror.md#what-is-mirrored) until the old engine stops.
-- A `gh` failure, a call over 30 seconds, output that is not that JSON, a state GitHub may add
-  later, a repository that does not look like `owner/name`, or a merge commit that is not 40
-  lowercase hex characters leaves the row as it was. Such a row is read again on each pass until it
-  is 3 days old.
+- A `gh` failure, a call over 30 seconds, output that is not that JSON, a missing repository or
+  commit object, an unknown state, a repository that does not look like `owner/name`, or a merge
+  commit that is not 40 lowercase hex characters leaves the row as it was. Such a row is read
+  again on each pass until it is 3 days old.
 - A row counts as changed only when its `main_ci` changed.
 
 Like the PR stats, the step never fails the pass and runs even when the PR stats stopped early.
@@ -222,6 +258,7 @@ only the other fields of its final rows can match.
 
 ## Next
 
-- [Fill the engine's data on the host](homelab-engine-data.md#the-transcript-import): install and check the timer.
+- [Fill the engine's data on the host](homelab-engine-data.md#the-transcript-import): install and
+  check the timer.
 - [Mirror the old engine's data](engine-mirror.md): the tables the old engine still owns.
 - [The operator's dashboard](engine-overview.md): what the imported data shows.

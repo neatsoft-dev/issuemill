@@ -26,6 +26,21 @@ export enum RunStatus {
   Limited = 11,
 }
 
+/** One closing step, in the order `finish` does them; stored in `runs.closing_steps`. */
+export enum ClosingStep {
+  RunPushes = 1,
+  SignInNotice,
+  OverAlert,
+  AlertPush,
+  /** Retired: kept so `GoodPush`..`FailureHold` keep their stored numbers. */
+  InjectionPush,
+  GoodPush,
+  /** Due only when the closing transaction could not store the asks. */
+  Asks,
+  Lessons,
+  FailureHold,
+}
+
 /** What a `run_events` row records. The numbers are stored in `run_events.kind`. */
 export enum RunEventKind {
   Start = 1,
@@ -128,6 +143,11 @@ export interface Run {
    * without it is Claude Code's.
    */
   provider?: Provider
+  /**
+   * The machine it runs on (`runs.worker_node`): `null` or unset is the engine's own host. Another
+   * machine's run has no unit here, so this host never closes or stops it.
+   */
+  workerNode?: string | null
 }
 
 /** How long a graceful stop waits for the run to wrap up before the supervisor stops it at once. */

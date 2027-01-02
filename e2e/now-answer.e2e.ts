@@ -30,7 +30,7 @@ async function openAsk(request: APIRequestContext, data: Record<string, unknown>
 
 /** The pairs of texts in one row that are drawn over each other, each as "first | second". */
 function overlaps(row: Element): string[] {
-  const texts: { text: string; box: DOMRect }[] = []
+  const texts: { node: Node; box: DOMRect }[] = []
   const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
   while (walker.nextNode()) {
     const range = document.createRange()
@@ -46,17 +46,19 @@ function overlaps(row: Element): string[] {
         bottom = Math.min(bottom, clip.bottom)
       }
       if (right <= left || bottom <= top) continue
-      const text = walker.currentNode.textContent ?? ``
-      texts.push({ text, box: new DOMRect(left, top, right - left, bottom - top) })
+      const box = new DOMRect(left, top, right - left, bottom - top)
+      texts.push({ node: walker.currentNode, box })
     }
   }
-  return texts.flatMap(({ text, box }, i) =>
+  // Chromium can return overlapping rectangles for one truncated text node.
+  return texts.flatMap(({ node, box }, i) =>
     texts.slice(i + 1)
       .filter((other) =>
+        node !== other.node &&
         Math.min(box.right, other.box.right) - Math.max(box.left, other.box.left) > 1 &&
         Math.min(box.bottom, other.box.bottom) - Math.max(box.top, other.box.top) > 4
       )
-      .map((other) => `${text} | ${other.text}`)
+      .map((other) => `${node.textContent} | ${other.node.textContent}`)
   )
 }
 
@@ -88,7 +90,11 @@ test.describe("answering on Now", () => {
         const response = await route.fetch()
         const body = await response.json()
         const row = body.waiting.rows.find((r: { title: string }) => r.title.includes(tag))
-        const old = { ...row, issue: `spy4x/seed#226200`, title: `Rotate the key ${tag} on Friday` }
+        const old = {
+          ...row,
+          issue: `spy4x/seed#226200`,
+          title: `Rotate the key ${tag} on Friday before it expires and verify the rollout`,
+        }
         body.waiting.rows = [
           { ...old, pushedAt: at },
           { ...old, askId: uuidV7(), answer: answer(`Ship today`) },
@@ -358,7 +364,7 @@ test.describe("answering on Now", () => {
       const opened = page.waitForEvent(`popup`, { timeout: 10_000 })
       await page.touchscreen.tap(link.x + link.width / 2, link.y - 8)
       const issue = await opened
-      expect(issue.url()).toBe(`https://github.com/spy4x/seed/issues/1`)
+      await expect(issue).toHaveURL(`https://github.com/spy4x/seed/issues/1`)
       await issue.close()
       await toggle.tap()
 

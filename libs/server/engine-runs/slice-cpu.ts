@@ -58,6 +58,7 @@ export function parseOnlineCpus(text: string): number | null {
 export function parseSessionIds(stdout: string): string[] | null {
   const ids = stdout.split(`\n`).filter((line) => line.trim())
     .map((line) => line.trim().split(/\s+/)[0])
+  if (new Set(ids).size !== ids.length) return null
   return ids.every((id) => /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(id)) ? ids : null
 }
 
@@ -180,16 +181,32 @@ export function sliceCpu(spawn?: CommandSpawner): SliceCpu {
       return done.success ? parseOnlineCpus(done.stdout) : null
     },
     async desktops() {
-      const listed = await run([`loginctl`, `list-sessions`, `--no-legend`])
-      const ids = listed.success ? parseSessionIds(listed.stdout) : null
-      if (!ids?.length) return ids && []
-      const shown = await run([
-        `loginctl`,
-        `show-session`,
-        ...ids,
-        ...[`Id`, `Remote`, `Type`, `Class`, `State`, `LockedHint`].flatMap((name) => [`-p`, name]),
-      ])
-      return shown.success ? parseDesktops(shown.stdout, ids) : null
+      const list = async () => {
+        const listed = await run([`loginctl`, `list-sessions`, `--no-legend`])
+        return listed.success ? parseSessionIds(listed.stdout) : null
+      }
+      const read = async (ids: string[]) => {
+        if (!ids.length) return []
+        const properties = [`Id`, `Remote`, `Type`, `Class`, `State`, `LockedHint`]
+        const shown = await run([
+          `loginctl`,
+          `show-session`,
+          ...ids,
+          ...properties.flatMap((name) => [`-p`, name]),
+        ])
+        return shown.success ? parseDesktops(shown.stdout, ids) : null
+      }
+
+      const ids = await list()
+      if (!ids) return null
+      const desktops = await read(ids)
+      if (desktops) return desktops
+
+      // Retry once, only if a session closed between listing and reading.
+      const fresh = await list()
+      if (!fresh) return null
+      const current = new Set(fresh)
+      return ids.some((id) => !current.has(id)) ? read(fresh) : null
     },
     async quota() {
       const shown = await run([

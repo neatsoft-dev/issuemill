@@ -135,6 +135,16 @@ test.describe(`the Priorities page`, () => {
         await page.emulateMedia({ colorScheme })
         for (const width of [390, 1440]) {
           await page.setViewportSize({ width, height: 1200 })
+          // Axe can catch the button labels and fills halfway between palettes.
+          await page.waitForFunction(
+            (dark) =>
+              document.documentElement.classList.contains(`dark`) === dark &&
+              document.getAnimations().every((animation) =>
+                animation.playState !== `running` ||
+                animation.effect?.getComputedTiming().endTime === Infinity
+              ),
+            colorScheme === `dark`,
+          )
           expect(await violationsInMain(page), `${colorScheme}, ${width} px`).toEqual([])
           expect(await overflow(page)).toBeLessThanOrEqual(0)
           if (width === 390) {

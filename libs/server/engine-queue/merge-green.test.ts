@@ -13,6 +13,7 @@ import {
 } from "./github.ts"
 import { findGatePassed, gateHolds, gatePassedHead } from "./gate-sweep.ts"
 import {
+  activeChecks,
   type CheckRule,
   checksHold,
   type ConflictHold,
@@ -31,6 +32,7 @@ import {
   MERGING_OFF,
   NO_CI,
   NO_RULE,
+  pushContext,
   readLog,
   RedAct,
   redChecks,
@@ -145,7 +147,7 @@ const listed = (over: Partial<MergeCandidate> = {}) =>
 interface Fakes {
   now?: () => Date
   deferred?: Map<string, string>
-  only?: string
+  only?: string[]
   gh: FakeGh
   ci: ReturnType<typeof fakeCi>
   heads: ReturnType<typeof fakeRedHeads>
@@ -183,7 +185,7 @@ async function run(
   if (!fake.closingPulls.has(REPO)) fake.closingPulls.set(REPO, [])
   setup(fake, fakes)
   const log: string[] = []
-  await mergeGreen(candidates, {
+  const look = await mergeGreen(candidates, {
     manualOnly: fakes.manualOnly ?? (() => Promise.resolve(false)),
     github: fakes.github ?? ghCli(fake.exec),
     oldEngineState: oldEngine,
@@ -209,7 +211,7 @@ async function run(
   const writes = fake.calls.filter((argv) =>
     argv[1] === `pr` && ![`view`, `list`].includes(argv[2])
   )
-  return { fake, log, writes, ...fakes, merges }
+  return { fake, log, writes, ...fakes, merges, look }
 }
 
 const mergeOf = (pr = `5`, repo = REPO, head = HEAD) => [
@@ -541,6 +543,64 @@ Deno.test(`#2007 a PR closing two issues, one the red main's fix issue, merges w
     fake.mergeViews.set(PR, view({ closingIssuesReferences }))
   })
   expect(writes).toEqual([mergeOf()])
+})
+
+Deno.test(`#3527 a PR referencing the red main's fix issue fixes the red main`, () => {
+  const [a, b] = [`acme/rostok#2`, `acme/rostok#3`]
+  const match = (refs: string[] | undefined, redFix: string | null) => {
+    const pr = { ...found, item: `acme/rostok#7`, ...(refs !== undefined ? { refs } : {}) }
+    const own = redFix ? [{ repo: REPO, pipeline: 9, issue: redFix }] : []
+    return mergeCandidates([pr], inputs(), LIVE, [], [], own)[0].fixesRedMain
+  }
+  expect(match([a], a)).toBe(true)
+  expect(match([b, a], a)).toBe(true)
+  expect(match([b], a)).toBe(false)
+  expect(match([a], null)).toBe(false)
+  expect(match([], a)).toBe(false)
+  expect(match(undefined, a)).toBe(false)
+  expect(match(undefined, null)).toBe(false)
+})
+
+Deno.test(`#3527 a PR whose body says Refs #<redFix> merges while main is red, and an unrelated Refs stays held`, async () => {
+  const gh = fakeGh()
+  gh.search = [
+    { number: 5, repository: { nameWithOwner: REPO }, url: `x` },
+    { number: 6, repository: { nameWithOwner: REPO }, url: `y` },
+  ]
+  gh.gateViews.set(PR, { ...view({ body: `Upgrade lib.\n\nRefs #9` }), url: `x` })
+  gh.gateViews.set(`${REPO}#6`, { ...view({ body: `Unrelated.\n\nRefs #3` }), url: `y` })
+  const swept = await findGatePassed(ghCli(gh.exec))
+  const own = [{ repo: REPO, pipeline: 9, issue: FIX }]
+  const rules = new Map([[`rostok`, MERGING]])
+  const candidates = mergeCandidates(swept.found, inputs(), LIVE, [], [], own, rules)
+  expect(candidates.map(({ pr, fixesRedMain }) => [pr, fixesRedMain])).toEqual([
+    [PR, true],
+    [`${REPO}#6`, false],
+  ])
+  const { log, writes } = await run(candidates, (fake) => {
+    fake.mainCommits.set(REPO, redMain())
+    fake.mergeViews.set(PR, view({ body: `Upgrade lib.\n\nRefs #9` }))
+    fake.mergeViews.set(`${REPO}#6`, view({ body: `Unrelated.\n\nRefs #3` }))
+  })
+  expect(writes).toEqual([mergeOf()])
+  expect(log).toEqual([
+    `merge-green: ${REPO}#6 held: main is red at ccccccc; fix issue ${FIX}`,
+    `merge-green: ${PR} merged at aaaaaaa`,
+  ])
+})
+
+Deno.test(`#3527 a renamed repository PR whose body says Refs #<n> fixes the red main`, async () => {
+  const sweep = fakeGh()
+  sweep.search = [{ number: 485, repository: { nameWithOwner: `acme/abacus` }, url: `x` }]
+  sweep.gateViews.set(`acme/abacus#485`, {
+    ...view({ body: `Fix build.\n\nRefs #481` }),
+    url: `x`,
+  })
+  sweep.renames.set(`acme/tally`, `acme/abacus`)
+  const { found } = await findGatePassed(ghCli(sweep.exec), [`tally`])
+  const own = [{ repo: `acme/tally`, pipeline: 1182, issue: `acme/tally#481` }]
+  const prs = mergeCandidates(found, inputs(), new Set([`tally`]), [], [], own)
+  expect(prs.map(({ fixesRedMain }) => fixesRedMain)).toEqual([true])
 })
 
 Deno.test(`a PR the fix issue waits on fixes the red main, even with no merge entry`, () => {
@@ -1143,6 +1203,8 @@ for (const mergeable of [`UNKNOWN`, `SOMETHING_NEW`]) {
 Deno.test(`the fresh read holds a batch even after a title change`, () => {
   held({ title: `[Batch] two fixes` }, `this branch needs a manual merge commit`)
   held({ headRefName: `batch/abc` }, `this branch needs a manual merge commit`)
+  held({ title: `[Train] Merge 2 reviewed PRs` }, `this branch needs a manual merge commit`)
+  held({ headRefName: `train/abc-1` }, `this branch needs a manual merge commit`)
 })
 
 Deno.test(`a [WIP] title is dropped and the PR does not merge this pass`, async () => {
@@ -1352,6 +1414,122 @@ Deno.test(`#1454 a wip error needs a confirmed cancellation on this head before 
       if (pipeline) ci.pipelines.set(`3/40`, pipeline)
     })
     expect(writes.some((argv) => argv[2] === `merge`)).toBe(pipeline === killed)
+  }
+})
+
+Deno.test(`#2169 a wip error Woodpecker never answers for starts no red pipeline run beside green full checks`, async () => {
+  const errored = { ...RED_WIP, state: `ERROR` }
+  const rows = [
+    { why: `green full checks`, rollup: [errored, ...fullGreen], leads: 0 },
+    { why: `a missing required check`, rollup: [errored, fullGreen[0]], leads: 1 },
+    { why: `no full check`, rollup: [errored, status(`lint`)], required: [`lint`], leads: 1 },
+    { why: `a failed wip`, rollup: [RED_WIP, ...fullGreen], leads: 1 },
+  ]
+  for (const { why, rollup, required = [CI, BROWSER], leads } of rows) {
+    const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+    const pr = listed({ checks: { ...WOODPECKER_RULE, required } })
+    fakes.gh.mergeViews.set(PR, view({ statusCheckRollup: rollup }))
+    for (let pass = 1; pass <= MAX_UNREAD_PIPELINES + 1; pass++) {
+      const { writes } = await run([pr], undefined, undefined, fakes)
+      expect([why, writes.some((argv) => argv[2] === `merge`)]).toEqual([why, false])
+    }
+    expect([why, fakes.leads.started.length]).toEqual([why, leads])
+  }
+})
+
+Deno.test(`#2169 a wip error Woodpecker does not answer for in two hours gets a stuck run`, async () => {
+  const heads = fakeRedHeads()
+  await heads.tally(PR, HEAD, RedAct.Pending)
+  for (let n = 1; n < MAX_UNREAD_PIPELINES; n++) await heads.tally(PR, HEAD, RedAct.PipelineUnread)
+  const { leads } = await run(
+    [listed()],
+    (gh) => {
+      gh.mergeViews.set(
+        PR,
+        view({ statusCheckRollup: [{ ...RED_WIP, state: `ERROR` }, ...fullGreen] }),
+      )
+    },
+    undefined,
+    {
+      gh: fakeGh(),
+      ci: fakeCi(),
+      heads,
+      leads: fakeLeads(),
+      now: () => new Date(ROOM_NOW.getTime() + MAX_PENDING_MS + 1),
+    },
+  )
+  expect(leads.started.length).toBe(1)
+  expect(leads.started[0].reason).toContain(`its checks held it for over 2 hours`)
+})
+
+Deno.test(`#2169 a wip run that failed on the network merges once a restart of it passed the full checks`, async () => {
+  const clone = { name: `clone`, type: `clone`, state: `failure`, id: 7 }
+  const wip = {
+    commit: HEAD,
+    status: `failure`,
+    workflows: [{ name: `wip`, state: `failure`, children: [clone] }],
+  }
+  const restart = {
+    commit: HEAD,
+    status: `success`,
+    parent: 40,
+    workflows: [{ name: `ci`, state: `success`, children: [] }],
+  }
+  const offline = [`fatal: unable to access: Could not resolve host: github.com`]
+  const later = { ...fullGreen[1], targetUrl: pipelineUrl(42) }
+  const rows: {
+    why: string
+    merges?: true
+    wip?: Pipeline
+    restart?: Pipeline
+    log?: string[]
+    rollup?: Parameters<typeof redChecks>[0]
+    required?: string[]
+  }[] = [
+    { why: `restarted and green`, merges: true },
+    {
+      why: `posted as an error`,
+      merges: true,
+      rollup: [{ ...RED_WIP, state: `ERROR` }, ...fullGreen],
+    },
+    { why: `a fault of the code`, log: [`error: AssertionError: failed`] },
+    { why: `a fault that is not the network`, log: [`No space left on device`] },
+    { why: `no log`, log: [] },
+    {
+      why: `a second failed step without a network fault`,
+      wip: {
+        ...wip,
+        workflows: [{ ...wip.workflows[0], children: [clone, { ...clone, name: `check`, id: 8 }] }],
+      },
+    },
+    { why: `no failed step`, wip: { ...wip, workflows: [{ ...wip.workflows[0], children: [] }] } },
+    { why: `a wip run of another head`, wip: { ...wip, commit: OTHER } },
+    { why: `a fresh run, no restart`, restart: { ...restart, parent: 0 } },
+    { why: `a restart of another run`, restart: { ...restart, parent: 39 } },
+    { why: `a restart on another head`, restart: { ...restart, commit: OTHER } },
+    {
+      why: `one full check from another run`,
+      rollup: [RED_WIP, fullGreen[0], later],
+      required: [CI],
+    },
+    {
+      why: `a failed full check`,
+      rollup: [RED_WIP, fullGreen[0], { ...fullGreen[1], state: `FAILURE` }],
+      required: [CI],
+    },
+  ]
+  for (const row of rows) {
+    const checks = { ...WOODPECKER_RULE, required: row.required ?? [CI, BROWSER] }
+    const { writes, leads } = await run([listed({ checks })], (gh, { ci }) => {
+      gh.mergeViews.set(PR, view({ statusCheckRollup: row.rollup ?? [RED_WIP, ...fullGreen] }))
+      ci.pipelines.set(`3/40`, row.wip ?? wip)
+      ci.pipelines.set(`3/41`, row.restart ?? restart)
+      ci.pipelines.set(`3/42`, { ...restart, parent: 0 })
+      ci.logs.set(`3/40/7`, row.log ?? offline)
+    })
+    const merged = writes.some((argv) => argv[2] === `merge`)
+    expect([row.why, merged]).toEqual([row.why, !!row.merges])
+    if (row.merges) expect(leads.started).toEqual([])
   }
 })
 
@@ -2195,7 +2373,7 @@ Deno.test(`#1767 a push restarted after the batch read holds the whole lane with
 })
 
 Deno.test(`#1846 main turning red after the batch read holds though its push check passed`, async () => {
-  const red = checked(`FAILURE`, OTHER, [PUSH_CI, `SUCCESS`], [`ci/woodpecker/cron/ci`, `FAILURE`])
+  const red = checked(`FAILURE`, OTHER, [PUSH_CI, `SUCCESS`], [`build`, `FAILURE`])
   const { writes, log } = await run([candidate()], (gh) => {
     batch(gh, [snapshot({}, `SUCCESS`)])
     gh.mainCommits.set(REPO, [pushed])
@@ -2208,6 +2386,78 @@ Deno.test(`#1846 main turning red after the batch read holds though its push che
   })
   expect(writes).toEqual([])
   expect(log[0]).toContain(`held: main is red at`)
+})
+
+const CRON = `ci/woodpecker/cron/ci`
+/** Why {@link candidate} is held while main is red at `oid`. */
+const redAt = (oid: string) => `main is red at ${oid.slice(0, 7)}`
+const [NEWEST, OLDER, OLDEST] = [`1`, `2`, `3`].map((digit) => digit.repeat(40))
+const passedPush = checked(`SUCCESS`, OLDER, [PUSH_CI, `SUCCESS`])
+const failedPush = checked(`FAILURE`, OLDER, [PUSH_CI, `FAILURE`])
+
+Deno.test(`#2162 a failed cron check does not hold a PR while the push passed`, () => {
+  merges([checked(`FAILURE`, NEWEST, [PUSH_CI, `SUCCESS`], [CRON, `FAILURE`])])
+})
+
+Deno.test(`#2162 a failed tag or manual check does not hold a PR while the push passed`, () => {
+  for (const context of [`ci/woodpecker/tag/ci`, `ci/woodpecker/manual/release`]) {
+    merges([checked(`FAILURE`, NEWEST, [PUSH_CI, `SUCCESS`], [context, `FAILURE`])])
+  }
+})
+
+Deno.test(`#2162 a failed push check holds though the cron check passed`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `FAILURE`], [CRON, `SUCCESS`])]
+  held({}, redAt(NEWEST), main)
+})
+
+Deno.test(`#2162 a failed push check holds beside a failed cron check`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `FAILURE`], [CRON, `FAILURE`])]
+  held({}, redAt(NEWEST), main)
+})
+
+Deno.test(`#2162 a pending push under a failed cron leaves a green older commit to decide`, () => {
+  merges([
+    checked(`FAILURE`, NEWEST, [PUSH_CI, `PENDING`], [CRON, `FAILURE`]),
+    passedPush,
+  ])
+})
+
+Deno.test(`#2162 a pending push under a failed cron leaves a red older commit to decide`, () => {
+  const newest = checked(`FAILURE`, NEWEST, [PUSH_CI, `PENDING`], [CRON, `FAILURE`])
+  held({}, redAt(OLDER), [newest, failedPush])
+})
+
+Deno.test(`#2162 a commit with only a failed cron check so far is passed over`, () => {
+  merges([checked(`FAILURE`, NEWEST, [CRON, `FAILURE`]), passedPush])
+})
+
+Deno.test(`#2162 a pending cron check does not make a passed push wait`, () => {
+  merges([checked(`PENDING`, NEWEST, [PUSH_CI, `SUCCESS`], [CRON, `PENDING`])])
+})
+
+Deno.test(`#2162 a stopped push under a newer commit is passed over beside a failed cron`, () => {
+  for (const state of [`ERROR`, `CANCELLED`]) {
+    merges([
+      checked(`PENDING`, NEWEST, [PUSH_CI, `PENDING`]),
+      checked(`FAILURE`, OLDER, [PUSH_CI, state], [CRON, `FAILURE`]),
+      checked(`SUCCESS`, OLDEST, [PUSH_CI, `SUCCESS`]),
+    ])
+  }
+})
+
+Deno.test(`#2162 a failed non-Woodpecker check holds though the push passed`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `SUCCESS`], [`build`, `FAILURE`])]
+  held({}, redAt(NEWEST), main)
+})
+
+Deno.test(`#2162 a repository with no check of pushed code is still held by a failed cron`, () => {
+  held({}, redAt(NEWEST), [checked(`FAILURE`, NEWEST, [CRON, `FAILURE`])])
+})
+
+Deno.test(`#2162 a failed push admits the PR that fixes it and holds the others`, () => {
+  const main = [checked(`FAILURE`, NEWEST, [PUSH_CI, `FAILURE`], [CRON, `FAILURE`])]
+  merges(main, candidate({ fixesRedMain: true }))
+  held({}, redAt(NEWEST), main)
 })
 
 Deno.test(`#1767 a failed push still admits its reviewed repair alone`, async () => {
@@ -7814,9 +8064,11 @@ async function turns(
   first: ReturnType<typeof snapshot>,
   setup: (gh: FakeGh, fakes: Fakes) => void = () => {},
   over: Partial<Fakes> = {},
+  rule: Partial<CheckRule> = {},
 ) {
   const numbers = [5, 6, 7, 8, 9]
   const pulls = numbers.map((n) => reviewed(n, n - 4))
+    .map((pr) => ({ ...pr, checks: { ...pr.checks, ...rule } }))
   const result = await run(
     pulls,
     (gh, fakes) => {
@@ -7944,10 +8196,41 @@ Deno.test(`a running branch update keeps the turn while its push may still run`,
       now: () => new Date(ROOM_NOW.getTime() + minutes * 60_000),
     })
   await after(0)
-  // An hour of push and the 30 minutes of the steps before it.
-  await after(89)
+  // 5 minutes of push and the 30 minutes of the steps before it.
+  await after(34)
   expect(calls).toEqual([PR])
-  await after(91)
+  await after(36)
+  expect(calls).toEqual([PR, `${REPO}#6`])
+  pushed.resolve({ kind: MainMerged.Nothing })
+  await Promise.all(updates.values())
+})
+
+Deno.test(`a running branch update keeps the turn longer where its push runs the hook`, async () => {
+  const updates = new Map<string, Promise<void>>()
+  const calls: string[] = []
+  const pushed = Promise.withResolvers<MainMerge>()
+  const over = {
+    heads: fakeRedHeads(),
+    updates,
+    merges: {
+      calls: [],
+      mergeMain: ({ pr }: MergeMainPull) => {
+        calls.push(pr)
+        return pushed.promise
+      },
+    },
+  }
+  const behind = snapshot({ mergeStateStatus: `BEHIND` }, `SUCCESS`)
+  const after = (minutes: number) =>
+    turns(behind, undefined, {
+      ...over,
+      now: () => new Date(ROOM_NOW.getTime() + minutes * 60_000),
+    }, { withoutCi: true })
+  await after(0)
+  // 15 minutes of push and hook, and the 30 minutes of the steps before it.
+  await after(44)
+  expect(calls).toEqual([PR])
+  await after(46)
   expect(calls).toEqual([PR, `${REPO}#6`])
   pushed.resolve({ kind: MainMerged.Nothing })
   await Promise.all(updates.values())
@@ -8690,6 +8973,17 @@ Deno.test(`#1806 B: the snapshot step stops at 40 s`, async () => {
   ])
 })
 
+Deno.test(`#3355 a PR the pass never reached goes before one that waits for a turn`, async () => {
+  const deferred = new Map<string, string>()
+  const { look } = await run(numbered(5, 6), (gh, fakes) => {
+    fakes.deferred = deferred
+    batch(gh, [snapshot({}, `SUCCESS`), snapshot({ number: 6 })])
+    slowMainRead(gh, fakes, 41_000)
+  })
+  expect(look).toEqual({ inspected: [PR], uninspected: [`${REPO}#6`], counted: false })
+  expect([...deferred.keys()]).toEqual([`${REPO}#6`, PR])
+})
+
 Deno.test(`#1806 actions still start at 39 s`, async () => {
   const { writes } = await run([candidate()], (gh, fakes) => {
     batch(gh, [snapshot({}, `SUCCESS`)])
@@ -8823,7 +9117,7 @@ Deno.test(`#2520 the five cleanups skipped at 40 s run in the next equally slow 
   expect(started).toEqual(Array.from({ length: 40 }, (_, i) => i + 10))
   expect(deferred.size).toBe(0)
   await run([candidate({ pr: NEXT, stopped: `broken CI` })], (_, fakes) => {
-    fakes.only = NEXT.split(`#`)[0]
+    fakes.only = [NEXT.split(`#`)[0]]
     fakes.deferred = deferred
   })
   const next: number[] = []
@@ -9029,6 +9323,19 @@ Deno.test(`#1806 D: a head red only on a wip check is never held on a remembered
   expect(first.log).toEqual([AWAITS])
   const second = await pass(canceled)
   expect(mergesOf(second.writes)).toHaveLength(1)
+})
+
+Deno.test(`#3355 a pass says that it counted a try to read a red pipeline`, async () => {
+  const fakes = { gh: fakeGh(), ci: fakeCi(), heads: fakeRedHeads(), leads: fakeLeads() }
+  await fakes.heads.claim(PR, HEAD, RedAct.Restarted, candidate().item)
+  const { look, log } = await run(
+    [candidate()],
+    (gh) => gh.mergeViews.set(PR, redView()),
+    undefined,
+    fakes,
+  )
+  expect(log.join(`\n`)).toContain(`1 of ${MAX_UNREAD_PIPELINES} tries`)
+  expect(look.counted).toBe(true)
 })
 
 Deno.test(`#1806 G: the left line splits not inspected from waiting for a turn`, async () => {
@@ -9322,7 +9629,7 @@ const scoped = (over: Partial<Fakes> = {}): Fakes => ({
   ci: fakeCi(),
   heads: fakeRedHeads(),
   leads: fakeLeads(),
-  only: REPO,
+  only: [REPO],
   ...over,
 })
 Deno.test(`a one-repository pass keeps another repository's diagnosis`, async () => {
@@ -9729,6 +10036,24 @@ for (
   })
 }
 
+for (
+  const [name, sql, apart] of [
+    [`another table than main's is merged`, `alter table c add d int;`, true],
+    [`the same table as main's is not merged`, `alter table a add d int;`, false],
+  ] as const
+) {
+  Deno.test(`a PR whose timestamped migration changes ${name}`, async () => {
+    const mine = `${MIGRATIONS}/t_2027_01_01_000001_mine.sql`
+    const theirs = `${MIGRATIONS}/t_2027_01_01_000002_theirs.sql`
+    const { writes } = await run([candidate()], (gh) => {
+      migrated({ head: [mine], main: [theirs] })(gh)
+      gh.mainFiles.set(`${REPO}:${mine}?ref=${HEAD}`, `alter table a add b int;`)
+      gh.mainFiles.set(`${REPO}:${theirs}?ref=${TIP}`, sql)
+    })
+    expect(mergesOf(writes)).toEqual(apart ? [mergeOf()] : [])
+  })
+}
+
 Deno.test(`a PR whose main has not moved is merged without reading a file tree`, async () => {
   const { fake, writes } = await run([candidate()])
   expect(mergesOf(writes)).toEqual([mergeOf()])
@@ -9979,4 +10304,133 @@ Deno.test(`#2580 existing heads merge on ci alone after the switch, with no obso
     expect(verdict(pr, view({ statusCheckRollup: [...obsolete, status(CI, `FAILURE`)] }), main).act)
       .toBe(MergeAct.Red)
   }
+})
+
+Deno.test(`Stage 2: pushContext keeps Woodpecker push CI for Issuemill and activeChecks follows issuemillRepo`, () => {
+  expect(pushContext({ required: [CI], withoutCi: false, merging: true }))
+    .toBe(`ci/woodpecker/push/ci`)
+  expect(
+    pushContext({ required: [`ci/woodpecker/pr/woodpecker`], withoutCi: false, merging: true }),
+  )
+    .toBe(`ci/woodpecker/push/woodpecker`)
+  expect(pushContext({ required: [`ci`], withoutCi: false, merging: true }, `acme/other-gha`))
+    .toBe(`ci`)
+
+  const pr = candidate({
+    pr: `neatsoft-dev/issuemill#5`,
+    checks: { ...WOODPECKER_RULE, required: [CI] },
+  })
+  const rollup = [status(BROWSER, `FAILURE`), status(CI)]
+  expect(activeChecks(pr, rollup)).toEqual(rollup)
+  setInstall({ ...TEST_INSTALL, issuemillRepo: `neatsoft-dev/issuemill` })
+  try {
+    expect(
+      pushContext(
+        { required: [`ci`], withoutCi: false, merging: true },
+        `neatsoft-dev/issuemill`,
+      ),
+    ).toBe(`ci/woodpecker/push/ci`)
+    expect(activeChecks(pr, rollup)).toEqual([status(CI)])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+})
+
+// A check that stays red until a person approves the head (spy4x/issuemill#3271).
+
+const APPROVAL = `change-approval`
+const GATED: CheckRule = { ...MERGING, required: [CI], approvals: [APPROVAL] }
+const AWAITS_APPROVAL = `merge-green: ${PR} held: it awaits approval: ${APPROVAL}`
+/** The approval check as a red GitHub Actions job, which merge on green would otherwise re-run. */
+const unapproved = {
+  ...check(APPROVAL, `FAILURE`),
+  detailsUrl: `https://github.com/${REPO}/actions/runs/7/job/1`,
+}
+
+/** One pass over {@link PR} of a project with `rule`, its fresh read changed by `over`. */
+const gatedPass = (over: Record<string, unknown>, rule = GATED, main = GREEN_MAIN) =>
+  run([candidate({ checks: rule })], (gh) => {
+    gh.mainCommits.set(REPO, main)
+    gh.mergeViews.set(
+      PR,
+      view({
+        statusCheckRollup: [{ ...status(CI), targetUrl: pipelineUrl(41) }, unapproved],
+        ...over,
+      }),
+    )
+  })
+
+for (
+  const [name, over, rule, main] of [
+    [`on a green main`, {}, GATED, GREEN_MAIN],
+    [`behind main`, { mergeStateStatus: `BEHIND` }, GATED, GREEN_MAIN],
+    [`on a red main`, {}, GATED, [commit(`FAILURE`)]],
+    [`that the project also requires`, {}, { ...GATED, required: [CI, APPROVAL] }, GREEN_MAIN],
+    [
+      `with no other check in a project that requires none`,
+      { statusCheckRollup: [unapproved] },
+      { ...GATED, required: [] },
+      GREEN_MAIN,
+    ],
+  ] as const
+) {
+  Deno.test(`#3271 a PR red only on its approval check ${name} is only held`, async () => {
+    const { fake, leads, heads, merges, writes, log } = await gatedPass(over, rule, [...main])
+    expect(log).toEqual([AWAITS_APPROVAL])
+    expect(writes).toEqual([])
+    expect(fake.calls.filter((argv) => argv[1] === `run`)).toEqual([])
+    expect(leads.started).toEqual([])
+    expect(merges.calls).toEqual([])
+    expect(heads.rows.size).toBe(0)
+  })
+}
+
+Deno.test(`#3271 a conflict still merges main into a PR that awaits approval`, async () => {
+  const { merges } = await gatedPass({ mergeable: `CONFLICTING` })
+  expect(merges.calls.map(({ pr }) => pr)).toEqual([PR])
+})
+
+Deno.test(`#3271 another red check beside the approval check is a red pipeline`, async () => {
+  const { leads, log } = await gatedPass({
+    statusCheckRollup: [
+      { ...status(CI), targetUrl: RED_URL },
+      status(`lint`, `FAILURE`),
+      unapproved,
+    ],
+  })
+  expect(leads.started.map(({ issue }) => issue)).toEqual([`acme/rostok#1`])
+  expect(log.join()).not.toContain(`awaits approval`)
+})
+
+Deno.test(`#3271 a red check the project does not name as an approval is a red pipeline`, async () => {
+  const { fake, log } = await gatedPass({}, { ...GATED, approvals: [] })
+  expect(fake.calls.filter((argv) => argv[1] === `run`).length).toBe(1)
+  expect(log.join()).not.toContain(`awaits approval`)
+})
+
+Deno.test(`#3271 a PR that awaits approval and lacks a required check waits for that check`, () => {
+  const held = (checks: unknown[], required: string[]) =>
+    verdict(
+      candidate({ checks: { ...GATED, required } }),
+      view({ statusCheckRollup: [...checks, unapproved] }),
+      { commits: GREEN_MAIN },
+    )
+  expect(held([status(CI)], [CI, `build`])).toEqual({
+    act: MergeAct.Hold,
+    why: `build not green`,
+    checks: true,
+  })
+  // A lost Woodpecker webhook keeps its recovery.
+  expect(held([check(`lint`)], [CI])).toEqual({
+    act: MergeAct.Hold,
+    why: `its head has no Woodpecker checks`,
+    checks: true,
+  })
+})
+
+Deno.test(`#3271 the PR merges once its approval check is green`, async () => {
+  const { writes } = await gatedPass({
+    statusCheckRollup: [{ ...status(CI), targetUrl: pipelineUrl(41) }, check(APPROVAL)],
+  })
+  expect(writes).toEqual([mergeOf()])
 })

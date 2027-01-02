@@ -143,6 +143,40 @@ export function firstPushAt(
   return isoTime(first)
 }
 
+/** A `WaitingRow` built from an open ask, or `null` for an invalid decision. */
+export function askWaitingRow(
+  ask: AskRecord,
+  pushedAt: string | null = null,
+  answer: WaitingAnswer | null = null,
+): WaitingRow | null {
+  const decision = ask.kind === `decision`
+    ? decisionOf(ask.question, ask.options, ask.context)
+    : null
+  if (ask.kind === `decision` && decision === null) return null
+  // A GitHub question's options, parsed from its issue body, are offered as a decision's are.
+  const choices = decision?.options ?? (ask.kind === `question` ? choicesOf(ask.options) : [])
+  return {
+    project: ask.project,
+    kind: ask.kind,
+    title: ask.question,
+    url: ask.url,
+    issue: ask.issue,
+    runId: ask.runId,
+    reason: decision ? `` : ask.context,
+    options: choices,
+    context: decision?.context ?? ``,
+    since: ask.createdAt.toISOString(),
+    ask: true,
+    pushedAt,
+    askId: ask.id,
+    answer,
+  }
+}
+
+/** Whether a waiting row is a decision whose first option approves something. */
+export const isApprovalDecision = (row: Pick<WaitingRow, `kind` | `options`>): boolean =>
+  row.kind === `decision` && /^approve\b/i.test(row.options[0]?.label ?? ``)
+
 /**
  * Owner requests without agent failures, triaged requests or copies of the same step,
  * oldest first; asks come before blocked items of the same moment. A decision whose options are
@@ -181,30 +215,15 @@ export function waitingRows(
   // Asks raised with `engine:ask`: they stand for no blocked item and lose to an own copy.
   const raised = new Set<string>()
   for (const ask of asks) {
-    const decision = ask.kind === `decision`
-      ? decisionOf(ask.question, ask.options, ask.context)
-      : null
-    if (ask.kind === `decision` && decision === null) continue
-    // A GitHub question's options, parsed from its issue body, are offered as a decision's are.
-    const choices = decision?.options ?? (ask.kind === `question` ? choicesOf(ask.options) : [])
+    const row = askWaitingRow(
+      ask,
+      firstPushAt(pushes, ask.runId, ask.createdAt),
+      shown(live.get(rowKey(ask.id, null, null))),
+    )
+    if (!row) continue
     if (ask.source.startsWith(`ask:`)) raised.add(ask.id)
     else if (ask.runId && (ask.kind === `decision` || ask.kind === `action`)) asked.add(ask.runId)
-    rows.push({
-      project: ask.project,
-      kind: ask.kind,
-      title: ask.question,
-      url: ask.url,
-      issue: ask.issue,
-      runId: ask.runId,
-      reason: decision ? `` : ask.context,
-      options: choices,
-      context: decision?.context ?? ``,
-      since: ask.createdAt.toISOString(),
-      ask: true,
-      pushedAt: firstPushAt(pushes, ask.runId, ask.createdAt),
-      askId: ask.id,
-      answer: shown(live.get(rowKey(ask.id, null, null))),
-    })
+    rows.push(row)
   }
   for (const item of blocked) {
     if (item.runId !== null && asked.has(item.runId)) continue
@@ -235,13 +254,15 @@ export function waitingRows(
   // Rows hidden only while the manual issue at this URL is listed with them.
   const behind = new Map<WaitingRow, string>()
   const triaged = rows.filter((row) => {
-    const { project, kind, title, reason, options } = row
+    const { project, kind, title, reason } = row
     if (row.answer || kind === `outside`) return true
     if (kind === `gate-failed`) {
       return title.startsWith(`Which change should resolve the repeated review finding`)
     }
-    if (kind === `no-green-check`) return title.startsWith(`Approve the CI run for `)
-    const approval = kind === `decision` && /^approve\b/i.test(options[0].label)
+    if (kind === `no-green-check`) {
+      return title.startsWith(`Approve the CI run for `) || title.startsWith(`Get approval for `)
+    }
+    const approval = isApprovalDecision(row)
     if (stopped.has(project) && !approval) {
       if (kind === `action` && /^The dispatcher (queued|resumed)\b/.test(title)) return false
       if (kind === `decision` && title.startsWith(`Should the background lead build `)) return false
@@ -298,8 +319,9 @@ export function waitingRows(
  * queue item is no longer blocked by that run: the old engine closes those on its next tick and
  * hides them until then. The old engine is switched off, so its GitHub asks are left out: the new
  * engine's own open GitHub asks (sourced `github:`) stand for them, and its `waiting_checks` say
- * how fresh they are. Of its other asks, a run's open action or injection report is listed, so the
- * owner can mark it done, and a run's open decision only while its item is blocked on that run. An
+ * how fresh they are. Of its other asks, a run's open action is listed, so the
+ * owner can mark it done, and a run's open decision only while its item is blocked on that run.
+ * Injection reports are never listed on "Needs you". An
  * open ask raised by `engine:ask`, inside a run (sourced `ask:<run id>`) or outside one
  * (`ask:session:<ask id>`, older rows `ask:session`), is listed too. A mirrored ask whose id is also in
  * `asks` is read from `asks` only, which holds the answer the tick applies: it shows once, and not
@@ -321,7 +343,7 @@ export async function readWaiting(
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.source, a.created_at AS "createdAt"
     FROM engine_asks a
-    WHERE a.closed_at IS NULL AND a.source NOT LIKE 'github:%'
+    WHERE a.closed_at IS NULL AND a.source NOT LIKE 'github:%' AND a.kind <> 'injection'
       AND NOT EXISTS (SELECT 1 FROM asks o WHERE o.id = a.id)
       AND NOT (a.kind = 'decision' AND a.source = a.run_id::text
       AND NOT EXISTS (SELECT 1 FROM engine_queue q WHERE q.issue = a.issue
@@ -331,8 +353,9 @@ export async function readWaiting(
     SELECT a.id, a.project, a.issue, a.run_id AS "runId", a.kind, a.question, a.options, a.context, a.url,
       a.source, a.created_at AS "createdAt"
     FROM asks a
-    WHERE a.closed_at IS NULL AND (a.source LIKE 'github:%' OR a.source LIKE 'ask:%'
-      OR (a.kind IN ('action', 'injection') AND a.source = 'run:' || a.run_id::text)
+    WHERE a.closed_at IS NULL AND a.kind <> 'injection'
+      AND (a.source LIKE 'github:%' OR a.source LIKE 'ask:%'
+      OR (a.kind = 'action' AND a.source = 'run:' || a.run_id::text)
       OR (a.kind = 'decision' AND a.source = 'run:' || a.run_id::text
         AND EXISTS (SELECT 1 FROM queue_items q WHERE q.run_id = a.run_id
           AND q.status = ${QueueStatus.Blocked})))

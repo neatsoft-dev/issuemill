@@ -233,6 +233,10 @@ export default {
     "Le plafond d’exécutions principales a changé depuis l’ouverture de cette page. Rien n’a été enregistré.",
   "Reason.CEILING_INVALID":
     "Choisissez un nombre entier de 0 à 99 ; 0 signifie aucun plafond. Rien n’a été enregistré.",
+  "Reason.WEEKLY_IDEA_ANSWERED":
+    "Cette idée a déjà une autre réponse. Annulez-la d’abord. Rien n’a changé.",
+  "Reason.WEEKLY_IDEA_INVALID": "Approuvez ou ignorez une idée. Rien n’a changé.",
+  "Reason.WEEKLY_IDEA_NOT_FOUND": "Cette idée n’existe pas. Rien n’a changé.",
   "Reason.WORKSTATION_CPU_CHANGED": "Les budgets CPU ont changé. Rechargez avant d’enregistrer.",
   "Reason.WORKSTATION_CPU_INVALID":
     "Choisissez un mode CPU et des pourcentages supérieurs à 0 et inférieurs ou égaux à 100.",
@@ -324,6 +328,8 @@ export default {
   "Reason.MESSAGE_INVALID": "Écrivez un message de 1 à 2 000 caractères. Rien n’a été envoyé.",
   "Reason.SAME_GROUP": "C’est déjà dans ce groupe.",
   "Reason.SEARCH_RATE_LIMITED": "Trop de recherches. Patientez une minute et réessayez.",
+  "Reason.SEARCH_TOO_SLOW":
+    "La recherche a pris trop de temps. Essayez avec moins de mots ou avec d’autres.",
   "Reason.SEAT_PRICE_NOT_ACCEPTED":
     "Confirmez que chaque nouveau membre s’ajoute à la facture du groupe.",
   "Reason.SHARE_NOT_FOUND": "Ce partage n’existe plus.",
@@ -344,7 +350,8 @@ export default {
   "Reason.TAG_NAME_TAKEN": "Une étiquette porte déjà ce nom.",
   "Reason.TAG_NOT_FOUND": "Cette étiquette n’existe plus.",
   "Reason.TOKEN_ALREADY_REVOKED": "Ce jeton était déjà révoqué.",
-  "Reason.TOKEN_INVALID": "Ce jeton est manquant, révoqué ou expiré.",
+  "Reason.TOKEN_INVALID":
+    "Le jeton ou l’autorisation de l’application est introuvable, a été révoqué ou a expiré.",
   "Reason.TOKEN_NOT_FOUND": "Ce jeton n’existe plus.",
   "Reason.CREDENTIALS_NOT_FOUND": "Ces identifiants n’existent plus.",
   "Reason.TOKEN_SCOPE": "Ce jeton n’a pas l’autorisation de faire cela.",
@@ -353,7 +360,7 @@ export default {
     "Il n’y a plus de place pour d’autres canaux. Supprimez-en un d’abord.",
   "Reason.TOO_MANY_LINKS": "Il n’y a plus de place pour d’autres liens. Retirez-en un d’abord.",
   "Reason.TOO_MANY_TOKENS":
-    "Il n’y a plus de place pour d’autres jetons ou applications. Révoquez-en un d’abord.",
+    "Vous avez atteint la limite commune aux jetons et aux applications approuvées. Révoquez un jeton ou l’accès d’une application, puis réessayez.",
   "Reason.TOO_MANY_CREDENTIALS":
     "Il n’y a plus de place pour d’autres identifiants. Supprimez-en d’abord.",
   "Reason.TOO_SOON": "Vous l’avez demandé il y a moins d’un jour. Réessayez demain.",

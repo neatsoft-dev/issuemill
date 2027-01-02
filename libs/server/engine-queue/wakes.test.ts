@@ -590,7 +590,9 @@ for (
 ) {
   Deno.test(`a listed tag build with a different or absent ${name} cannot qualify`, async () => {
     const { host } = hostOf(tagsOf([{ ...BUILD, ...changed }]))
-    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(null)
+    // A row of another tag means this one has no pipeline; a row of this tag says nothing sure.
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null))
+      .toBe(name === `ref` ? false : null)
   })
   for (const saved of [null, TAG_URL]) {
     Deno.test(`${saved ? "saved" : "new"} tag build ignores success with inconsistent ${name}`, async () => {
@@ -644,10 +646,18 @@ Deno.test(`a repository name is URL-encoded segment by segment in the tag pipeli
   expect(calls[0].url).toBe(`https://ci.example.com/api/repos/lookup/acme/a%20b%3F`)
 })
 
-Deno.test(`a tag Woodpecker does not list, or an odd or failed answer, finds no pipeline`, async () => {
+Deno.test(`a tag list with no row of the tag answers that Woodpecker has no pipeline`, async () => {
+  for (const tags of [[], [{ number: 51, ref: `refs/tags/v1.5.0` }]]) {
+    const { host } = hostOf(tagsOf(tags))
+    expect(await tagPipeline(host, `acme/seed`, `v1.5.1`, COMMIT, null)).toBe(false)
+  }
+})
+
+Deno.test(`a tag row on another commit, an odd list or a failed answer is no answer`, async () => {
   const answers = [
-    tagsOf([{ number: 51, ref: `refs/tags/v1.5.0` }]),
-    tagsOf([]),
+    tagsOf([{ ...BUILD, commit: `b`.repeat(40) }]),
+    tagsOf([{ number: 51, ref: `refs/tags/v1.5.0` }, { number: 52 }]),
+    tagsOf([null]),
     tagsOf([{ number: `51`, ref: `refs/tags/v1.5.1` }]),
     tagsOf({ number: 51 }),
     (url: string) => url === LOOKUP ? json({ id: 15 }, 404) : tagsOf([])(url),
@@ -1229,14 +1239,54 @@ Deno.test(`#2571 the trial cancels superseded main CI but never a deploy or the 
   expect(await start()).toEqual([])
   expect(await start(old)).toEqual([])
   expect(await start(tip, false)).toEqual([])
-  expect(await start(tip)).toEqual([`${root}/51/cancel`, `${root}/49/cancel`])
+  // 49 is the oldest build that can still give main a result, so only 51 goes.
+  expect(await start(tip)).toEqual([`${root}/51/cancel`])
+})
+
+/** Poll main's pushes once, newest first, and return the numbers it cancelled. */
+async function cancelledMains(...rows: ReturnType<typeof onMain>[]) {
+  const root = MAIN_LIST.split(`?`)[0]
+  const { host, calls } = hostOf((url) => {
+    const row = rows.find(({ number }) => url === `${root}/${number}`)
+    if (!row) return url.endsWith(`/cancel`) ? json(true) : mainOf(rows)(url)
+    return json({ ...row, workflows: [{ name: `ci`, children: [{ name: `check` }] }] })
+  })
+  await mainPipeline(host, `acme/seed`, () => Promise.resolve({ tip, cancel: true }))
+  return calls.filter((c) => c.init?.method === `POST`)
+    .map((c) => Number(c.url.split(`/`).at(-2)))
+}
+
+Deno.test(`merges faster than CI never cancel main's oldest unfinished build`, async () => {
+  const build = (number: number, status: string, commit = old) => onMain(number, { status, commit })
+  // Main's builds were cancelled by the next merge for five hours on 2027-01-02.
+  expect(await cancelledMains(build(51, `pending`, tip), build(50, `running`))).toEqual([])
+  expect(await cancelledMains(build(51, `pending`, tip), build(50, `pending`))).toEqual([])
+  expect(
+    await cancelledMains(
+      build(53, `pending`, tip),
+      build(52, `pending`),
+      build(51, `pending`),
+      build(50, `running`),
+    ),
+  ).toEqual([51, 52])
+})
+
+Deno.test(`a green tip cancels every older main build`, async () => {
+  const build = (number: number, status: string, commit = old) => onMain(number, { status, commit })
+  expect(
+    await cancelledMains(
+      build(52, `success`, tip),
+      build(51, `pending`),
+      build(50, `running`),
+    ),
+  ).toEqual([50, 51])
 })
 
 Deno.test(`#2798 a tip read before the pipelines never cancels the current main pipeline`, async () => {
   const root = MAIN_LIST.split(`?`)[0]
   // Main moved to `tip` after the shared read, and someone ran the older commit again as 55.
   const rows = [
-    onMain(55, { status: `running`, commit: old }),
+    onMain(55, { status: `success`, commit: old }),
     onMain(54, { status: `running`, commit: tip }),
   ]
   const cancelled = async (live: string | undefined) => {
@@ -1365,4 +1415,90 @@ Deno.test(`#2572 a ready edit starts full CI from the WIP push only once, even a
       { statusCheckRollup: [{ context: `ci/woodpecker/pr/ci` }] },
     ]
   ) expect(await run({}, changes)).toEqual([])
+})
+
+Deno.test(`Stage 2: wakes matches issuemillRepo on mainPipeline and ignores unrelated ci checks`, async () => {
+  const seen: string[] = []
+  const requests = (repo: string) => {
+    seen.push(repo)
+    return Promise.resolve()
+  }
+  const { host: lookupHost } = hostOf((url) => {
+    if (url.includes(`/api/repos/lookup/neatsoft-dev/issuemill`)) {
+      return json({ id: 7, full_name: `neatsoft-dev/issuemill` })
+    }
+    return json([])
+  })
+  const { setInstall } = await import(`@server/engine-settings/+lib.ts`)
+  const { TEST_INSTALL } = await import(`@server/engine-settings/testing.ts`)
+  setInstall({ ...TEST_INSTALL, issuemillRepo: `neatsoft-dev/issuemill` })
+  try {
+    await mainPipeline(
+      lookupHost,
+      `neatsoft-dev/issuemill`,
+      () => Promise.resolve(undefined),
+      requests,
+    )
+    expect(seen).toEqual([`neatsoft-dev/issuemill`])
+  } finally {
+    setInstall(TEST_INSTALL)
+  }
+
+  const commit = `a`.repeat(40)
+  const root = `https://ci.example.com/api/repos/7/pipelines`
+  const edit = {
+    number: 40,
+    event: `pull_request_metadata`,
+    ref: `refs/pull/17/head`,
+    commit,
+    refspec: `now/change:main`,
+    author: `acme`,
+    status: `success`,
+    workflows: [{ name: `ready` }],
+  }
+  const source = {
+    number: 30,
+    event: `pull_request`,
+    ref: `refs/pull/17/head`,
+    commit,
+    refspec: `now/change:main`,
+    author: `acme`,
+    status: `success`,
+    workflows: [{ name: `wip` }],
+  }
+  const view = () =>
+    Promise.resolve({
+      title: `Ready`,
+      author: { login: `acme` },
+      state: `OPEN` as const,
+      isDraft: false,
+      headRefOid: commit,
+      headRefName: `now/change`,
+      baseRefName: `main`,
+      isCrossRepository: false,
+      statusCheckRollup: [{ context: `ci`, name: `ci` }],
+      mergeable: `MERGEABLE` as const,
+      mergeStateStatus: `CLEAN` as const,
+      comments: [],
+      closingIssuesReferences: [],
+    })
+  const runCheck = async (required?: readonly string[]) => {
+    const { calls, host } = hostOf((url) => {
+      if (url.includes(`event=pull_request_metadata`)) return json([edit])
+      if (url.includes(`ref=refs%2Fpull%2F17%2Fhead`)) return json([edit, source])
+      if (url === `${root}/40`) return json(edit)
+      if (url === `${root}/30`) return json(source)
+      return json({})
+    })
+    await checkRequests(host, { mergeView: view }, required ? () => required : undefined)(
+      `acme/seed`,
+      7,
+      `tok`,
+    )
+    return calls.filter((c) => c.init?.method === `POST`).map((c) => c.url)
+  }
+  // Default (Woodpecker required): unrelated `ci` check must NOT suppress restart.
+  expect(await runCheck()).toEqual([`${root}/30`])
+  // When `ci` (not Woodpecker) is required: `ci` check suppresses restart.
+  expect(await runCheck([`ci`])).toEqual([])
 })

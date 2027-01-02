@@ -6,19 +6,19 @@
 | `tick_decisions`  | One row per decision (kind 1–16) but a live project's `skipped` one, all rows of a tick sharing `tick_id`; kept for 30 days ([what a pass writes](queue-waits.md#what-a-pass-writes)) |
 | `tick_passes`     | One row per pass: start, duration, decisions counted by kind, skips by reason (`skip_counts`), stop or hold reason, why live work waited on an idle pass (`idle_reason`), why green PRs waited by repository (`merge_waits`), `ci_pending` (the CI backlog the pass read) and `ci_pending_by_repo` (its split by repository), both `NULL` when it read none; kept for 30 days |
 | `tick_parked_events` | One row per event of a parked run on a live project: kind 1 continued (by the run in `detail`), 2 refused, 3 issue closed, 4 chain ended |
-| `red_diagnoses`   | One row per PR whose red head awaits diagnosis: `pr`, `key` (the head and its failed check addresses) and `at`, replaced after each merge pass |
+| `red_diagnoses`   | One row per PR whose red head awaits diagnosis: `pr`, `key` (the head and its failed check addresses) and `at`; a merge pass writes only the rows it changed |
 | `pull_steps`      | One row per run of equal merge passes over a gate-passed PR: its facts, what merge on green did and what `nextStep` answers, kept for 21 days after its last pass ([One decision per pull request](queue-pulls.md#one-decision-per-pull-request)) |
 | `tick_plan_inputs` | One row per focus repository: the candidates of the last planning run the starter claimed, when, and the order its answer gave |
 | `queue_projects`  | Per project, `shadow`, `holds_carried_at`, `repo_id`, its repository's GitHub id, and `repo_name`, its current `owner/name` ([Renamed repositories](queue-inputs.md#renamed-repositories)); a project without a row is in shadow mode |
 | `queue_plan`      | One row: the last plan's hashes and time, which decide when to plan again              |
-| `gate_sweep`      | One row: when the last gate sweep started                                              |
+| `gate_sweep`      | One row: when the last full gate sweep started, and `owed`, the repositories still to search    |
 | `gate_adoptions`  | One row per PR head the gate sweep adopted (`pr`, `head`, `adopted_at`)                |
 | `tick_load_holds` | One row per held pass: signal, value, limit and what it let through; kept for 30 days |
-| `tick_red_mains`  | One row per red streak the tick has decided, or the dispatcher found on a live project (`repo`, `pipeline`, `issue` and `since`, when the streak began: set on insert and again on a new pipeline, which the [daily report](engine-report.md#what-the-report-says) reads), deleted when main is green |
+| `tick_red_mains`  | One row per red streak (`repo`, `pipeline`, `issue`, remembered `failed` checks and `since`, set on insert and again on a new pipeline for the [daily report](engine-report.md#what-the-report-says)). Only the dispatcher ends a streak marked `live`, even after a switch to shadow. |
 | `red_main_streaks` | One row per red streak, kept after it ends (`repo`, its first red `pipeline`, fix `issue`, `started_at`, and `ended_at`, empty while main is still red); at most one open streak per repository |
 | `tick_release_steps` | Historical stages of mirrored releases (`release_id`, `stage`). The tick no longer writes here.|
 | `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](queue-releases.md#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after` (the first item's step, kept as history: the tick reads `queue_items.releases`); the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](queue-releases.md#the-releases-build-and-publish)) |
-| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](queue-pushes.md#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `stale_handoff:<issue>`, `no_tick`), [milestone pushes](queue-pushes.md#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `wait_cycle_pushed:<members>`, `milestone_done:<repo>:<title>`) |
+| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](queue-pushes.md#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `stale_handoff:<issue>`, `no_tick`), the current GitHub REST [shortage](queue-dispatch.md#when-githubs-requests-run-out) (`github_rest`), [milestone pushes](queue-pushes.md#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `wait_cycle_pushed:<members>`, `milestone_done:<repo>:<title>`) |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
 `continue`, and its planning runs get `plan` ([below](#planning-runs-on-a-live-project)).
@@ -71,7 +71,7 @@ A focus repository of a live project that step 6 would plan gets `plan`, under t
 ceiling and per-project limits as a `start`. Its repository must be a plain `owner/name`, and every
 candidate an issue of it or of `<owner>/dotfiles` or `spy4x/ringmaster-prototype`, the tooling fixes
 the first
-focus repository on the same account carries; the folder comes from the repository alone. The tick
+focus repository of the same group carries; the folder comes from the repository alone. The tick
 checks this
 before the lead slot, so a plan that fails it is `skipped` and takes no slot. That row is written
 once per project and reason while the row is kept (30 days): a pass whose refusal a `skipped` row
@@ -133,7 +133,8 @@ pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, `close
 holds a run after a merge while `main` is not green, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
 `live-red-main.ts` reads main of each live project, `seed-sync.ts` files an app's Seed sync,
-`library-upgrade.ts` its library upgrades, and `trouble-pushes.ts` sends the trouble pushes,
+`library-upgrade.ts` its library upgrades, `library-unlink.ts` its return from a linked library,
+and `trouble-pushes.ts` sends the trouble pushes,
 `tick-outage.ts` the one when no tick commits, and `standstill.ts` the standstill pushes.
 `next-step.ts` answers the one next step of a PR, and `pull-steps.ts` records it beside what merge
 on green did. A release in code moves through `release-bump.ts`, `release-tag.ts` and

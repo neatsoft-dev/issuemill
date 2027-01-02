@@ -85,9 +85,10 @@ export interface InnerPageProps {
   /**
    * The closing band's words, for a page that sells one offer, such as a service page, or asks a
    * question of its own, such as the security page. Without them the band asks the general
-   * question every inner page shares.
+   * question every inner page shares. When `href` is set, the button links there instead of the
+   * contact page and is not tracked as a contact click.
    */
-  contact?: { title: string; text: string; action: string }
+  contact?: { title: string; text: string; action: string; href?: string }
 }
 
 const HEADING = `scroll-mt-16 text-2xl font-semibold tracking-tight text-balance`
@@ -243,6 +244,10 @@ export function ContactBand(
   },
 ): JSX.Element {
   const { t, href } = useSite()
+  const to = words?.href ?? contactPath(service)
+  const tracking = words?.href === undefined
+    ? { "data-umami-event": `contact`, "data-umami-event-from": from }
+    : {}
   return (
     <Band tone="accent" labelledBy="contact-title">
       <div class="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
@@ -253,12 +258,11 @@ export function ContactBand(
           <p class="text-muted text-pretty">{words?.text ?? t.t(`InnerPage.contactText`)}</p>
         </div>
         <Button
-          href={href(contactPath(service))}
+          href={href(to)}
           size="lg"
           class="shrink-0"
           data-e2e="inner-contact-band"
-          data-umami-event="contact"
-          data-umami-event-from={from}
+          {...tracking}
         >
           {words?.action ?? t.t(`InnerPage.contactAction`)}
         </Button>

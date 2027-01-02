@@ -430,6 +430,10 @@ CREATE TABLE notes (
 CREATE INDEX idx_notes_group_updated_id_active
     ON notes (group_id, updated_at DESC, id)
     WHERE deleted_at IS NULL;
+-- The weekly digest counts new notes by creation time, independent of later edits.
+CREATE INDEX idx_notes_group_created_active
+    ON notes (group_id, created_at)
+    WHERE deleted_at IS NULL;
 -- The "Show deleted" list and the nightly purge. See migration 2026_10_23_0001.
 CREATE INDEX idx_notes_group_updated_id_deleted
     ON notes (group_id, updated_at DESC, id)
@@ -988,7 +992,8 @@ CREATE TABLE starter_data_requests (
     id UUID PRIMARY KEY,
     user_id INT4 NOT NULL UNIQUE REFERENCES auth_users(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    done_at TIMESTAMPTZ
+    done_at TIMESTAMPTZ,
+    language TEXT
 );
 
 -- Tags: the second offline-writable aggregate and the parent of notes (docs/aggregates.md,
@@ -2107,6 +2112,24 @@ CREATE TABLE engine_messages (
 
 CREATE INDEX engine_messages_by_session ON engine_messages (session_id, at);
 
+-- Runs can expire before their first import. A UUID can reappear without a source session.
+CREATE TABLE engine_expired_transcripts (
+    id TEXT PRIMARY KEY
+);
+
+CREATE TABLE engine_expired_messages (
+    uuid TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    at TIMESTAMPTZ(3) NOT NULL
+);
+
+CREATE INDEX engine_expired_messages_by_session ON engine_expired_messages (session_id, at);
+
+CREATE VIEW engine_message_times AS
+SELECT session_id, at FROM engine_messages
+UNION ALL
+SELECT session_id, at FROM engine_expired_messages;
+
 CREATE TABLE engine_api_calls (
     message_id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
@@ -2279,6 +2302,8 @@ CREATE TABLE engine_session_prs (
     at TIMESTAMPTZ(3) NOT NULL,
     PRIMARY KEY (session_id, url)
 );
+
+CREATE INDEX engine_session_prs_root_idx ON engine_session_prs (split_part(session_id, ':', 1));
 
 -- The dashboard's views, with the old names and columns, giving the same values as SQLite does on
 -- the same rows (`deno task engine:compare` checks it). Where the two engines differ:
@@ -2463,7 +2488,7 @@ CREATE VIEW v_stalls AS
 SELECT g.session_id, g.from_at, g.to_at, g.gap_sec, k.kind FROM (
   SELECT session_id, LAG(at) OVER w AS from_at, at AS to_at,
     engine_round((engine_julianday(at) - engine_julianday(LAG(at) OVER w)) * 86400) AS gap_sec
-  FROM engine_messages WINDOW w AS (PARTITION BY session_id ORDER BY at)) g
+  FROM engine_message_times WINDOW w AS (PARTITION BY session_id ORDER BY at)) g
 JOIN v_session_kind k ON k.id = g.session_id
 WHERE g.gap_sec >= 600 ORDER BY g.gap_sec DESC;
 
@@ -2699,6 +2724,8 @@ CREATE TABLE runs (
     stream_state JSONB,
     -- An ended run's closing steps still to be carried out (`ClosingStep`, docs/engine-runs.md).
     closing_steps INT2[] NOT NULL DEFAULT '{}',
+    -- The machine a run belongs to; NULL is the engine's own host.
+    worker_node UUID,
     CONSTRAINT runs_name_check CHECK (length(name) BETWEEN 1 AND 100),
     CONSTRAINT runs_mode_check CHECK (mode IN (1, 2, 3, 4)),
     CONSTRAINT runs_status_check CHECK (status BETWEEN 1 AND 11),
@@ -2740,9 +2767,8 @@ CREATE TABLE queue_items (
     -- The repository's name, `seed` for `spy4x/seed#3`: the project whose lead limit applies.
     project TEXT NOT NULL,
     title TEXT NOT NULL,
-    -- What put it in the queue: `p1`, `p1-tooling`, `tooling`, `milestone:<title>`, `backlog`,
-    -- `backlog:p4-low`, `backlog:p5-someday` or `unblock:<owner/repo#n>` (an issue that item waits
-    -- on, taken first).
+    -- What put it in the queue: `p1`, `p1-tooling`, `tooling`, `milestone:<title>`, `backlog` or
+    -- `unblock:<owner/repo#n>` (an issue that item waits on, taken first).
     source TEXT NOT NULL,
     -- Lowest first; 0 for an unblock item.
     rank INT4 NOT NULL,
@@ -2865,7 +2891,10 @@ CREATE TABLE queue_releases (
     updated_at TIMESTAMPTZ(3) NOT NULL,
     -- The retryable stops of its current stage; at three it fails (docs/engine-queue.md, "A
     -- stopped release").
-    attempts INTEGER NOT NULL DEFAULT 0
+    attempts INTEGER NOT NULL DEFAULT 0,
+    -- When the tag's lost push webhook was last asked for again (docs/queue-checks.md, "A release
+    -- tag with no build").
+    resend_tried_at TIMESTAMPTZ(3)
 );
 
 -- One row per decision of a tick: what it would start, skipped, found waiting or dropped, or why
@@ -2916,12 +2945,52 @@ CREATE TABLE queue_projects (
     -- Workers may open PRs but only a person can merge them.
     manual_only BOOLEAN NOT NULL DEFAULT FALSE,
     -- The repository's current `owner/name` as GitHub last answered it for `repo_id`; NULL until read.
-    repo_name TEXT
+    repo_name TEXT,
+    -- Restart a failed main push build once on a known passing fault before filing a fix.
+    restart_main BOOLEAN NOT NULL DEFAULT FALSE,
+    -- The checks that stay red until a named person approves a PR's head.
+    approval_checks TEXT[] NOT NULL DEFAULT '{}'
 );
 
 -- The mirror views that read the new engine's tables too (migrations
 -- 2026_12_16_0048_goal_own_tables.sql and t_2026_11_28_012156_goal_new_engine_prs.sql), here
 -- because they need `runs`, `queue_items` and `queue_projects`.
+
+-- A completed run's reporting facts, without its name, activity, result or transcript.
+CREATE TABLE retained_runs (
+    id UUID PRIMARY KEY,
+    issue TEXT,
+    cwd TEXT NOT NULL,
+    account TEXT NOT NULL,
+    mode INT2 NOT NULL,
+    status INT2 NOT NULL,
+    provider INT2 NOT NULL,
+    started_at TIMESTAMPTZ(3) NOT NULL,
+    ended_at TIMESTAMPTZ(3) NOT NULL,
+    cost_micros INT8,
+    estimate_micros INT8 NOT NULL,
+    cause TEXT,
+    is_chat BOOLEAN NOT NULL,
+    has_merge BOOLEAN NOT NULL
+);
+
+CREATE TABLE retained_run_prs (
+    run_id UUID NOT NULL REFERENCES retained_runs (id) ON DELETE CASCADE,
+    repo TEXT NOT NULL,
+    number INT4 NOT NULL,
+    PRIMARY KEY (run_id, repo, number)
+);
+
+-- Live data wins during the handover. A parked run with any nonempty merge array was handed
+-- off even when the array names no valid PR.
+CREATE VIEW v_run_reports AS
+SELECT id, issue, cwd, account, mode, status, provider, started_at, ended_at, cost_micros,
+  estimate_micros, cause, name = 'chat' AS is_chat,
+  CASE WHEN jsonb_typeof(result->'merge') = 'array'
+    THEN jsonb_array_length(result->'merge') > 0 ELSE false END AS has_merge
+FROM runs
+UNION ALL
+SELECT h.* FROM retained_runs h WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = h.id);
 
 -- A session is a headless run of either engine: the mirror's `engine_runs` or the new engine's
 -- `runs`, which has no parent column.
@@ -2930,36 +2999,14 @@ SELECT s.id, COALESCE(s.parent_id, r.parent::TEXT) AS parent_id, COALESCE(o.id, 
   CASE WHEN s.is_subagent THEN 'subagent' WHEN COALESCE(o.id, r.id) IS NOT NULL THEN 'headless'
     ELSE 'interactive' END AS kind
 FROM engine_sessions s LEFT JOIN engine_runs r ON r.id::TEXT = s.id
-LEFT JOIN runs o ON o.id::TEXT = s.id;
-
--- Every pull request the new engine names, lower case, with the issue its run or queue item works
--- on (lower case too): a run's `result.prs` (URLs) and `result.merge`, and a queue item's
--- `merges` (`owner/repo#n` entries, turned into the URL GitHub gives `engine_pr_stats`).
-CREATE VIEW v_own_prs AS
-SELECT DISTINCT lower(issue) AS issue,
-  lower(regexp_replace(trim(pr), '^([^/#[:space:]]+/[^/#[:space:]]+)#([0-9]+)$',
-    'https://github.com/\1/pull/\2')) AS url
-FROM (
-  SELECT o.issue, e #>> '{}' AS pr FROM runs o
-  CROSS JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(o.result->'prs') = 'array'
-    THEN o.result->'prs' ELSE '[]' END) e
-  WHERE jsonb_typeof(e) = 'string'
-  UNION ALL
-  SELECT o.issue, m->>'pr' FROM runs o
-  CROSS JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(o.result->'merge') = 'array'
-    THEN o.result->'merge' ELSE '[]' END) m
-  UNION ALL
-  SELECT q.issue, m->>'pr' FROM queue_items q
-  CROSS JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(q.merges) = 'array'
-    THEN q.merges ELSE '[]' END) m) named
-WHERE pr IS NOT NULL;
+LEFT JOIN v_run_reports o ON o.id::TEXT = s.id;
 
 -- One row per new-engine run and pull request it names, in `result.prs` (strings) or
 -- `result.merge` (objects with `pr`), whatever the run's status, so Limits counts the merged PRs
 -- of parked runs too (spy4x/issuemill#2382). Only `https://github.com/owner/repo/pull/n` and
 -- `owner/repo#n` count. The text is a run's, so it is untrusted: at most 250 characters, so a
 -- repository fits an index key, and a number of at most 9 digits, so it fits INT4.
-CREATE VIEW v_run_prs AS
+CREATE OR REPLACE VIEW v_run_prs AS
 SELECT run_id, account, ended_at, COALESCE(part[1], part[2]) AS repo, part[3]::INT4 AS number
 FROM (
   SELECT o.id AS run_id, o.account, o.ended_at, e #>> '{}' AS pr FROM runs o
@@ -2970,8 +3017,38 @@ FROM (
   SELECT o.id, o.account, o.ended_at, m->>'pr' FROM runs o
   CROSS JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(o.result->'merge') = 'array'
     THEN o.result->'merge' ELSE '[]' END) m) named
-CROSS JOIN LATERAL regexp_match(trim(pr), '^(?:https://github\.com/([^/#[:space:]]+/[^/#[:space:]]+)/pull/|([^/#[:space:]]+/[^/#[:space:]]+)#)([0-9]{1,9})$') AS found(part)
-WHERE length(pr) <= 250 AND part IS NOT NULL;
+CROSS JOIN LATERAL regexp_match(trim(pr), '^(?:https://github\.com/([^/#[:space:]]+/[^/#[:space:]]+)/pull/|([^/#[:space:]]+/[^/#[:space:]]+)#)([0-9]{1,9})$', 'i') AS found(part)
+WHERE length(pr) <= 250 AND part IS NOT NULL
+UNION ALL
+SELECT p.run_id, h.account, h.ended_at, p.repo, p.number
+FROM retained_run_prs p JOIN retained_runs h ON h.id = p.run_id
+WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = h.id);
+
+-- The caller locks the completed run and deletes it in the same transaction. No expiry job
+-- runs here. Repeating the copy, even after the run is gone, adds nothing.
+CREATE FUNCTION retain_run_report(target UUID) RETURNS void LANGUAGE SQL AS $$
+  INSERT INTO retained_runs
+  SELECT * FROM v_run_reports WHERE id = target AND ended_at IS NOT NULL
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO retained_run_prs
+  SELECT DISTINCT ON (lower(repo), number) run_id, repo, number FROM v_run_prs
+  WHERE run_id = target AND ended_at IS NOT NULL
+    AND repo COLLATE "C" ~ '^\w[\w.-]*/[\w.-]+$' AND number > 0
+  ORDER BY lower(repo), number, repo COLLATE "C"
+  ON CONFLICT DO NOTHING;
+$$;
+
+CREATE OR REPLACE VIEW v_own_prs AS
+SELECT lower(r.issue) AS issue, 'https://github.com/' || lower(p.repo) || '/pull/' || p.number AS url
+FROM v_run_prs p JOIN v_run_reports r ON r.id = p.run_id
+UNION
+SELECT lower(q.issue), lower(regexp_replace(trim(m->>'pr'), '^([^/#[:space:]]+/[^/#[:space:]]+)#([0-9]+)$',
+  'https://github.com/\1/pull/\2'))
+FROM queue_items q
+CROSS JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(q.merges) = 'array'
+  THEN q.merges ELSE '[]' END) m
+WHERE m->>'pr' IS NOT NULL;
 
 -- An issue or a run in both engines counts once, as the mirror's. A new-engine issue is merged
 -- when a run of its own ended on it (`last_run_status`, NULL on a carried-over row) in a live
@@ -3036,11 +3113,11 @@ CREATE UNIQUE INDEX issue_links_one_per_pair ON issue_links (lower(from_issue), 
 -- so each run contributes once and only call-level providers contribute to start costs.
 CREATE OR REPLACE VIEW v_output AS
 WITH
-either_runs AS (SELECT id::TEXT AS id FROM engine_runs UNION SELECT id::TEXT FROM runs),
+either_runs AS (SELECT id::TEXT AS id FROM engine_runs UNION SELECT id::TEXT FROM v_run_reports),
 run_costs AS (
   SELECT id::TEXT AS id, engine_local_day(started_at) AS day,
     COALESCE(cost_micros, estimate_micros) AS cost_micros
-  FROM runs WHERE provider IN (2, 3)),
+  FROM v_run_reports WHERE provider IN (2, 3)),
 calls AS (
   SELECT engine_local_day(a.at) AS day,
     CASE WHEN r.id IS NULL THEN 'interactive' ELSE 'headless' END AS kind,
@@ -3127,7 +3204,7 @@ CREATE OR REPLACE VIEW v_goal AS
 WITH
 done AS (SELECT day, merged_issues FROM v_goal_merged),
 own_runs AS (
-  SELECT o.* FROM runs o WHERE NOT EXISTS (SELECT 1 FROM engine_runs r WHERE r.id = o.id)),
+  SELECT o.* FROM v_run_reports o WHERE NOT EXISTS (SELECT 1 FROM engine_runs r WHERE r.id = o.id)),
 spend AS (
   SELECT engine_local_day(started_at) AS day, SUM(cost_micros)::FLOAT8 / 1e6 AS cost_usd FROM (
     SELECT started_at, cost_micros FROM engine_runs
@@ -3151,15 +3228,16 @@ red AS (
   GROUP BY 1),
 lead_runs AS (
   SELECT engine_local_day(started_at) AS day,
-    CASE WHEN status = 'parked' AND CASE WHEN jsonb_typeof(result->'merge') = 'array'
-        THEN jsonb_array_length(result->'merge') ELSE 0 END > 0
+    CASE WHEN status = 'parked' AND has_merge
       THEN 'handed' ELSE status END AS outcome
   FROM (
-    SELECT started_at, status, result FROM engine_runs WHERE parent IS NULL AND mode = 3
+    SELECT started_at, status, CASE WHEN jsonb_typeof(result->'merge') = 'array'
+      THEN jsonb_array_length(result->'merge') > 0 ELSE false END AS has_merge
+    FROM engine_runs WHERE parent IS NULL AND mode = 3
     UNION ALL
     -- `runs.status` by its code, as `STATUS_NAMES` in libs/server/engine-runs/run.ts names it.
     SELECT started_at, (ARRAY['running', 'done', 'parked', 'blocked', 'waiting', 'failed',
-      'timeout', 'budget', 'turns', 'stopped'])[status], result
+      'timeout', 'budget', 'turns', 'stopped'])[status], has_merge
     FROM own_runs WHERE mode = 3) u),
 outcomes AS (
   SELECT day, COUNT(*) FILTER (WHERE outcome = 'done') AS runs_done,
@@ -3516,15 +3594,18 @@ CREATE TABLE account_groups (
 CREATE INDEX idx_account_groups_group ON account_groups (group_id);
 
 -- The Claude account and group of each project (docs/engine-projects.md, "Set the account"); a
--- project without a row belongs to no group and runs nothing. Its account is one of its group's.
+-- project without a row belongs to no group and runs nothing. The engine places its runs by the
+-- group alone; the account, when there is one, is one of its group's.
 CREATE TABLE project_accounts (
     project TEXT PRIMARY KEY,
-    account TEXT NOT NULL CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+    account TEXT CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
     updated_by INT4 NOT NULL,
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
     group_id UUID NOT NULL,
     CONSTRAINT project_accounts_account_group_fkey FOREIGN KEY (account, group_id)
-        REFERENCES account_groups (account, group_id) ON DELETE CASCADE
+        REFERENCES account_groups (account, group_id) ON DELETE CASCADE,
+    CONSTRAINT project_accounts_group_id_fkey FOREIGN KEY (group_id)
+        REFERENCES groups (id) ON DELETE CASCADE
 );
 CREATE INDEX idx_project_accounts_group ON project_accounts (group_id);
 
@@ -3563,7 +3644,8 @@ CREATE TABLE engine_quota_history (
     resets_at TIMESTAMPTZ(3),
     source INT2 NOT NULL,
     refill BOOLEAN NOT NULL DEFAULT FALSE,
-    PRIMARY KEY (provider, subscription, pool, first_at),
+    tie_order INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (provider, subscription, pool, first_at, tie_order),
     CHECK (last_at >= first_at)
 );
 
@@ -3596,6 +3678,16 @@ CREATE TABLE engine_account_holds (
 -- here.
 CREATE TABLE engine_account_pauses (
     account TEXT PRIMARY KEY CHECK (account ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+    reason TEXT NOT NULL CHECK (reason <> ''),
+    until TIMESTAMPTZ(3),
+    updated_by INT4 NOT NULL,
+    updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
+);
+
+-- The owner's pause of one group (docs/engine-pause.md, "Pause a group"): no run of its projects or
+-- accounts starts before `until`, or before it is resumed when `until` is NULL.
+CREATE TABLE engine_group_pauses (
+    group_id UUID PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
     reason TEXT NOT NULL CHECK (reason <> ''),
     until TIMESTAMPTZ(3),
     updated_by INT4 NOT NULL,
@@ -3648,6 +3740,25 @@ CREATE TABLE project_priorities (
     updated_at TIMESTAMPTZ(3) NOT NULL DEFAULT now()
 );
 
+-- The retro reads current settings without stop reasons, actors or audit details.
+CREATE VIEW v_retro_projects WITH (security_barrier) AS
+SELECT project, p.project IS NOT NULL AS registered, q.shadow IS FALSE AS live,
+    l.max_leads, l.updated_at AS limit_updated_at,
+    w.weight, w.updated_at AS weight_updated_at,
+    s.project IS NOT NULL AS paused, COALESCE(s.updated_at, r.resumed_at) AS pause_updated_at
+FROM (SELECT name AS project FROM projects_added) p
+FULL JOIN queue_projects q USING (project)
+FULL JOIN project_lead_limits l USING (project)
+FULL JOIN project_priorities w USING (project)
+FULL JOIN project_stops s USING (project)
+LEFT JOIN (
+    -- Resuming removes the stop row. Only a recorded resume supplies a time in its absence.
+    SELECT details->>'project' AS project, max(created_at) AS resumed_at
+    FROM audit_events
+    WHERE event_kind = 'project.stop_set' AND details->'new' = 'null'::jsonb
+    GROUP BY details->>'project'
+) r USING (project);
+
 CREATE TABLE engine_priority_policy (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
     wait_hours INT4 NOT NULL CHECK (wait_hours BETWEEN 0 AND 48),
@@ -3668,7 +3779,9 @@ CREATE INDEX recovery_pending ON recovery_claims (pending_run_id) WHERE pending_
 -- each PR head it adopted.
 CREATE TABLE gate_sweep (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
-    swept_at TIMESTAMPTZ(3) NOT NULL
+    swept_at TIMESTAMPTZ(3) NOT NULL,
+    -- The repositories whose own gate search is due (docs/queue-tables.md).
+    owed TEXT[] NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE gate_adoptions (
@@ -3715,7 +3828,8 @@ CREATE TABLE tick_red_mains (
     pipeline INT4 NOT NULL,
     issue TEXT,
     since TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
-    failed JSONB NOT NULL DEFAULT '[]'
+    failed JSONB NOT NULL DEFAULT '[]',
+    live BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- What the dispatcher's trouble pushes sent (docs/engine-queue.md, "Trouble pushes"): one key per
@@ -3790,7 +3904,7 @@ CREATE TABLE ci_red_heads (
     -- CI restart progress by repository id/pipeline number or Actions run. Null is spent on act 1.
     restarts JSONB,
     PRIMARY KEY (pr, head, act),
-    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 14)
+    CONSTRAINT ci_red_heads_act_check CHECK (act BETWEEN 1 AND 16)
 );
 
 -- How each restarted head ended, for the retro (docs/engine-lessons.md), without refused restarts.
@@ -4414,6 +4528,8 @@ CREATE TABLE feedback (
     seeded BOOLEAN NOT NULL DEFAULT false,
     quote_name TEXT,
     quote_picture_id UUID,
+    testimonial_approved BOOLEAN NOT NULL DEFAULT false,
+    CONSTRAINT feedback_testimonial_consent_check CHECK (NOT testimonial_approved OR may_quote),
     CONSTRAINT feedback_message_check CHECK (
         message = btrim(message) AND char_length(message) BETWEEN 1 AND 2000
     ),
@@ -4495,3 +4611,46 @@ CREATE TABLE departed_group_cohorts (
     CONSTRAINT departed_group_cohorts_week_check CHECK (week >= 0),
     CONSTRAINT departed_group_cohorts_groups_check CHECK (groups > 0)
 );
+
+-- Weekly messages: what shipped during the previous engine week, and up to ten low-priority ideas
+-- for the owner to approve or skip (spy4x/issuemill#3442). Distinct from Seed's `weekly_digests`
+-- email digest table. See migration t_2027_01_01_132000_weekly_messages.sql.
+CREATE TABLE weekly_messages (
+    id UUID PRIMARY KEY,
+    week_start DATE NOT NULL UNIQUE,
+    week_end DATE NOT NULL,
+    since TIMESTAMPTZ(3) NOT NULL,
+    until TIMESTAMPTZ(3) NOT NULL,
+    shipped JSONB NOT NULL,
+    created_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+    pushed_at TIMESTAMPTZ(3)
+);
+
+CREATE INDEX weekly_messages_by_week ON weekly_messages (week_start DESC, id DESC);
+
+CREATE TABLE weekly_message_ideas (
+    id UUID PRIMARY KEY,
+    message_id UUID NOT NULL REFERENCES weekly_messages (id) ON DELETE CASCADE,
+    position INT2 NOT NULL CHECK (position >= 0),
+    issue TEXT NOT NULL CHECK (issue ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'),
+    project TEXT NOT NULL,
+    title TEXT NOT NULL,
+    excerpt TEXT NOT NULL,
+    url TEXT NOT NULL,
+    priority TEXT NOT NULL CHECK (priority IN ('p4-low', 'p5-someday')),
+    decision TEXT CHECK (decision IS NULL OR decision IN ('approve', 'skip')),
+    decided_at TIMESTAMPTZ(3),
+    decided_by INT4 REFERENCES users (id) ON DELETE SET NULL,
+    skip_until TIMESTAMPTZ(3),
+    sync_status TEXT CHECK (sync_status IS NULL OR sync_status IN ('pending', 'applied', 'failed')),
+    sync_action TEXT CHECK (sync_action IS NULL OR sync_action IN ('approve', 'undo_approve')),
+    sync_error TEXT,
+    synced_at TIMESTAMPTZ(3),
+    UNIQUE (message_id, issue),
+    UNIQUE (message_id, position)
+);
+
+CREATE INDEX weekly_message_ideas_by_issue ON weekly_message_ideas (lower(issue), id DESC);
+CREATE INDEX weekly_message_ideas_pending_sync
+    ON weekly_message_ideas (id)
+    WHERE sync_status = 'pending';

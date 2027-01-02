@@ -3,8 +3,8 @@ import { type EngineRunPage, type RunStop, type WaitingAnswer, waitingKey } from
 import { ReadRefused } from "@spy4x/realtime/read-cache"
 import { type LocalReads, localReads, noLocalReads } from "../modules.ts"
 import { apiFetch } from "./api.ts"
+import { createDataAge } from "./data-age.ts"
 import {
-  copyTime,
   type EngineReadFailure,
   failureOf,
   type ReadFailure,
@@ -55,8 +55,10 @@ export function createEngineRunStore(
 ) {
   const run = signal<EngineRunPage | null>(null)
   const failure = signal<ReadFailure | null>(null)
-  // When the device's copy shown was taken (ISO); `null` while the run shown is fresh, or none.
-  const readAt = signal<string | null>(null)
+  const age = createDataAge()
+  // When the device's copy shown was taken (ISO); `null` while fresh or within the grace period.
+  const readAt = age.readAt
+  const refreshing = signal(false)
   const missing = signal<string | null>(null)
   let openId: string | null = null
   let opened = 0
@@ -67,7 +69,9 @@ export function createEngineRunStore(
     const id = openId
     if (!isOpen() || id === null) return
     const read = ++reads
+    const startedAt = Date.now()
     const current = () => read === reads && opened > 0 && openId === id
+    refreshing.value = true
     try {
       const answer = await device.through(
         READ_KEYS.engineRun(id),
@@ -80,19 +84,25 @@ export function createEngineRunStore(
         (copy) => {
           if (!current() || (copy && run.value !== null)) return false
           run.value = copy?.value ?? null
-          readAt.value = copy ? copyTime(copy) : null
+          if (copy) age.copied(copy.savedAt)
+          else age.reset()
         },
       )
       if (!current()) return
-      run.value = answer.value
-      readAt.value = copyTime(answer)
+      if (answer.fresh) {
+        run.value = answer.value
+        age.fresh()
+      } else if (run.value === null) {
+        run.value = answer.value
+        age.copied(answer.savedAt)
+      } else age.failed(startedAt)
       failure.value = null
       missing.value = null
     } catch (cause) {
       if (!current()) return
       if (cause instanceof ReadRefused && (cause.failure as { missing?: boolean }).missing) {
         run.value = null
-        readAt.value = null
+        age.reset()
         failure.value = null
         missing.value = id
         return
@@ -100,8 +110,10 @@ export function createEngineRunStore(
       failure.value = failureOf(cause)
       if (failure.value === `refused`) {
         run.value = null
-        readAt.value = null
-      }
+        age.reset()
+      } else if (run.value !== null) age.failed(startedAt)
+    } finally {
+      if (current()) refreshing.value = false
     }
   }
 
@@ -110,8 +122,9 @@ export function createEngineRunStore(
     if (openId !== id) {
       // Another run's page: drop what the last one showed, so it never stands in for this one.
       reads++
+      refreshing.value = false
       run.value = null
-      readAt.value = null
+      age.reset()
       failure.value = null
       missing.value = null
     }
@@ -153,14 +166,27 @@ export function createEngineRunStore(
 
   function reset(): void {
     reads++
+    refreshing.value = false
     openId = null
     run.value = null
-    readAt.value = null
+    age.reset()
     failure.value = null
     missing.value = null
   }
 
-  return { run, readAt, failure, missing, isOpen, refresh, open, applyStop, applyAnswer, reset }
+  return {
+    run,
+    readAt,
+    refreshing,
+    failure,
+    missing,
+    isOpen,
+    refresh,
+    open,
+    applyStop,
+    applyAnswer,
+    reset,
+  }
 }
 
 export type EngineRunStore = ReturnType<typeof createEngineRunStore>

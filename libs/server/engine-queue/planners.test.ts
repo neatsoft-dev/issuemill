@@ -142,6 +142,10 @@ Deno.test(`a stopped live project plans nothing, without a row, and plans again 
   expect(decide(plan(1, 2), {}, live).rows.map((row) => row.kind)).toEqual([DecisionKind.Plan])
 })
 
+Deno.test(`an empty plan gets no planning run`, () => {
+  expect(decide([])).toEqual({ rows: [], started: [] })
+})
+
 Deno.test(`a new candidate plans nothing while the last input is younger than 12 hours`, () => {
   const at = (ms: number) => new Map([[REPO, input([1, 2], new Date(NOW.getTime() - ms))]])
   expect(decide(plan(1, 2, 3), { planInputs: at(11 * 3_600_000) }).rows).toEqual([])

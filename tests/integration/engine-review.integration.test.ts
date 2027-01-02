@@ -36,7 +36,12 @@ const SEED = `${TEST_INSTALL.codeRoot}/seed`
 const RUNS_DIR = `/state/runs`
 const BRIEF = `# Improve this product\n`
 
-const { withSchema } = migratedSchema({ max: 4 })
+const { withSchema } = migratedSchema({
+  max: 4,
+  seed: async (sql) => {
+    await sql`INSERT INTO engine_accounts (account) VALUES ('personal') ON CONFLICT DO NOTHING`
+  },
+})
 
 /** The real lifecycle over a fake runner and fake files, at `now`. */
 const engine = (sql: postgres.Sql, now: Date, files = fakeFiles()) =>

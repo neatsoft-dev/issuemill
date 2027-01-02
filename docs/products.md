@@ -144,6 +144,8 @@ Make one pull request on a branch of its own.
    entry or splits one at a space. If the patch fails, `.seed/commit` still names the old commit.
    See [When the patch does not apply](#when-the-patch-does-not-apply).
 
+   A browser spec that Seed adds needs a [tier](browser-tests.md#tiers).
+
 2. Check [migrations](#migrations), then run every check before opening the pull request:
 
    ```sh
@@ -161,6 +163,13 @@ Seed's order. Moving only some of them can put a table change before the file th
 table. Update any tests that name the moved files, run `git fetch origin main`, and then
 `deno task test tests/migration-names.test.ts`.
 
+An incoming migration may add a column or table that the product already added in a migration of its
+own. Applying both fails, so delete the incoming file and list it in `.seed/skip`. First copy
+anything else the file does (other columns, constraints, triggers, data updates) into a new product
+migration: no check notices a lost data update. Keep the product's column when it has the same name,
+type and default as Seed's; otherwise bring it in line in that new migration, because Seed's code
+now reads that column.
+
 ## When the patch does not apply
 
 | What you see                     | What to do                                                         |
@@ -169,6 +178,10 @@ table. Update any tests that name the moved files, run `git fetch origin main`, 
 | "does not exist in index"        | The product deleted that file: add it to `.seed/skip` and rerun    |
 | "No valid patches in input"      | Every Seed change is in a skipped path: record the commit yourself |
 | "is named by the old counter" | A new Seed migration: rename it by the UTC time now, as the test says |
+
+One missing file stops the whole patch: Git may print "Applied patch to …" for many others and still
+change nothing. After adding the paths, rerun the block and check that `git status` lists the
+changes.
 
 On a conflict, keep the product's version of a file it changed on purpose: its aggregates, screens,
 brand and website copy. Keep Seed's version of anything else.
@@ -182,6 +195,9 @@ git rev-parse refs/seed/main > .seed/commit
 
 When the product deletes one of Seed's files, or takes it over completely, the same pull request
 adds its path to `.seed/skip`.
+
+Skip the file's own test with it. Before skipping a file, run `git grep` for its name: when a file
+that Seed still updates imports it, keep a file at that path with the exports Seed's code uses.
 
 Some files are slots that Seed ships empty for the product to replace, such as the product's own
 kinds of group activity, `libs/domain/groups/product-activity.ts`
