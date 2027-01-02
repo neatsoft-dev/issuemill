@@ -33,6 +33,9 @@ import { engineProjectsStore } from "../state/engine-projects.ts"
 import { selectionStore } from "../state/selection.ts"
 import { allMyGroups, nowGroup } from "../state/now-scope.ts"
 import { newNoteStore } from "../state/new-note.ts"
+import { SignInReviewNotice } from "@ui/auth/sign-in-review.tsx"
+import { signInReviewStore } from "../state/sign-in-review.ts"
+import { SignInReviewLayer } from "./SignInReviewLayer.tsx"
 import {
   type ActionPages,
   NOW_ASK_COMMAND,
@@ -54,7 +57,7 @@ import {
 } from "./shortcuts.ts"
 import { spaRoutePaths } from "./spa-paths.ts"
 import { hasFinePointer, singleKeys, useShortcuts } from "@platform/shortcuts.ts"
-import type { SessionUser } from "../state/session.ts"
+import { sessionState, type SessionUser } from "../state/session.ts"
 import { notesOn, type UnsentWait, watchUnsentChanges } from "../modules.ts"
 import { signOutRedirect } from "./sign-in-gate.ts"
 import { languageChoice } from "./language-choice.ts"
@@ -63,7 +66,9 @@ import { UnsentSignOut } from "./UnsentSignOut.tsx"
 import { reviewChanges } from "./review-changes.ts"
 import { createSignOutCheck } from "./sign-out-check.ts"
 import { GUEST_PATHS, GuestBanner, GuestSignOutDialog } from "@ui/auth/guest-screens.tsx"
+import { guestTask } from "../guest-task.ts"
 import {
+  guestBannerTask,
   hideGuestBanner,
   isGuestBannerHidden,
   isGuestSession,
@@ -403,6 +408,7 @@ export function AppShell(
           <GuestBanner
             wipeAt={demoMode.value ? nextPacificMidnight(new Date()) : null}
             signUpUrl={demoSignUpUrl.value}
+            task={demoMode.value ? guestBannerTask(guestTask, user.id, location) : null}
             navigate={navigate}
             onDismiss={() => {
               hideGuestBanner(user.id)
@@ -410,6 +416,9 @@ export function AppShell(
             }}
           />
         )
+        // An operator viewing as the person cannot answer for them.
+        : signInReviewStore.review.value && !sessionState.value.viewAs
+        ? <SignInReviewNotice onReview={() => void signInReviewStore.show()} />
         : location === profilePath("account") || location === SCREEN_PATHS.profile ||
             !showsEmailBanner(emailStore.status.value)
         ? undefined
@@ -433,6 +442,7 @@ export function AppShell(
       )}
       {notes && <NewNoteLayer navigate={navigate} />}
       {operator && <DecisionDockView />}
+      <SignInReviewLayer />
     </AppFrame>
   )
 }

@@ -6,6 +6,7 @@ import {
   costCell,
   csvRow,
   parseStream,
+  processesOf,
   readFlags,
   stopRun,
 } from "./agent-bench.ts"
@@ -125,7 +126,9 @@ describe(`stopRun`, () => {
       await start(children, dir, true)
       await start(children, `${dir}x`)
       const [mine, other] = children
-      await stopRun(dir)
+      // A scan misses a process that is replacing itself, so one empty scan is no proof.
+      let scans = 0
+      await stopRun(dir, async (run) => ++scans === 2 ? [] : await processesOf(run))
       const signal = await Promise.race([
         mine.status.then((status) => status.signal),
         new Promise((resolve) => setTimeout(() => resolve(`timeout`), 5000)),
