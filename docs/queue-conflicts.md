@@ -49,7 +49,8 @@ the merge, wherever it is, because installs write to `node_modules` and `vendor`
 `bunfig.toml` or `.npmrc` the PR added, changed or deleted anywhere in the repository also stops the
 merge, and every `bun` command runs with `BUN_INSTALL_CACHE_DIR` set so a base `bunfig.toml` cannot
 redirect its cache outside. A link or submodule the base branch holds unchanged is trusted, unless
-it is the lock, any `node_modules` path segment (for a full Bun install or `library-unlink`), workspace paths, local `file:`/`link:` dependency targets or a listed path, or lies above or under
+it is the lock, any `node_modules` path segment (for a full Bun install or `library-unlink`),
+workspace paths, local `file:`/`link:` dependency targets or a listed path, or lies above or under
 one. A root `deno.json` or `deno.jsonc` whose `lock` setting names a path, that does not parse or
 that holds such a control character also stops the merge, and when Bun will run, a root
 `package.json` that cannot be read safely or whose `workspaces` lead outside the repository stops it
@@ -63,10 +64,11 @@ The list is `.ringmaster/generated.json`, read from the base branch only, never 
 ```
 
 `files` holds exact paths, or folders ending in `/` with everything under them. `run` holds argv
-arrays whose first word is `deno`, or starting with `["bun", "run", "<script>"]`; they run in the scratch
-worktree when a listed file conflicted or a pin was settled, each for at most 10 minutes. An unknown
-key, an absolute path, a `.`, `..` or empty segment, or a backslash makes the list invalid: it then
-counts as no list, and a stop says why. A lock-only conflict reads no list and runs no command.
+arrays whose first word is `deno`, or starting with `["bun", "run", "<script>"]`; they run in the
+scratch worktree when a listed file conflicted or a pin was settled, each for at most 10 minutes. An
+unknown key, an absolute path, a `.`, `..` or empty segment, or a backslash makes the list invalid:
+it then counts as no list, and a stop says why. A lock-only conflict reads no list and runs no
+command.
 
 A command may change the listed files, and `deno.lock` or `bun.lock` when the engine settled it.
 The list must name every file its commands write: any other new or changed file stops the merge, so
