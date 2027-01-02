@@ -755,13 +755,14 @@ function deployed(deps: UpdateDeps, result: RunCommandResult, commit: string) {
 async function deploy(
   deps: UpdateDeps,
   commit: string,
+  since?: string,
 ): Promise<DeployFailure | ReturnType<typeof deployed>> {
   // GNU `timeout` leads a process group of its own and signals all of it at the deadline, so the
   // deploy's rsync and ssh die too: the abort alone kills only `deno task`, and Deno's group
   // kill needs the whole --allow-run. The abort comes 30 s after its KILL, only for a `timeout`
   // that hangs: `timeout` passes the abort's TERM on to its group, but the KILL that follows
   // kills only `timeout` and would leave its group running.
-  const deployArgv = [
+  const baseDeployArgv = [
     `timeout`,
     `--kill-after=10s`,
     `${DEADLINE_MS.deploy / 1000}s`,
@@ -769,6 +770,7 @@ async function deploy(
     `task`,
     `deploy`,
   ]
+  const deployArgv = since ? [...baseDeployArgv, `--since`, since] : baseDeployArgv
   const deployMs = DEADLINE_MS.deploy + 40_000
   const mergeArgv = [`git`, `merge`, `--ff-only`, `--quiet`, commit]
   const merge = await deps.run(mergeArgv, DEADLINE_MS.git)
@@ -819,7 +821,8 @@ async function deploy(
     logOutput(deps, upgradeStep, upgrade)
     return { error: `${upgradeStep}: ${said(upgrade)}`, upgradeFailed: true }
   }
-  const second = await deps.run(deployArgv, deployMs)
+  // Always deploy in full after a Postgres upgrade so every image matches the new database.
+  const second = await deps.run(baseDeployArgv, deployMs)
   logStep(deps, deployStep, second.success)
   if (second.success) return deployed(deps, second, commit)
   logOutput(deps, deployStep, second)
@@ -1549,7 +1552,7 @@ export async function updatePass(deps: UpdateDeps, hotfix = false): Promise<Pass
     if (why) {
       return await skipped(deps, facts, SkipReason.Checks, why)
     }
-    const result = await deploy(deps, action.commit)
+    const result = await deploy(deps, action.commit, state.deployed ?? undefined)
     if (`live` in result) {
       const next = afterDeploy(state, action.commit, true)
       await deps.writeState({ ...next.state, deployed: result.live })
