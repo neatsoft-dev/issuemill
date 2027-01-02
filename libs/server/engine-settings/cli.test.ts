@@ -835,7 +835,9 @@ Deno.test(`group-pause pauses with or without --until, resumes with off, and ref
 
 Deno.test(`#3271 approval-checks replaces the named project's list, and off clears it`, async () => {
   const { store, calls } = fakeStore()
-  expect((await run(`set approval-checks change-approval,legal --project seed`, store)).code).toBe(0)
+  expect((await run(`set approval-checks change-approval,legal --project seed`, store)).code).toBe(
+    0,
+  )
   expect((await run(`set approval-checks off --project seed`, store)).code).toBe(0)
   expect((await run(`set approval-checks a,, --project seed`, store)).code).toBe(1)
   expect(calls.map(({ args }) => args.slice(0, 2))).toEqual([
