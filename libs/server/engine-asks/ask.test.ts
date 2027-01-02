@@ -28,6 +28,7 @@ Deno.test(`an ask is a known kind with a short visible question; only a decision
   expect(invalid({ ...ASK, kind: `decision` })).toBe(true)
   expect(invalid({ ...ASK, options: [OPTION] })).toBe(true)
   expect(invalid({ ...ASK, kind: `manual` })).toBe(true)
+  expect(invalid({ ...ASK, kind: `injection` })).toBe(true)
   expect(invalid({ ...ASK, question: ` ` })).toBe(true)
   expect(invalid({ ...ASK, question: `x`.repeat(QUESTION_MAX) })).toBe(false)
   expect(invalid({ ...ASK, question: `x`.repeat(QUESTION_MAX + 1) })).toBe(true)

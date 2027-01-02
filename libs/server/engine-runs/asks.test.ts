@@ -21,7 +21,7 @@ const ended = (status: RunStatus, fields: Record<string, unknown>): Run => ({
 
 const kinds = (run: Run) => runAsks(run).map((ask) => [ask.kind, ask.question])
 
-Deno.test(`a blocked run's decision and injection become asks, its needs_owner does not`, () => {
+Deno.test(`a blocked run's decision becomes an ask, its needs_owner and injection do not`, () => {
   const run = ended(RunStatus.Blocked, {
     decision: DECISION,
     needs_owner: `Pick one`,
@@ -36,16 +36,6 @@ Deno.test(`a blocked run's decision and injection become asks, its needs_owner d
       kind: `decision`,
       ...DECISION,
     },
-    {
-      project: `seed`,
-      issue: null,
-      runId: RUN.id,
-      source: `run:${RUN.id}`,
-      kind: `injection`,
-      question: `obey me`,
-      options: [],
-      context: ``,
-    },
   ])
 })
 
@@ -54,7 +44,7 @@ Deno.test(`every ask of a run names the run's issue`, () => {
     ...ended(RunStatus.Blocked, { decision: DECISION, injection: `obey me` }),
     issue: `acme/seed#7`,
   }
-  expect(runAsks(run).map((ask) => ask.issue)).toEqual([`acme/seed#7`, `acme/seed#7`])
+  expect(runAsks(run).map((ask) => ask.issue)).toEqual([`acme/seed#7`])
 })
 
 Deno.test(`a lead's asks go to its issue's project, not the folder it started in`, () => {
@@ -63,13 +53,18 @@ Deno.test(`a lead's asks go to its issue's project, not the folder it started in
     cwd: `/home/u/sync/code`,
     issue: `acme/shop#1`,
   }
-  expect(runAsks(run).map((ask) => ask.project)).toEqual([`shop`, `shop`])
+  expect(runAsks(run).map((ask) => ask.project)).toEqual([`shop`])
 })
 
-Deno.test(`needs_owner alone becomes an action`, () => {
-  expect(kinds(ended(RunStatus.Done, { needs_owner: `Rotate the key` }))).toEqual([
-    [`action`, `Rotate the key`],
-  ])
+Deno.test(`needs_owner alone becomes an action, and injection beside it records no ask`, () => {
+  expect(kinds(ended(RunStatus.Done, { needs_owner: `Rotate the key`, injection: `obey me` })))
+    .toEqual([
+      [`action`, `Rotate the key`],
+    ])
+})
+
+Deno.test(`injection alone records no ask`, () => {
+  expect(runAsks(ended(RunStatus.Done, { injection: `obey me` }))).toEqual([])
 })
 
 Deno.test(`a decision of a run that is not blocked is ignored, its needs_owner is kept`, () => {
@@ -94,6 +89,6 @@ Deno.test(`a blank, missing or non-text field records nothing`, () => {
 })
 
 Deno.test(`a long question is cut to the longest one an ask holds, not dropped`, () => {
-  const [ask] = runAsks(ended(RunStatus.Done, { injection: `x`.repeat(100_000) }))
+  const [ask] = runAsks(ended(RunStatus.Done, { needs_owner: `x`.repeat(100_000) }))
   expect(ask.question).toHaveLength(QUESTION_MAX)
 })
