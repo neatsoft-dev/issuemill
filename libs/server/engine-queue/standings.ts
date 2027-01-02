@@ -7,6 +7,7 @@
 import type postgres from "postgres"
 import { accountOf, isRepo, type Priorities, weeklyPace } from "@domain/engine"
 import { RunStatus } from "@server/engine-runs/run.ts"
+import { issuemillRepo } from "@server/engine-settings/install.ts"
 import { runProject, SLOT_MODES } from "./mirror.ts"
 import { isOwnRun } from "./own-cap.ts"
 import { type Ranking, type Standing, WINDOW_HOURS } from "./rank.ts"
@@ -83,7 +84,7 @@ export async function readRanking(
       running: seen.running + row.running,
     })
     total += row.started
-    if (row.issueRepo !== null ? isRepo(row.issueRepo) : isOwnRun(null, name)) {
+    if (row.issueRepo !== null ? isRepo(row.issueRepo, issuemillRepo()) : isOwnRun(null, name)) {
       own += row.started
     }
   }

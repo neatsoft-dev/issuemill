@@ -7,10 +7,10 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 
 ## What a new machine needs
 
-- **`deno task check`** needs the Deno version of `Dockerfile.base`, Git, `rsync` and the `en_US.UTF-8`
-  locale. Another Deno can format differently and fail `fmt:check`. Two image tests also need
-  `vips` with its AVIF encoder. Without them the check skips both tests and prints a line that
-  starts with `Skipped:`; CI runs them always. On Debian or Ubuntu:
+- **`deno task check`** needs the Deno version of `Dockerfile.base`, Git, `rsync` and the
+  `en_US.UTF-8` locale. Another Deno can format differently and fail `fmt:check`. Two image tests
+  also need `vips` with its AVIF encoder. Without them the check skips both tests and prints a line
+  that starts with `Skipped:`; CI runs them always. On Debian or Ubuntu:
 
   ```sh
   sudo apt-get install rsync locales libvips-tools libheif-plugin-aomenc
@@ -185,9 +185,9 @@ older bounds; lower its count when you remove one, and never raise it. A filter
 that selects no test fails the task, so a miss never looks like a pass. `--verbose` or `CI=true`
 prints the whole output of every run. The test groups and their permissions are in
 `infra/scripts/test.ts`. A full run fails at once, naming the file, when a test file is in no
-group, so a new test never skips silently. On a Woodpecker pull request, `deno task test` and
+group, so a new test never skips silently. In a pull request's CI, `deno task test` and
 `deno task test:integration` run only the test files a change can affect
-([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without Woodpecker's variables,
+([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without CI's variables,
 runs them all.
 
 For quick local feedback, run `deno task test:affected libs/server/engine-queue/rank.ts`.
@@ -489,10 +489,10 @@ deno task env:encrypt
 
 Keep a copy of the key in a password manager.
 
-Issuemill commits one env file, `infra/envs/.env.prod.age`; Seed's files are deleted and listed in
-`.seed/skip`. The `engine:*` tasks read `infra/envs/.env` when it exists, as on the server, where
-the deploy writes it, and `infra/envs/.env.prod` otherwise, so they run in a checkout or worktree
-right after `env:decrypt`.
+Issuemill commits only `infra/envs/.env.example`; the encrypted production file is
+[kept outside](homelab.md#the-env-file). The `engine:*` tasks read `infra/envs/.env` when it exists,
+as on the server, where the deploy writes it, and `infra/envs/.env.prod` otherwise, so they run in a
+checkout or worktree that holds one of them.
 
 An env file made before [#798](https://github.com/spy4x/ringmaster/pull/798) lacks the
 installation's settings: every engine command stops, and the engine pages fail, with an error that

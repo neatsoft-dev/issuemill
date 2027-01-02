@@ -100,8 +100,10 @@ export interface PullFacts {
   ciFull: boolean
   /** Main and this PR overlap, GitHub refused an outdated head, or the base gained a required file. */
   needsBase: boolean
-  /** A red head meets the conditions to take main, including a passing audit for an audit failure. */
+  /** A red head meets the conditions to take main: untouched files, a passing audit, or a recent red main commit with matching failed steps. */
   redBase: boolean | null
+  /** Whether every failed step of the PR also failed on a deciding red commit of main. */
+  heldForMain?: boolean
   checks: Checks | null
   /** What its red checks ended on; read only when merge on green looked. */
   red: RedKind | null
@@ -230,7 +232,9 @@ function decide(facts: PullFacts): NextStep {
 
 /** The step of a red head: its default branch first, then one restart, then a run. */
 function redStep(facts: PullFacts): NextStep {
-  if (facts.main === Main.Red && !facts.fixesRedMain) return wait(WaitFor.Main)
+  if ((facts.main === Main.Red || facts.heldForMain) && !facts.fixesRedMain) {
+    return wait(WaitFor.Main)
+  }
   if (facts.redBase && !facts.acts.includes(RedAct.MainMerged)) return act(Step.UpdateBranch)
   const again = !facts.acts.includes(RedAct.Restarted)
   switch (facts.red) {
