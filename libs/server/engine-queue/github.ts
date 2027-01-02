@@ -35,7 +35,7 @@
  * @module
  */
 import { type } from "arktype"
-import { abortable, delay } from "@std/async"
+import { delay } from "@std/async"
 import { isRepo } from "../../domain/engine/machine-names.ts"
 import type { RunCommandResult } from "@spy4x/platform/server/run-command"
 import { install, isOwnRef, issuemillRepo } from "@server/engine-settings/install.ts"
@@ -44,7 +44,7 @@ import { ISSUE_REF, repoOf, underRepo } from "./refs.ts"
 import { safeBranch } from "./scratch-tree.ts"
 import { overlappingMigrations } from "./migration-overlap.ts"
 import { DiagnosticError, GhError } from "./failure.ts"
-import { pausedRest, plausibleReset, PRIMARY_LIMIT, restAllowance } from "./github-rest.ts"
+import { pausedRest, PRIMARY_LIMIT, restAllowance } from "./github-rest.ts"
 // `stale.ts` imports from here too; neither side uses the other's values before a call.
 import { byOwner } from "./stale.ts"
 
@@ -117,10 +117,10 @@ export async function* readRepos<T, R>(repos: readonly T[], read: (repo: T) => P
   }
 }
 
-/** The fields `gh issue list` and `gh issue view` read for an issue. */
+/** The fields `gh issue view` reads for an issue. */
 const ISSUE_FIELDS = `number,title,labels,author,milestone,createdAt,updatedAt`
 
-/** An open issue as `gh issue list --json <ISSUE_FIELDS>` gives it. */
+/** An open issue as {@link GitHub.listIssues} gives it. */
 export const Issue = type({
   number: `number.integer > 0`,
   title: `string`,
@@ -172,8 +172,20 @@ const Login = type({ login: `string` }).or(`null`)
 /** A time GitHub wrote, which `Date.parse` reads. */
 const Time = type(`string`).narrow((at) => !Number.isNaN(Date.parse(at)))
 
-/** The fields the "Waiting on you" read takes of an issue (`WaitingIssue`). */
-export const WAITING_ISSUE_FIELDS = `number,title,url,author,labels,body,createdAt,updatedAt`
+/** One row of GitHub's REST issue list, which holds pull requests too. */
+const ListedIssue = type({
+  number: `number.integer > 0`,
+  title: `string`,
+  html_url: `string`,
+  labels: type({ name: `string` }).array(),
+  user: type({ login: `string`, type: `string` }).or(`null`),
+  milestone: type({ title: `string` }).or(`null`),
+  "body?": `string | null`,
+  created_at: Time,
+  updated_at: Time,
+  "pull_request?": `object`,
+})
+
 /** The fields the "Waiting on you" read takes of a pull request (`WaitingPull`). */
 export const WAITING_PR_FIELDS =
   `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments,headRefOid,state,` +
@@ -1146,7 +1158,7 @@ export type Redelivery =
  * The `--jq` filter that prints, per timeline page, when `label` was added, as a list. A JSON string
  * is a jq string literal that holds no interpolation, so no label can change the filter.
  */
-const labeledJq = (label: string) =>
+export const labeledJq = (label: string) =>
   `[.[] | select(.event == "labeled" and .label.name == ${JSON.stringify(label)}) | .created_at]`
 const Times = type(`string[]`)
 
@@ -1698,28 +1710,31 @@ export const RAW_FILE = `Accept: application/vnd.github.raw+json`
 /** A UUID, the only part of a marker that goes into a search. */
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 
-const Quota = type({ resources: { graphql: { remaining: `0`, reset: `number.integer` } } })
 class GraphQLLimit extends DiagnosticError {}
 
 /** The {@link GitHub.overlaps} answers one client keeps before it starts over. */
 export const MAX_OVERLAPS = 500
 
+/** The refs one client remembers as issues before it starts over. */
+const MAX_KNOWN_ISSUES = 500
+
 /**
- * {@link GitHub} over `gh`, with a shared reset time for calls using the same account. `rest` is the
- * account's REST allowance, which `githubHttp` keeps from the answers' headers.
+ * {@link GitHub} over `gh`, with a shared pause for calls using the same account. `rest` and
+ * `graphql` are the account's allowances, which `githubHttp` keeps from the answers' headers.
  */
 export function ghCli(
   execute: Exec,
   wait: (ms: number) => Promise<void> = delay,
   onGraphqlReset?: (reset: number) => void,
   rest = restAllowance(),
+  graphql = restAllowance(`graphql`),
 ): GitHub {
   const overlapping = new Map<string, Promise<boolean>>()
-  let retryAt = 0
-  let probe: Promise<void> | undefined
+  // A number never turns from an issue into a pull request.
+  const issues = new Set<string>()
   const restCall = pausedRest(execute, rest)
 
-  /** Only a failed GraphQL call and a matching REST reading can start a GraphQL hold. */
+  /** Only a GraphQL call GitHub refuses, or its headers, can start a GraphQL hold. */
   const exec: Exec = async (argv, options) => {
     const [, command, action] = argv
     const direct = command === `api` && action === `graphql`
@@ -1727,38 +1742,23 @@ export function ghCli(
     if (!direct && !search && command !== `issue` && command !== `pr`) {
       return restCall(argv, options)
     }
-    const limited = () =>
-      new GraphQLLimit(
+    const limited = () => {
+      onGraphqlReset?.(graphql.retryAt())
+      return new GraphQLLimit(
         `gh ${command} ${action}: GitHub GraphQL rate limited, retry at ${
-          new Date(retryAt).toISOString()
+          new Date(graphql.retryAt()).toISOString()
         }`,
       )
-    if (Date.now() < retryAt) throw limited()
+    }
+    if (Date.now() < graphql.retryAt()) throw limited()
+    const answered = graphql.sending()
     const out = await execute(argv, options)
+    if (out.success) answered(false)
     if (out.success || out.signal) return out
     const primary = direct ? PRIMARY_LIMIT : /GraphQL: API rate limit (?:already )?exceeded/i
     if (!primary.test(out.stderr)) return out
-    if (Date.now() < retryAt) throw limited()
-    probe ??= gh([`api`, `rate_limit`], Quota).then(({ resources }) => {
-      const reset = resources.graphql.reset * 1000
-      if (plausibleReset(reset)) {
-        retryAt = reset
-        onGraphqlReset?.(reset)
-      }
-    }).catch(() => {}).finally(() => {
-      probe = undefined
-    })
-    // An interrupted caller leaves the account-wide probe running for the others.
-    try {
-      await abortable(probe, options.signal)
-    } catch (error) {
-      if (command === `pr` && action === `checks`) {
-        throw new GraphQLLimit(`gh pr checks: interrupted while confirming GitHub quota`)
-      }
-      throw error
-    }
-    if (Date.now() < retryAt) throw limited()
-    return out
+    answered(true)
+    throw limited()
   }
 
   /** Runs `gh args`, checks each JSON document it prints (`lines`: one per line) against `shape`. */
@@ -2021,25 +2021,46 @@ export function ghCli(
     fields: string,
     decode: (raw: unknown) => T | type.errors,
   ) => repositoryBatch(refs, `pullRequest`, fields, decode)
+  /**
+   * The open issues of `repo`, newest first, read over REST so that an unchanged list costs no
+   * quota. Both issue lists ask the same URL, so they share one cached answer.
+   */
+  const openIssues = async (repo: string) => {
+    const path = `repos/${repo}/issues?state=open&per_page=100`
+    const rows = await gh([`api`, path, `--paginate`], ListedIssue.array())
+    // By number: an issue opened between two pages pushes a row onto the next one.
+    return [
+      ...new Map(
+        rows.filter((row) => !row.pull_request).map((row) => {
+          const { number, title, body, labels, milestone, user } = row
+          // `gh` prints an app's login as `app/<name>`, REST as `<name>[bot]`.
+          const login = user && user.type !== `User`
+            ? `app/${user.login.replace(/\[bot\]$/, ``)}`
+            : user?.login
+          return [number, {
+            number,
+            title,
+            url: row.html_url,
+            body,
+            labels: labels.map(({ name }) => ({ name })),
+            author: login === undefined ? null : { login },
+            milestone: milestone && { title: milestone.title },
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+          }]
+        }),
+      ).values(),
+    ]
+  }
   return {
-    listIssues: (repo) =>
-      gh(
-        [
-          `issue`,
-          `list`,
-          `-R`,
-          repo,
-          `--author`,
-          install().owner,
-          `--state`,
-          `open`,
-          `--limit`,
-          String(ISSUES_MAX),
-          `--json`,
-          ISSUE_FIELDS,
-        ],
-        Issue.array(),
-      ),
+    async listIssues(repo) {
+      const owner = install().owner.toLowerCase()
+      return (await openIssues(repo))
+        .flatMap(({ url: _, body: __, author, ...issue }) =>
+          author?.login.toLowerCase() === owner ? [{ ...issue, author }] : []
+        )
+        .slice(0, ISSUES_MAX)
+    },
     latestReopens: (refs) =>
       repositoryBatch<number | null>(
         refs,
@@ -2131,22 +2152,11 @@ export function ghCli(
       return pages.flat().map((at) => Date.parse(at)).filter((at) => at > 0)
         .reduce((last, at) => Math.max(last, at), 0)
     },
-    waitingIssues: (repo) =>
-      gh(
-        [
-          `issue`,
-          `list`,
-          `-R`,
-          repo,
-          `--state`,
-          `open`,
-          `--limit`,
-          String(WAITING_ISSUES_LIMIT + 1),
-          `--json`,
-          WAITING_ISSUE_FIELDS,
-        ],
-        WaitingIssue.array(),
-      ),
+    async waitingIssues(repo) {
+      const issues = await openIssues(repo)
+      return issues.slice(0, WAITING_ISSUES_LIMIT + 1)
+        .map(({ milestone: _, ...issue }) => issue)
+    },
     waitingPull(ref) {
       const [repo, n] = parts(ref)
       return gh([`pr`, `view`, n, `-R`, repo, `--json`, WAITING_PR_FIELDS], WaitingPull)
@@ -2249,10 +2259,16 @@ export function ghCli(
       }),
     async closes(ref) {
       const [repo, n] = parts(ref)
+      const key = ref.toLowerCase()
+      if (issues.has(key)) return []
       // `gh pr view` fails on an issue's number, so the URL tells the kind first: `gh issue view`
       // answers for both.
       const { url } = await gh(view(ref, `url`), IssueUrl)
-      if (!url.includes(`/pull/`)) return []
+      if (!url.includes(`/pull/`)) {
+        if (issues.size >= MAX_KNOWN_ISSUES) issues.clear()
+        issues.add(key)
+        return []
+      }
       const pr = await gh(
         [`pr`, `view`, n, `-R`, repo, `--json`, `closingIssuesReferences`],
         Closing,

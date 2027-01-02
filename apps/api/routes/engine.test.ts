@@ -141,7 +141,6 @@ const projectRow = (i: number): ProjectListRow => ({
   needsYou: 4,
   spend7Micros: 1_234_567_891,
   live: true,
-  account: `personal`,
   group: { id: `01a1cc62-8ac8-75b4-ba95-0229c4530d01`, name: `Personal` },
 })
 
@@ -769,7 +768,10 @@ describe(`project list route`, () => {
     const response = await getProjects(app, `?limit=1`)
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual(PROJECT_LIST)
+    const body = await response.json()
+    expect(body).toEqual(PROJECT_LIST)
+    expect(`account` in body.projects[0]).toBe(false)
+    expect(body.projects[0].group).toEqual(PROJECT_LIST.projects[0].group)
     expect(calls).toEqual([[`projects`, NOW]])
     expect(limited).toHaveLength(1)
   })

@@ -48,7 +48,7 @@ export async function readBanner(
     now: now.toISOString(),
     paused: pause?.reason ?? null,
     pausedUntil: pause?.until?.toISOString() ?? null,
-    githubUntil: github?.usedUp ? new Date(github.reset).toISOString() : null,
+    githubUntil: github?.usedUp && !github.guessed ? new Date(github.reset).toISOString() : null,
     todayMicros,
     limitsUsd: await readLimitsSum(sql, limits),
     held: await readHeldGroups(sql, now),

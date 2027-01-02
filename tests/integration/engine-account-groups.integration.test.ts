@@ -464,6 +464,7 @@ Deno.test(`Limits and Projects list the selected group's projects and accounts, 
       const scope = await readSelectedScope(app, userId, role, group)
       if (scope === null) return null
       const read = await readProjectList(app, NOW, scope.rows, scope.choices)
+      expect(read.projects.every((row) => !(`account` in row))).toBe(true)
       return {
         projects: read.projects.map((row) => row.name).sort(),
         accounts: (read.accounts ?? []).map((row) => row.name).sort(),

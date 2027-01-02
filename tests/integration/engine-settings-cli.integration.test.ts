@@ -425,3 +425,61 @@ Deno.test(`#3271 approval-checks survives other edits until it is cleared`, asyn
     expect(await stored()).toEqual(rule)
   })
 })
+
+Deno.test(`trunk-check defaults unset, survives other edits, deduplicates audit rows, and clears on off`, async () => {
+  await withSchema(async (sql) => {
+    await account(sql, UserRole.ADMIN)
+    await sql`INSERT INTO projects_added (name, repo) VALUES ('one', 'acme/one')`
+    const stored = async () => (await checkRules(sql)).get(`one`)
+    const audits = async () => {
+      const [row] = await sql<{ count: string }[]>`
+        SELECT count(*)::text AS count FROM audit_events WHERE event_kind = 'project.checks_set'`
+      return Number(row.count)
+    }
+    const readChecks = async () => {
+      const read = output<{ projects: { name: string; checks: Record<string, unknown> }[] }>(
+        await run(sql, ``),
+      )
+      return read.projects.find((p) => p.name === `one`)?.checks
+    }
+
+    // Off by default; setting off while unset writes no audit row.
+    expect(await readChecks()).toEqual({ required: [], withoutCi: false, merging: false })
+    output(await run(sql, `set trunk-check off --project one`))
+    expect(await audits()).toBe(0)
+
+    output(await run(sql, `set trunk-check trunk:check --project one`))
+    expect(await stored()).toMatchObject({ trunkCheck: `trunk:check` })
+    expect(await readChecks()).toMatchObject({ trunkCheck: `trunk:check` })
+    expect(await audits()).toBe(1)
+
+    // Repeat same value writes no extra audit row.
+    output(await run(sql, `set trunk-check trunk:check --project one`))
+    expect(await audits()).toBe(1)
+
+    // Other edits preserve trunk_check.
+    output(await run(sql, `set merge-on-green on --project one`))
+    output(await run(sql, `set checks ci --project one`))
+    expect(await stored()).toEqual({
+      required: [`ci`],
+      withoutCi: false,
+      merging: true,
+      trunkCheck: `trunk:check`,
+    })
+    expect(await readChecks()).toEqual({
+      required: [`ci`],
+      withoutCi: false,
+      merging: true,
+      trunkCheck: `trunk:check`,
+    })
+
+    // Clearing with OFF omits trunkCheck from both readers; repeating off writes no extra audit row.
+    const beforeClear = await audits()
+    output(await run(sql, `set trunk-check OFF --project one`))
+    expect(await audits()).toBe(beforeClear + 1)
+    expect(await stored()).toEqual({ required: [`ci`], withoutCi: false, merging: true })
+    expect(await readChecks()).toEqual({ required: [`ci`], withoutCi: false, merging: true })
+    output(await run(sql, `set trunk-check off --project one`))
+    expect(await audits()).toBe(beforeClear + 1)
+  })
+})
