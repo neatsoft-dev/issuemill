@@ -96,8 +96,9 @@ const onNow = async (sql: postgres.Sql, id: string) =>
 Deno.test(`a session decision answered with an option and posted is closed with that answer`, async () => {
   await withSchema(async (sql) => {
     const id = await addAsk(sql)
-    await addAnswer(sql, id, { commented: true })
     expect(await onNow(sql, id)).toBe(true)
+    await addAnswer(sql, id, { commented: true })
+    expect(await onNow(sql, id)).toBe(false)
     expect(await close(sql)).toEqual([`session ask closed: ${ISSUE}`])
     const ask = await readAsk(sql, id)
     expect(ask.answer).toBe(`Picked "X".`)

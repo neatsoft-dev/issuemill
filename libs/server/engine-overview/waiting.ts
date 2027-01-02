@@ -188,7 +188,8 @@ export const isApprovalDecision = (row: Pick<WaitingRow, `kind` | `options`>): b
  * the oldest. Each row carries its first ask push ({@link firstPushAt}) and its live
  * answer from `answers`: an ask's by its id, a blocked item's by its issue and the `since` it was
  * blocked at or the reason it was blocked with ({@link sameReason}), so an item blocked again later
- * for another reason waits unanswered.
+ * for another reason waits unanswered. Answered rows drop once `commentedAt` or `appliedAt` is set,
+ * keeping `outside` rows and rows still holding a blocked item until `appliedAt` is set.
  */
 export function waitingRows(
   asks: readonly AskRecord[],
