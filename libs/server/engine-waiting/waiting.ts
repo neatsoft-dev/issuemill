@@ -21,9 +21,17 @@ import {
 } from "@server/engine-queue/github.ts"
 import { RunStatus } from "@server/engine-runs/run.ts"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
+import { readProjectChecks } from "@server/engine-settings/checks.ts"
 import { install, ownerRepo } from "@server/engine-settings/install.ts"
 import { QueueStatus } from "@server/engine-queue/queue.ts"
-import { CI_APPROVAL, classify, refOfUrl, REVIEW_QUESTION, type WaitingItem } from "./classify.ts"
+import {
+  CI_APPROVAL,
+  classify,
+  HEAD_APPROVAL,
+  refOfUrl,
+  REVIEW_QUESTION,
+  type WaitingItem,
+} from "./classify.ts"
 
 /** The tick reads GitHub at most this often. */
 export const WAITING_EVERY_MS = 10 * 60_000
@@ -181,6 +189,7 @@ async function readAll(
         issues.slice(0, WAITING_ISSUES_LIMIT),
         visible,
         now.getTime(),
+        await readProjectChecks(sql, project),
       )
       // A question asked again has a new label time. Read here, as no `gh` call runs inside the
       // transaction, and only for an answered ask.
@@ -364,7 +373,8 @@ export async function syncGithubAsks(
   let opened = 0
   for (const row of rows) {
     if (
-      (row.kind === `no-green-check` && !row.reason.startsWith(CI_APPROVAL)) ||
+      (row.kind === `no-green-check` && !row.reason.startsWith(CI_APPROVAL) &&
+        !row.reason.startsWith(HEAD_APPROVAL)) ||
       (row.kind === `gate-failed` && !row.reason.startsWith(REVIEW_QUESTION))
     ) continue
     const newest = await newestAsk(sql, row)

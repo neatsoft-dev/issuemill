@@ -271,7 +271,9 @@ export function waitingRows(
     if (kind === `gate-failed`) {
       return title.startsWith(`Which change should resolve the repeated review finding`)
     }
-    if (kind === `no-green-check`) return title.startsWith(`Approve the CI run for `)
+    if (kind === `no-green-check`) {
+      return title.startsWith(`Approve the CI run for `) || title.startsWith(`Get approval for `)
+    }
     const approval = isApprovalDecision(row)
     if (stopped.has(project) && !approval) {
       if (kind === `action` && /^The dispatcher (queued|resumed)\b/.test(title)) return false

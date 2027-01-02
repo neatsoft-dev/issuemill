@@ -45,7 +45,7 @@ import { QUEUE_SHOWN, readQueue } from "@server/engine-overview/queue.ts"
 import { readRunList, readRunning, readRunPage, readRuns } from "@server/engine-overview/runs.ts"
 import { readProjectList } from "@server/engine-overview/project-list.ts"
 import { readProjectNames } from "@server/engine-overview/projects.ts"
-import { addLesson, closeKind, expireLessons } from "@server/engine-lessons/lessons.ts"
+import { addLesson, closeKind, expireLessons } from "@server/engine-lessons/+lib.ts"
 import {
   ACROSS_FIXTURE,
   ACROSS_SINCE,

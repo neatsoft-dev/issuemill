@@ -48,14 +48,16 @@ describe(`waitingRows`, () => {
     const repeated = `Which change should resolve the repeated review finding on #8?`
     const approval = `Approve the pipeline for #9`
     const required = `Approve the CI run for acme/shop#8`
+    const unapproved = `Get approval for acme/shop#14 at aaaaaaa`
     const rows = waitingRows([
       ask({ kind: `no-green-check` }),
       ask({ kind: `no-green-check`, question: required }),
+      ask({ kind: `no-green-check`, question: unapproved }),
       ask({ kind: `gate-failed` }),
       ask({ kind: `gate-failed`, question: repeated }),
       ask({ kind: `action`, question: approval }),
     ], [blocked({ reason: `failed: no answer` }), blocked({ reason: `timeout: no answer` })])
-    expect(rows.map((row) => row.title)).toEqual([required, repeated, approval])
+    expect(rows.map((row) => row.title)).toEqual([required, unapproved, repeated, approval])
   })
 
   it(`groups copies of a manual request across runs without losing distinct actions`, () => {

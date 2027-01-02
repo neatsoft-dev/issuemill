@@ -965,3 +965,22 @@ Deno.test(`#2580 the steps page ignores retired browser failures`, async () => {
   })
   expect(only(rows).facts.checks).toBe(Checks.Green)
 })
+
+Deno.test(`#3271 a pull request that awaits its approval check is the owner's to move`, async () => {
+  const checks = { ...NO_RULE, merging: true, approvals: [`change-approval`] }
+  const { rows } = await pass(candidate({ checks }), (gh) => {
+    gh.mergeViews.set(
+      PR,
+      view({
+        statusCheckRollup: [{ name: CI, conclusion: `SUCCESS` }, {
+          name: `change-approval`,
+          conclusion: `FAILURE`,
+        }],
+      }),
+    )
+  })
+  const row = only(rows)
+  expect(row.facts.checks).toBe(Checks.Approval)
+  expect(row.next).toEqual({ step: Step.AskOwner, waitFor: null })
+  expect(row.did).toEqual(row.next)
+})

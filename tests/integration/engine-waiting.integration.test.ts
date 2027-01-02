@@ -1647,3 +1647,39 @@ Deno.test(`a third refusal with the same finding after the answer asks again`, a
     ])
   })
 })
+
+Deno.test(`#3271 an approval check opens one request per head, which closes once it is green`, async () => {
+  await withSchema(async (sql) => {
+    await project(sql, SHOP)
+    await sql`UPDATE queue_projects SET approval_checks = ARRAY['change-approval']
+      WHERE project = 'shop'`
+    const fake = github()
+    const read = async (step: number, head: string, conclusion: string) => {
+      fake.waitingPulls.set(SHOP, [ghPull(SHOP, 14, {
+        headRefOid: head,
+        mergeable: `MERGEABLE`,
+        comments: [{
+          author: { login: `acme` },
+          body: `<!-- agent -->\n<!-- gate-passed ${head} -->`,
+          createdAt: GATE_AT,
+        }],
+        statusCheckRollup: [{ name: `ci`, conclusion: `SUCCESS` }, {
+          name: `change-approval`,
+          conclusion,
+        }],
+      })])
+      await checkWaiting(deps(sql, fake), later(step * WAITING_EVERY_MS))
+      return (await sql<{ head: string; open: boolean }[]>`
+        SELECT substring(question FROM 'acme/shop#14 at ([0-9a-f]+)') AS head,
+          closed_at IS NULL AS open
+        FROM asks WHERE url = ${url(SHOP, `pull`, 14)} ORDER BY id`).map((row) => ({ ...row }))
+    }
+    const [first, second] = [`a`.repeat(40), `b`.repeat(40)]
+    const one = { head: `aaaaaaa`, open: true }
+    expect(await read(0, first, `FAILURE`)).toEqual([one])
+    expect(await read(1, first, `FAILURE`)).toEqual([one])
+    const closed = { ...one, open: false }
+    expect(await read(2, second, `FAILURE`)).toEqual([closed, { head: `bbbbbbb`, open: true }])
+    expect(await read(3, second, `SUCCESS`)).toEqual([closed, { head: `bbbbbbb`, open: false }])
+  })
+})
