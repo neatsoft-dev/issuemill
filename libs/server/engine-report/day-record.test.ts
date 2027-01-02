@@ -56,9 +56,9 @@ function baseInputs(overrides: Partial<DayRecordInputs> = {}): DayRecordInputs {
 }
 
 Deno.test(`isIssueRef keeps issue refs and excludes pull request URLs`, () => {
-  expect(isIssueRef(`spy4x/alpha-app#42`)).toBe(true)
-  expect(isIssueRef(`https://github.com/spy4x/alpha-app/issues/42`)).toBe(true)
-  expect(isIssueRef(`https://github.com/spy4x/alpha-app/pull/99`)).toBe(false)
+  expect(isIssueRef(`acme/alpha-app#42`)).toBe(true)
+  expect(isIssueRef(`https://github.com/acme/alpha-app/issues/42`)).toBe(true)
+  expect(isIssueRef(`https://github.com/acme/alpha-app/pull/99`)).toBe(false)
 })
 
 Deno.test(`midnight-crossing run counts spend on start day only and lists finished run on end day only`, () => {
@@ -66,7 +66,7 @@ Deno.test(`midnight-crossing run counts spend on start day only and lists finish
     id: `01a1cc62-0000-7000-8000-000000000001`,
     name: `lead`,
     mode: 3,
-    issue: `spy4x/alpha-app#10`,
+    issue: `acme/alpha-app#10`,
     cwd: `/code/alpha-app`,
     account: `claude-a`,
     provider: Provider.Claude,
@@ -103,7 +103,7 @@ Deno.test(`accounts pending estimates, heldAt limit, shared caps, connected idle
         id: `01a1cc62-0000-7000-8000-000000000010`,
         name: `lead`,
         mode: 3,
-        issue: `spy4x/alpha-app#1`,
+        issue: `acme/alpha-app#1`,
         cwd: `/code/alpha-app`,
         account: `claude-a`,
         provider: Provider.Claude,
@@ -117,7 +117,7 @@ Deno.test(`accounts pending estimates, heldAt limit, shared caps, connected idle
         id: `01a1cc62-0000-7000-8000-000000000011`,
         name: `lead`,
         mode: 3,
-        issue: `spy4x/alpha-app#2`,
+        issue: `acme/alpha-app#2`,
         cwd: `/code/alpha-app`,
         account: `claude-a-alias`,
         provider: Provider.Claude,
@@ -132,7 +132,7 @@ Deno.test(`accounts pending estimates, heldAt limit, shared caps, connected idle
         id: `01a1cc62-0000-7000-8000-000000000012`,
         name: `lead`,
         mode: 3,
-        issue: `spy4x/alpha-app#3`,
+        issue: `acme/alpha-app#3`,
         cwd: `/code/alpha-app`,
         account: `legacy-ag`,
         provider: Provider.Antigravity,
@@ -147,7 +147,7 @@ Deno.test(`accounts pending estimates, heldAt limit, shared caps, connected idle
         id: `01a1cc62-0000-7000-8000-000000000020`,
         name: `lead`,
         mode: 3,
-        issue: `spy4x/beta-app#9`,
+        issue: `acme/beta-app#9`,
         cwd: `/code/beta-app`,
         account: `claude-b`,
         provider: Provider.Claude,
@@ -160,7 +160,7 @@ Deno.test(`accounts pending estimates, heldAt limit, shared caps, connected idle
     ],
     closedItems: [
       {
-        issue: `spy4x/alpha-app#1`,
+        issue: `acme/alpha-app#1`,
         project: `alpha-app`,
         title: `Fix bug`,
         status: QueueStatus.Done,
@@ -168,7 +168,7 @@ Deno.test(`accounts pending estimates, heldAt limit, shared caps, connected idle
       },
       // Duplicate case variation counts once.
       {
-        issue: `SPY4X/alpha-app#1`,
+        issue: `ACME/alpha-app#1`,
         project: `alpha-app`,
         title: `Fix bug`,
         status: QueueStatus.Done,
@@ -176,7 +176,7 @@ Deno.test(`accounts pending estimates, heldAt limit, shared caps, connected idle
       },
       // PR URL must be excluded from issue count.
       {
-        issue: `https://github.com/spy4x/alpha-app/pull/55`,
+        issue: `https://github.com/acme/alpha-app/pull/55`,
         project: `alpha-app`,
         title: `PR`,
         status: QueueStatus.Done,
@@ -184,7 +184,7 @@ Deno.test(`accounts pending estimates, heldAt limit, shared caps, connected idle
       },
       // Group B closed issue must not leak into Group A.
       {
-        issue: `spy4x/beta-app#9`,
+        issue: `acme/beta-app#9`,
         project: `beta-app`,
         title: `Beta issue`,
         status: QueueStatus.Done,
@@ -193,14 +193,14 @@ Deno.test(`accounts pending estimates, heldAt limit, shared caps, connected idle
     ],
     openItems: [
       {
-        issue: `spy4x/alpha-app#4`,
+        issue: `acme/alpha-app#4`,
         project: `alpha-app`,
         title: `Open`,
         status: QueueStatus.Queued,
         updatedAt: new Date(`2026-06-09T08:00:00.000Z`),
       },
     ],
-    titlesByIssue: new Map([[`spy4x/alpha-app#1`, `Fix bug`]]),
+    titlesByIssue: new Map([[`acme/alpha-app#1`, `Fix bug`]]),
   })
 
   const records = computeDailyRecords(inputs)
@@ -265,7 +265,7 @@ Deno.test(`historical backfill sets remainingCount to null (unknown) and chat ru
       id: `01a1cc62-0000-7000-8000-000000000099`,
       name: `chat`,
       mode: 1,
-      issue: `spy4x/alpha-app#99`,
+      issue: `acme/alpha-app#99`,
       cwd: `/code/alpha-app`,
       account: `claude-a`,
       provider: Provider.Claude,
@@ -276,13 +276,13 @@ Deno.test(`historical backfill sets remainingCount to null (unknown) and chat ru
       endedAt: new Date(`2026-06-09T10:01:00.000Z`),
     }],
     openItems: [{
-      issue: `spy4x/alpha-app#4`,
+      issue: `acme/alpha-app#4`,
       project: `alpha-app`,
       title: `Open`,
       status: QueueStatus.Queued,
       updatedAt: new Date(`2026-06-09T08:00:00.000Z`),
     }],
-    titlesByIssue: new Map([[`spy4x/alpha-app#99`, `Secret chat title`]]),
+    titlesByIssue: new Map([[`acme/alpha-app#99`, `Secret chat title`]]),
   })).find((r) => r.groupId === GROUP_A)!
 
   expect(alpha.projects[0].remainingCount).toBeNull()
