@@ -34,6 +34,44 @@ export interface WeeklyShippedFeature {
   url: string
 }
 
+/** The job whose median duration grew most compared with the 4-week baseline week. */
+export interface WeeklyCheckTimeJobGrowth {
+  /** Job name from GitHub Actions. */
+  job: string
+  /** Positive growth in milliseconds (`>= 6_000`, i.e. >= 0.1 min). */
+  deltaMs: number
+}
+
+/** Weekly check-time summary for one enabled project. */
+export interface WeeklyCheckTimeProject {
+  /** Project name. */
+  project: string
+  /** `ok` when measured with >=1 eligible run, `no_runs` when 0 eligible runs, `not_measured` when GitHub failed. */
+  status: `ok` | `no_runs` | `not_measured`
+  /** Count of eligible finished PR runs counted this week. */
+  runCount: number
+  /** Median run duration in milliseconds (`null` unless `status === 'ok'`). */
+  medianMs: number | null
+  /** 90th-percentile (slowest tenth) run duration in milliseconds (`null` unless `status === 'ok'`). */
+  p90Ms: number | null
+  /** Median machine wait time in milliseconds across sampled runs (`null` unless `status === 'ok'`). */
+  waitMs: number | null
+  /** Lowest weekly median in the preceding 4 weeks (`null` when no prior baseline exists). */
+  baselineMedianMs: number | null
+  /** `medianMs - baselineMedianMs` (`null` when no baseline or not measured). */
+  deltaMs: number | null
+  /** Rounded percentage change vs `baselineMedianMs` (`null` when no baseline or baseline <= 0). */
+  deltaPct: number | null
+  /** True strictly when `baselineMedianMs > 0` AND `deltaMs > 60_000` AND `deltaMs / baselineMedianMs > 0.25`. */
+  slower: boolean
+  /** Job whose median duration grew most (>= 0.1 min) vs the baseline week, or `null`. */
+  grewMost: WeeklyCheckTimeJobGrowth | null
+  /** Per-job median durations in ms from this week's sampled runs, stored for future baseline comparisons. */
+  jobMedians?: Record<string, number>
+  /** Short failure reason when `status === 'not_measured'`, or `null`. */
+  error?: string | null
+}
+
 /** Shipped summary for one project in a weekly message. */
 export interface WeeklyShippedProject {
   /** Project name. */
@@ -107,6 +145,8 @@ export interface WeeklyMessageList {
 export interface WeeklyMessagePage extends WeeklyMessageRow {
   /** Projects with shipped work during the week. */
   shipped: WeeklyShippedProject[]
+  /** Check-time summaries for enabled projects during the week. */
+  checkTimes: WeeklyCheckTimeProject[]
   /** Ideas included in the message, ordered by `position`. */
   ideas: WeeklyIdea[]
   /** The message of the week before; `null` for the oldest. */

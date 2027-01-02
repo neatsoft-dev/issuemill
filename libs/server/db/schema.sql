@@ -4659,6 +4659,7 @@ CREATE TABLE weekly_messages (
     since TIMESTAMPTZ(3) NOT NULL,
     until TIMESTAMPTZ(3) NOT NULL,
     shipped JSONB NOT NULL,
+    check_times JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
     pushed_at TIMESTAMPTZ(3)
 );

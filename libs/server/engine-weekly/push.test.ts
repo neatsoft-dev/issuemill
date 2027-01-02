@@ -53,5 +53,46 @@ describe(`formatWeeklyPush`, () => {
 
     const many = formatWeeklyPush(shipped, 5, `https://app.example.com/weekly/1`)
     expect(many.title).toBe(`This week: 3 shipped, 5 ideas to approve`)
+    expect(many.body).not.toContain(`Slower checks:`)
+  })
+
+  it(`appends slower check times only when at least one project is flagged slower`, () => {
+    const base = {
+      status: `ok` as const,
+      runCount: 5,
+      medianMs: 600_000,
+      p90Ms: 720_000,
+      waitMs: 12_000,
+      baselineMedianMs: 420_000,
+      grewMost: null,
+    }
+    const noneSlower = formatWeeklyPush(shipped, 1, `https://app.example.com/weekly/1`, [
+      { ...base, project: `alpha`, deltaMs: 30_000, deltaPct: 7, slower: false },
+    ])
+    expect(noneSlower.body).toBe(
+      `See what shipped and pick ideas to build: https://app.example.com/weekly/1`,
+    )
+
+    const withSlower = formatWeeklyPush(shipped, 1, `https://app.example.com/weekly/1`, [
+      { ...base, project: `alpha`, deltaMs: 90_000, deltaPct: 30, slower: true },
+      { ...base, project: `gamma`, deltaMs: 240_000, deltaPct: 50, slower: true },
+      {
+        project: `broken`,
+        status: `not_measured`,
+        runCount: 0,
+        medianMs: null,
+        p90Ms: null,
+        waitMs: null,
+        baselineMedianMs: null,
+        deltaMs: null,
+        deltaPct: null,
+        slower: false,
+        grewMost: null,
+        error: `timeout`,
+      },
+    ])
+    expect(withSlower.body).toBe(
+      `See what shipped and pick ideas to build: https://app.example.com/weekly/1\nSlower checks: gamma +4.0 min (+50%), alpha +1.5 min (+30%).`,
+    )
   })
 })
