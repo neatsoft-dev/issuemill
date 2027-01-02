@@ -1,6 +1,6 @@
 import type postgres from "postgres"
 import type { BannerFacts, OverviewBanner } from "@domain/engine"
-import { readPassActivePause } from "@server/engine-queue/+lib.ts"
+import { readGithubShortage, readPassActivePause, sqlMarks } from "@server/engine-queue/+lib.ts"
 import { type GroupScope, readHeldGroups, readLimitsSum } from "@server/engine-settings/+lib.ts"
 import { isoTime } from "./days.ts"
 import { readRecentRuns } from "./runs.ts"
@@ -33,7 +33,7 @@ export async function readStalls(sql: postgres.Sql, since: Date): Promise<Date[]
 /**
  * What Now and the admin app show of the engine's state: the pause a pass obeys and its end
  * ({@link readPassActivePause}), the sum of the group limits ({@link readLimitsSum}) and the groups
- * held by theirs ({@link readHeldGroups}). With `limits`, the sum is of the groups it sees;
+ * held by theirs ({@link readHeldGroups}), and when GitHub's used-up requests are back. With `limits`, the sum is of the groups it sees;
  * everything else is the engine's, as on the old dashboard.
  */
 export async function readBanner(
@@ -43,10 +43,12 @@ export async function readBanner(
   limits: GroupScope | null = null,
 ): Promise<OverviewBanner> {
   const pause = await readPassActivePause(sql, now)
+  const github = await readGithubShortage(sqlMarks(sql), now)
   return {
     now: now.toISOString(),
     paused: pause?.reason ?? null,
     pausedUntil: pause?.until?.toISOString() ?? null,
+    githubUntil: github?.usedUp ? new Date(github.reset).toISOString() : null,
     todayMicros,
     limitsUsd: await readLimitsSum(sql, limits),
     held: await readHeldGroups(sql, now),

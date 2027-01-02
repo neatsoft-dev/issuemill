@@ -16,7 +16,7 @@ import {
   processEnv,
   writeStderr,
 } from "@spy4x/platform/server/process"
-import { compareTables, compareViews } from "../../libs/server/engine-mirror/compare.ts"
+import { compareTables, compareViews } from "../../libs/server/engine-mirror/+lib.ts"
 import { readTimeZone } from "../../libs/server/engine-settings/+lib.ts"
 import { createHostSql } from "../../libs/server/db/host-sql.ts"
 import { engineSqlitePath, openEngineSqlite } from "./engine-mirror.ts"

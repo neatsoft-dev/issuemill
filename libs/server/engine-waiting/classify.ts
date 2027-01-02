@@ -9,6 +9,14 @@
 import type { DecisionOption } from "@domain/engine"
 import { checkState, type WaitingIssue, type WaitingPull } from "@server/engine-queue/github.ts"
 import { GATE_PASSED, TEXT_MAX } from "@server/engine-queue/refs.ts"
+import { gatePassedHead } from "@server/engine-queue/gate-sweep.ts"
+import {
+  awaitedApprovals,
+  type CheckRule,
+  isWip,
+  NO_RULE,
+  WIP,
+} from "@server/engine-queue/merge-green.ts"
 import { install } from "@server/engine-settings/install.ts"
 
 /** An owner PR with no passing check is listed once it has not changed for this long. */
@@ -78,6 +86,8 @@ export function saysGateFailed(body: string): boolean {
 }
 
 export const CI_APPROVAL = `Approve the CI run for `
+/** How the request to get a head approved starts ({@link approvalOf}). */
+export const HEAD_APPROVAL = `Get approval for `
 export const REVIEW_QUESTION = `Which change should resolve the repeated review finding`
 
 /** A PR comment, as much of it as a review verdict needs. */
@@ -238,18 +248,43 @@ const login = (item: { author: { login: string } | null }) => item.author?.login
 const hasLabel = (issue: WaitingIssue, name: string) => issue.labels.some((l) => l.name === name)
 
 /**
+ * The request to get the head of `pr` approved, or `null` unless the PR passed its gate, does not
+ * conflict, is no draft or `[WIP]` and only its approval checks are red. It names the commit, so a
+ * new head asks again, and every approval check the project lists, so one of them turning green does
+ * not.
+ */
+function approvalOf(pr: WaitingPull, rule: CheckRule): string | null {
+  const head = pr.headRefOid
+  const ref = refOfUrl(pr.url)
+  if (
+    !head || !ref || gatePassedHead(pr.comments ?? []) !== head ||
+    pr.mergeable === `CONFLICTING` || pr.isDraft || pr.title.startsWith(WIP)
+  ) return null
+  // Woodpecker reports a canceled wip run as an error, and only merge on green asks which it was.
+  const checks = (pr.statusCheckRollup ?? []).filter((check) =>
+    !(isWip(check) && checkState(check) === `ERROR`)
+  )
+  return awaitedApprovals({ pr: ref, checks: rule }, checks).length > 0
+    ? `${HEAD_APPROVAL}${ref} at ${head.slice(0, 7)}. Every other check passed; approval needed ` +
+      `for: ${rule.approvals?.join(`, `)}`
+    : null
+}
+
+/**
  * The rows that wait on the owner among one repository's open issues and PRs, at most one per item.
  * An outsider's item is listed as `outside` whatever its labels. An owner's issue labelled `manual`
  * is `manual`, else one labelled `needs-decision` is `question`, with the options its body names
  * ({@link parseOptions}). An owner's PR whose newest verdict ({@link reviewFailure}) is a refusal is
  * `gate-failed`; else one with no successful
- * check that has not changed for {@link IDLE_PR_MS} is `no-green-check`.
+ * check that has not changed for {@link IDLE_PR_MS} is `no-green-check`. So is, at once, a PR merge
+ * on green holds for an approval alone ({@link approvalOf}).
  */
 export function classify(
   project: string,
   issues: readonly WaitingIssue[],
   prs: readonly WaitingPull[],
   now: number,
+  rule: CheckRule = NO_RULE,
 ): WaitingItem[] {
   const rows: WaitingItem[] = []
   const row = (
@@ -290,6 +325,11 @@ export function classify(
     }
     if (pr.statusCheckRollup?.some((check) => checkState(check) === `ACTION_REQUIRED`)) {
       row(pr, `no-green-check`, `${CI_APPROVAL}${refOfUrl(pr.url)}`, pr.updatedAt)
+      continue
+    }
+    const approval = approvalOf(pr, rule)
+    if (approval) {
+      row(pr, `no-green-check`, approval, pr.updatedAt)
       continue
     }
     const failure = reviewFailure(pr.comments ?? [])

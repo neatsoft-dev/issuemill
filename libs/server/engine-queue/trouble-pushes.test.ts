@@ -2,6 +2,7 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { localDayBounds } from "@server/engine-overview/days.ts"
 import { type Push, PushKind, type PushOutcome } from "@server/engine-pushes/+lib.ts"
+import { GITHUB_REST_KEY } from "./github-rest.ts"
 import { type Decision, DecisionKind } from "./queue.ts"
 import { NO_QUEUED_ITEM, noneStarted } from "./stops.ts"
 import {
@@ -99,6 +100,21 @@ Deno.test(`gh-3: a failed gh read pushed yesterday is pushed again`, async () =>
   expect(pushes).toHaveLength(1)
   expect(marks.get(ghKey(NAMED))).toBe(TODAY)
 })
+
+for (
+  const [what, shortage, pushed] of [
+    [`used up`, { usedUp: true, reset: NOW.getTime() + 1 }, 0],
+    [`only low`, { usedUp: false, reset: NOW.getTime() + 1 }, 1],
+    [`back`, { usedUp: true, reset: NOW.getTime() }, 1],
+  ] as const
+) {
+  Deno.test(`#3528 a failed gh read while GitHub's requests are ${what} sends ${pushed} pushes`, async () => {
+    const { deps, marks, pushes } = fake()
+    marks.set(GITHUB_REST_KEY, JSON.stringify({ ...shortage, pushed: true }))
+    await troublePushes(ghFailed(), deps)
+    expect(pushes).toHaveLength(pushed)
+  })
+}
 
 Deno.test(`gh-4: a gh push that did not go out sets no mark, so the next pass pushes`, async () => {
   const { deps, marks, pushes } = fake({ sent: false })

@@ -6,7 +6,15 @@
  */
 import { expect } from "@std/expect"
 import { dirname, fromFileUrl, relative, toFileUrl } from "@std/path"
-import { affectedBy, stepsFor, TABLE, type Target, TARGETS } from "../infra/scripts/affected.ts"
+import {
+  affectedBy,
+  SHOWN_ONLY,
+  stepsFor,
+  TABLE,
+  type Target,
+  TARGETS,
+} from "../infra/scripts/affected.ts"
+import { TIERS } from "../infra/scripts/e2e-local-plan.ts"
 import { VIDEO_FILES } from "../apps/mpa/routes/video/[file].ts"
 import { instructions } from "./dockerfiles.test.ts"
 import { isIgnored } from "./dockerignore.test.ts"
@@ -62,12 +70,15 @@ interface Graph {
   modules: {
     specifier: string
     error?: string
-    dependencies?: { code?: { error?: string } }[]
+    dependencies?: {
+      code?: { error?: string; specifier?: string }
+      type?: { specifier?: string }
+    }[]
   }[]
 }
 
-/** The repository's files that `entries` load, as paths from its root. */
-async function localFiles(entries: string[]): Promise<string[]> {
+/** The module graph of `entries`, paths from the repository's root. */
+async function graphOf(entries: string[]): Promise<Graph[`modules`]> {
   const entry = await Deno.makeTempFile({ suffix: `.ts` })
   try {
     await Deno.writeTextFile(
@@ -90,13 +101,22 @@ async function localFiles(entries: string[]): Promise<string[]> {
     expect(errors).toEqual([])
     const loaded = new Set(modules.map((module) => module.specifier))
     expect(entries.filter((path) => !loaded.has(toFileUrl(`${ROOT}${path}`).href))).toEqual([])
-    const root = toFileUrl(ROOT).href
-    return modules.map((module) => module.specifier)
-      .filter((specifier) => specifier.startsWith(root) && !specifier.includes(`/node_modules/`))
-      .map((specifier) => relative(ROOT, fromFileUrl(specifier)))
+    return modules
   } finally {
     await Deno.remove(entry)
   }
+}
+
+/** A module's path from the repository's root, or none when it is not one of its files. */
+function localPath(specifier = ``): string[] {
+  return specifier.startsWith(toFileUrl(ROOT).href) && !specifier.includes(`/node_modules/`)
+    ? [relative(ROOT, fromFileUrl(specifier))]
+    : []
+}
+
+/** The repository's files that `entries` load, as paths from its root. */
+async function localFiles(entries: string[]): Promise<string[]> {
+  return (await graphOf(entries)).flatMap(({ specifier }) => localPath(specifier))
 }
 
 for (const target of TARGETS) {
@@ -377,9 +397,38 @@ for (const [step, entries] of Object.entries(STEP_ENTRIES)) {
   })
 }
 
+Deno.test(`#3409 only the app and each other load the files that spare the hidden specs`, async () => {
+  const modules = await graphOf([
+    ...new Set([
+      ...Object.values(ENTRIES).flat(),
+      ...TIERS[`seed-hidden`].map((name) => `e2e/${name}`),
+    ]),
+  ])
+  const importers = new Map<string, string[]>()
+  for (const { specifier, dependencies } of modules) {
+    for (const from of localPath(specifier)) {
+      for (const { code, type } of dependencies ?? []) {
+        for (const to of [code, type].flatMap((end) => localPath(end?.specifier))) {
+          importers.set(to, [...importers.get(to) ?? [], from])
+        }
+      }
+    }
+  }
+  const allowed = new Set([...SHOWN_ONLY, `apps/spa/src/app.tsx`])
+  const shared = [...SHOWN_ONLY].flatMap((path) =>
+    (importers.get(path) ?? [`nothing`]).filter((from) => !allowed.has(from))
+      .map((from) => `${path} (loaded by ${from})`)
+  )
+  expect(shared, `remove these files from SHOWN_ONLY of infra/scripts/affected.ts`).toEqual([])
+  const tests = [...importers.keys()].filter((path) => /\.test\.tsx?$/.test(path))
+  expect(tests, `an app or a hidden spec loads these tests: move what it needs out of them`)
+    .toEqual([])
+})
+
 /** Runs `deno task affected --check-scopes` with exactly these `AFFECTED_*` variables. */
 async function checkScopes(env: Record<string, string>) {
-  const { AFFECTED_BASE: _base, AFFECTED_SCOPES: _scopes, ...rest } = Deno.env.toObject()
+  const { AFFECTED_BASE: _base, AFFECTED_SCOPES: _scopes, AFFECTED_TIERS: _tiers, ...rest } = Deno
+    .env.toObject()
   const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
     args: [`task`, `-q`, `affected`, `--check-scopes`],
     cwd: fromFileUrl(new URL(`../`, import.meta.url)),
@@ -405,6 +454,13 @@ for (
     ],
     [`a bad base`, { AFFECTED_BASE: `--all`, AFFECTED_SCOPES: HEAD_SCOPES }, 1, `browser`],
     [`no base`, { AFFECTED_SCOPES: HEAD_SCOPES }, 1, `browser`],
+    [
+      `every needed tier listed`,
+      { AFFECTED_BASE: `HEAD`, AFFECTED_TIERS: `issuemill,core` },
+      0,
+      ``,
+    ],
+    [`a needed tier missing`, { AFFECTED_TIERS: `issuemill,core` }, 1, `seed-hidden`],
   ] as const
 ) {
   Deno.test(`the scope check with ${name} exits ${code}`, async () => {

@@ -15,6 +15,11 @@ import { readLoadLimits } from "@server/engine-settings/load-limits.ts"
 import { readPriorities, viewPriorities } from "@server/engine-settings/priorities.ts"
 import { readAccountUsage } from "./accounts.ts"
 import { readPlanOrders } from "./plan-orders.ts"
+import {
+  EMPTY_PROJECT_ALIASES,
+  type ProjectAliases,
+  readProjectAliases,
+} from "./project-aliases.ts"
 import { issueScope } from "./project-scope.ts"
 import { readProjectNames } from "./projects.ts"
 import { queueRows } from "./queue.ts"
@@ -30,14 +35,17 @@ const tally = (counts: Map<string, number>, name: string) =>
  * Both engines' runs going now, counted per project: each run's project comes from its issue and
  * folder.
  */
-export async function readRunningByProject(db: postgres.Sql): Promise<Map<string, number>> {
+export async function readRunningByProject(
+  db: postgres.Sql,
+  aliases: ProjectAliases = EMPTY_PROJECT_ALIASES,
+): Promise<Map<string, number>> {
   const running = new Map<string, number>()
   for (
     const run of await db<{ issue: string | null; cwd: string }[]>`
       SELECT issue, cwd FROM engine_runs WHERE status = 'running'
       UNION ALL
       SELECT issue, cwd FROM runs WHERE status = ${RunStatus.Running}`
-  ) tally(running, codeProject(run.issue, run.cwd))
+  ) tally(running, aliases.ownerOf(codeProject(run.issue, run.cwd)))
   return running
 }
 
@@ -72,37 +80,49 @@ export async function readProjectList(
 ): Promise<EngineProjectList> {
   return await sql.begin(`isolation level repeatable read read only`, async (tx) => {
     const db = tx as unknown as postgres.Sql
-    const names = await readProjectNames(db)
-    const running = await readRunningByProject(db)
+    const aliases = await readProjectAliases(db)
+    const names = await readProjectNames(db, aliases)
+    const running = await readRunningByProject(db, aliases)
+    const live = await liveProjects(db)
     const queued = new Map<string, number>()
     for (
-      const item of await db<{ issue: string }[]>`
-        SELECT issue FROM ${queueRows(db)} WHERE status = 'queued'`
-    ) tally(queued, projectOf(item.issue, ``, ``))
+      const item of await db<{ issue: string; own: boolean }[]>`
+        SELECT issue, own FROM ${queueRows(db)} WHERE status = 'queued'`
+    ) {
+      const owner = aliases.ownerOf(projectOf(item.issue, ``, ``))
+      if (item.own || !live.has(owner)) tally(queued, owner)
+    }
     const limits = new Map(
       (await db<{ project: string; maxLeads: number }[]>`
         SELECT project, max_leads AS "maxLeads" FROM v_lead_limits`)
         .map((row) => [row.project, row.maxLeads]),
     )
     const needsYou = new Map<string, number>()
-    for (const row of (await readWaiting(db)).rows) {
-      if (row.answer === null) tally(needsYou, row.project)
+    for (const row of (await readWaiting(db, null, undefined, aliases)).rows) {
+      if (row.answer === null) tally(needsYou, aliases.ownerOf(row.project))
     }
-    const spend = spendByProject(await readSlugSpend(db, now), names)
-    const live = await liveProjects(db)
+    const spend = spendByProject(
+      await readSlugSpend(db, now),
+      aliases.knownNames(names),
+      aliases.ownerOf,
+    )
     const owners = await readProjectGroups(db)
     const seen = names.filter((name) => inScope(scope, owners.get(name)?.group.id ?? null))
-    const projects = seen.map((name) => ({
-      name,
-      running: running.get(name) ?? 0,
-      leadLimit: limits.get(name) ?? 0,
-      queued: queued.get(name) ?? 0,
-      needsYou: needsYou.get(name) ?? 0,
-      spend7Micros: spend.get(name)?.micros ?? 0,
-      live: live.has(name),
-      account: owners.get(name)?.account ?? null,
-      group: owners.get(name)?.group ?? null,
-    }))
+    const projects = seen.map((name) => {
+      const displayName = aliases.displayNameOf(name)
+      return {
+        name,
+        ...(displayName !== name ? { displayName } : {}),
+        running: running.get(name) ?? 0,
+        leadLimit: limits.get(name) ?? 0,
+        queued: queued.get(name) ?? 0,
+        needsYou: needsYou.get(name) ?? 0,
+        spend7Micros: spend.get(name)?.micros ?? 0,
+        live: live.has(name),
+        account: owners.get(name)?.account ?? null,
+        group: owners.get(name)?.group ?? null,
+      }
+    })
     const pause = await readActivePause(db, now)
     const priorities = await readPriorities(db)
     const sees = (name: string) => inScope(choices, owners.get(name)?.group.id ?? null)
@@ -117,8 +137,11 @@ export async function readProjectList(
         new Set(priorities.order.filter(sees)),
       ),
       // A planning run's repositories and issues may be in any letter case.
-      plans: await readPlanOrders(db, issueScope(choices, owners, names).seesName),
-      accounts: await readAccountUsage(db, seen, now, scope),
+      plans: await readPlanOrders(
+        db,
+        issueScope(choices, owners, aliases.knownNames(names), null, aliases.ownerOf).seesName,
+      ),
+      accounts: await readAccountUsage(db, seen, now, scope, aliases),
       groups: await readGroupChoices(db, choices),
       groupLimits: await readGroupLimits(db, await readGroupChoices(db, scope), now),
       changes: await readSettingChanges(db, sees),

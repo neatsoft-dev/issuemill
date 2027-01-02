@@ -516,6 +516,17 @@ describe(`Now's alarms`, () => {
     )
   })
 
+  it(`#3528 says until when GitHub's requests are used up, and nothing while they are not`, async () => {
+    const line = async (githubUntil: string | null) => {
+      await mount({ overview: overview({ banner: { ...overview().banner, githubUntil } }) })
+      return all(`now-banner`).map((e) => (e.textContent ?? ``).replace(/\s+/g, ` `).trim())
+    }
+    expect(await line(null)).toEqual([])
+    expect(await line(`2026-11-12T18:30:00.000Z`)).toEqual([
+      `GitHub requests are used up until 18:30. No pull request merges before then.`,
+    ])
+  })
+
   it(`puts the pause after the red alarms and before the other warnings`, async () => {
     await mount({
       overview: overview({

@@ -37,18 +37,44 @@ the dispatcher makes the merge pass's GitHub reads over HTTP in its own process
 Writes and every other read stay on `gh`, as do all reads without the token. An unchanged REST
 answer is reused by its ETag, which costs no quota.
 
+### When GitHub's requests run out
+
+GitHub gives the account 5,000 REST requests and 5,000 GraphQL points an hour, shared by the engine,
+its runs and every other session. Each has its own pause, and one never stops the other.
+
 When a GraphQL call reports a primary rate limit, the GitHub adapter checks
 `gh api rate_limit` once for concurrent failures. If GraphQL has no calls left and the reset
 falls within the next day, the error names the command and the UTC retry time. That adapter
 skips `gh issue`, `gh pr`, `gh search prs` and `gh api graphql` until then, over HTTP too.
-REST calls continue. Handoffs wait without caching an answer if checks hit that limit or their
+Handoffs wait without caching an answer if checks hit that limit or their
 deadline expires while the probe is running. Restarting the process or creating
 another adapter starts with no recorded reset.
 
-The dispatcher logs each upcoming reset once. On the first poll at or after reset it requests
-a fresh pass, subject to the usual slot and rest limits. If a pass is running, one follow-up
-waits for it to finish. The new pass reads overlap again, so an unreadable dependency still
-prevents a start. Stopping a handoff check leaves the shared quota probe available to other callers.
+For REST, the client reads `x-ratelimit-remaining` and `x-ratelimit-reset` from every answer it gets
+over HTTP (`libs/server/engine-queue/github-rest.ts`). Once an answer says none is left, every REST
+call of the dispatcher, `gh api`, `gh run` and `gh label`, fails until the reset without leaving the
+machine. Another process, or a restarted one, learns of it from its own first refusal. It fails
+as GitHub's own refusal does, so a pull request whose reads were skipped is held, never merged. `gh`
+prints no headers, so when a call through `gh` is refused, `gh api rate_limit` has to confirm that
+no REST request is left. A secondary rate limit starts no pause.
+
+With fewer than 1,000 REST requests left (`REST_LOW`), the rest is kept for merges until the reset:
+no full [gate sweep](queue-pass.md) starts, while the searches owed to a waiting merge go on, and
+the [transcript import](engine-import.md#pr-stats) asks GitHub nothing.
+
+Each poll keeps the shortage in the `tick_push_marks` row `github_rest`
+(`libs/server/engine-queue/github-outage.ts`) and clears it at the reset. The import reads it, and
+Now shows "GitHub requests are used up until 06:20" from it. The owner gets one push of kind notice
+per outage, tried again every 5 minutes if it did not go out. The push for
+[failed `gh` reads](queue-pushes.md#trouble-pushes) is not sent meanwhile.
+
+The dispatcher logs each upcoming reset, GraphQL's and REST's, once. On the first poll at or after
+reset it requests a fresh pass, subject to the usual slot and rest limits. If a pass is running,
+one follow-up waits for it to finish. The new pass reads overlap again, so an unreadable dependency
+still prevents a start. Stopping a handoff check leaves the shared quota probe available to other
+callers.
+
+### Outages and the merge chain
 
 When no tick has committed for an hour, the dispatcher sends one urgent push
 ([trouble pushes](queue-pushes.md#trouble-pushes)).

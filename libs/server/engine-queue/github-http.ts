@@ -21,6 +21,7 @@ import {
   TRAIN_PR_FIELDS,
   woodpeckerHooksJq,
 } from "./github.ts"
+import type { RestAllowance } from "./github-rest.ts"
 
 const API = `https://api.github.com`
 const JSON_ACCEPT = `application/vnd.github+json`
@@ -397,11 +398,16 @@ function readOf(argv: readonly string[]): Read | null {
  * `execute` as it is. `token`, never empty, goes only into the `authorization` header of requests
  * to `api.github.com` and is cut from every result.
  *
- * A REST answer is kept with its ETag, so an unchanged one costs no quota.
+ * A REST answer is kept with its ETag, so an unchanged one costs no quota. `allowance` is told the
+ * headers of each REST answer.
  */
 export function githubHttp(
   execute: Exec,
-  { token, fetch }: { token: string; fetch: typeof globalThis.fetch },
+  { token, fetch, allowance }: {
+    token: string
+    fetch: typeof globalThis.fetch
+    allowance?: RestAllowance
+  },
 ): Exec {
   if (!token) throw new Error(`githubHttp needs a GitHub token`)
   const cache = new Map<string, { etag: string; text: string }>()
@@ -459,6 +465,7 @@ export function githubHttp(
         const known = cache.get(key)
         const condition: Record<string, string> = known ? { "if-none-match": known.etag } : {}
         const { status, headers, text } = await send(url, { accept, ...condition }, { signal })
+        allowance?.saw(headers)
         if (status === 304 && known) {
           keep(key, known)
           return known.text

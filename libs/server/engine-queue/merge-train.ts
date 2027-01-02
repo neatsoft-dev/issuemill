@@ -941,7 +941,11 @@ export async function settleActiveTrain(
     return closedResult()
   }
   const defaultBranch = await deps.github.defaultBranch(repo).catch(() => null)
-  if (!defaultBranch || view.baseRefName !== defaultBranch) {
+  if (defaultBranch === null) {
+    deps.log(oneLine(`${SOURCE}: ${trainPr} held: default branch could not be read`))
+    return { active: true, closed: false, riding }
+  }
+  if (view.baseRefName !== defaultBranch) {
     return await abortStale(`train base is not the default branch`)
   }
   const trainFiles = await deps.github.pullFiles(trainPr)

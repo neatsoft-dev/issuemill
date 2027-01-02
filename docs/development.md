@@ -5,6 +5,21 @@ themselves are in [`deno.jsonc`](../deno.jsonc).
 
 To run the stack for the first time, follow [Run the local stack](local-stack.md).
 
+## What a new machine needs
+
+- **`deno task check`** needs the Deno version of `Dockerfile.base`, Git, `rsync` and the
+  `en_US.UTF-8` locale. Another Deno can format differently and fail `fmt:check`. Two image tests
+  also need `vips` with its AVIF encoder. Without them the check skips both tests and prints a line
+  that starts with `Skipped:`; CI runs them always. On Debian or Ubuntu:
+
+  ```sh
+  sudo apt-get install rsync locales libvips-tools libheif-plugin-aomenc
+  sudo localedef -i en_US -f UTF-8 en_US.UTF-8
+  ```
+
+- **`deno task e2e:local`** needs a container tool, a Chromium and a name that resolves:
+  [Run the browser tests](browser-tests.md) lists them.
+
 ## Tasks
 
 | Task                         | What it does                                                                                    |
@@ -22,6 +37,7 @@ To run the stack for the first time, follow [Run the local stack](local-stack.md
 | `vapid-key:create`           | Writes new web push keys to `infra/configs/vapid.json`                                          |
 | **Database**                 |                                                                                                 |
 | `db:migrate`                 | Applies the SQL migrations in `libs/server/db/migrations`                                       |
+| `db:schema`                  | Prints the schema, or one table, view or function, without a database ([guide](aggregates.md#reading-the-schema)) |
 | `db:seed`                    | Adds the demo data and the development administrator                                           |
 | `db:reset`                   | Drops, migrates and seeds a development database (`ENV=dev` only)                               |
 | `db:upgrade`                 | Once per server and major version: moves the data to the current Postgres ([guide](postgres-upgrade.md)) |
@@ -169,9 +185,9 @@ older bounds; lower its count when you remove one, and never raise it. A filter
 that selects no test fails the task, so a miss never looks like a pass. `--verbose` or `CI=true`
 prints the whole output of every run. The test groups and their permissions are in
 `infra/scripts/test.ts`. A full run fails at once, naming the file, when a test file is in no
-group, so a new test never skips silently. On a Woodpecker pull request, `deno task test` and
+group, so a new test never skips silently. In a pull request's CI, `deno task test` and
 `deno task test:integration` run only the test files a change can affect
-([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without Woodpecker's variables,
+([woodpecker-ci-setup.md](woodpecker-ci-setup.md)); a local run, without CI's variables,
 runs them all.
 
 For quick local feedback, run `deno task test:affected libs/server/engine-queue/rank.ts`.
@@ -189,8 +205,9 @@ Dockerfiles copy only their own inputs, so a new input also needs a `COPY` line 
 `tests/affected-graph.test.ts` names a file that lacks one; list in it any input no import shows.
 
 The same file names the CI steps each part needs (`CI_STEPS`), which the hourly check uses to
-start only those. `deno task affected --check-scopes`, in CI's `check` step, fails when
-`AFFECTED_SCOPES` misses one.
+start only those, and the files that spare the hidden pages' browser specs (`SHOWN_ONLY`).
+`deno task affected --check-scopes`, in CI's `check` step, fails when `AFFECTED_SCOPES` misses a
+step or `AFFECTED_TIERS` a [tier](browser-tests.md#tiers).
 
 With `CI=woodpecker` or `CI=true`, `TEST_GROUPS` sets how many unit groups run at once (1 to 6).
 `TEST_WORKERS` sets Deno workers per parallel group (1 to 12). Missing or invalid values default
@@ -472,10 +489,10 @@ deno task env:encrypt
 
 Keep a copy of the key in a password manager.
 
-Issuemill commits one env file, `infra/envs/.env.prod.age`; Seed's files are deleted and listed in
-`.seed/skip`. The `engine:*` tasks read `infra/envs/.env` when it exists, as on the server, where
-the deploy writes it, and `infra/envs/.env.prod` otherwise, so they run in a checkout or worktree
-right after `env:decrypt`.
+Issuemill commits only `infra/envs/.env.example`; the encrypted production file is
+[kept outside](homelab.md#the-env-file). The `engine:*` tasks read `infra/envs/.env` when it exists,
+as on the server, where the deploy writes it, and `infra/envs/.env.prod` otherwise, so they run in a
+checkout or worktree that holds one of them.
 
 An env file made before [#798](https://github.com/spy4x/ringmaster/pull/798) lacks the
 installation's settings: every engine command stops, and the engine pages fail, with an error that

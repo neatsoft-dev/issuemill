@@ -1,7 +1,7 @@
 import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
-import { hostFiles, projectsDir } from "./engine-import.ts"
+import { hostFiles, hostGh, projectsDir, spareGh } from "./engine-import.ts"
 
 const env = (values: Record<string, string>) => ({ get: (name: string) => values[name] })
 
@@ -38,6 +38,17 @@ Deno.test("the transcripts folder is CLAUDE_PROJECTS_DIR, else ~/.claude/project
   expect(projectsDir(env({ CLAUDE_PROJECTS_DIR: `/x`, HOME: `/h` }))).toBe(`/x`)
   expect(projectsDir(env({ HOME: `/h` }))).toBe(`/h/.claude/projects`)
   expect(() => projectsDir(env({}))).toThrow(`CLAUDE_PROJECTS_DIR`)
+})
+
+Deno.test("#3528 the import asks GitHub nothing while its requests run low", async () => {
+  const now = new Date(`2027-01-02T05:00:00.000Z`)
+  const gh = (value: unknown) =>
+    spareGh({ get: () => Promise.resolve(value === null ? null : JSON.stringify(value)) }, now)
+  const low = { reset: now.getTime() + 1, usedUp: false, pushed: false }
+  expect(await gh(low)).toBeUndefined()
+  expect(await gh({ ...low, reset: now.getTime() })).toBe(hostGh)
+  expect(await gh(null)).toBe(hostGh)
+  expect(await gh(`unreadable`)).toBe(hostGh)
 })
 
 Deno.test("the engine:import task may run gh and no other program", async () => {

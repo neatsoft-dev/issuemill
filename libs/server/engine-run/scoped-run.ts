@@ -15,8 +15,15 @@ export function scopedRun(
   scope: GroupScope,
   groups: ProjectGroupIds,
   names: readonly string[],
+  ownerOf: (name: string) => string = (name) => name,
 ): EngineRunPage {
-  const { seesName, cutText, keepsEntry: kept } = issueScope(scope, groups, names, page.project)
+  const { seesName, cutText, keepsEntry: kept } = issueScope(
+    scope,
+    groups,
+    names,
+    page.project,
+    ownerOf,
+  )
   const cut = <T extends string | null>(text: T) => (text === null ? text : cutText(text)) as T
   const { report, parent } = page
   return {
@@ -52,7 +59,7 @@ export function scopedRun(
     })),
     links: page.links.filter((link) => kept(link.issue)),
     needsYou: page.needsYou.filter((row) => seesName(row.project)).map((row) => {
-      const { cutLabels } = issueScope(scope, groups, names, row.project)
+      const { cutLabels } = issueScope(scope, groups, names, row.project, ownerOf)
       return cutRow(row, { cutText, keepsEntry: kept, cutLabels })
     }),
     messages: page.messages.map((message) => ({ ...message, text: cutText(message.text) })),

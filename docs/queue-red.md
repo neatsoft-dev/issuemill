@@ -12,15 +12,16 @@ A gate-passed PR whose checks all finished with one failed is judged by where it
 - **Anything else**, CircleCI or a mix of CIs: a lead run, since the engine cannot restart it.
 
 Before any of that, a PR whose every failed Woodpecker step (`<workflow>/<step>`) also failed on
-the deciding red commit of main is held with `held: its failed steps … also failed on main at
-<commit>; fix issue <issue>` (`no fix issue yet` when there is none): a restart or a lead run cannot
-help until the fix lands on main. Main never runs the `wip` workflow, so a failed `wip` step also
-counts when main failed a step of the same name in any workflow, but only beside a failed step of
-another workflow: a PR whose only failed steps are `wip` ones is compared as written. The fix PR
-itself, a main or PR pipeline that cannot be read or has no failed step, any non-Woodpecker check
-and any step main did not fail take the rules below. The comparison is by step, not by test, so a
-PR's own failure in the same step waits too, and the next sweep after main turns green judges it as
-usual.
+a deciding red commit of main (either across all checks, covering nightly-only failures, or across
+push checks when a nightly failure sits above an older failed push) is held with `held: its failed
+steps … also failed on main at <commit>; fix issue <issue>` (`no fix issue yet` when there is
+none): a restart or a lead run cannot help until the fix lands on main. Canceled pipelines are
+ignored when collecting failed steps (an all-canceled PR is not held). Main never runs the `wip`
+workflow, so a failed `wip` step also matches when main failed a step of the same name in any
+workflow, including when only `wip` failed or beside a canceled full pipeline. The fix PR itself, a
+main or PR pipeline that cannot be read or has no failed step, any non-Woodpecker check and any step
+main did not fail take the rules below. The comparison is by step, not by test, so a PR's own
+failure in the same step waits too, and the next sweep after main turns green judges it as usual.
 
 A lead run's reason names the failed checks' links, so it reads their logs first: up to five plain
 `https` links of at most 300 characters each, or GitHub's checks tab when no link is plain, since
@@ -219,3 +220,24 @@ that reason are
 JSON-quoted, cut, and have every `<!--` broken up, since they come from the build. The Woodpecker
 token from the accounts file goes only into the `Authorization` header to the installation's
 Woodpecker (`ENGINE_WOODPECKER_URL`).
+
+#### An approval check
+
+A repository can have a check that stays red until a named person approves the pull request. List it
+in the project's `approval-checks` ([engine-projects.md](engine-projects.md#set-a-projects-checks)).
+When every other check passed and only such a check is red, merge on green holds the PR with `held:
+it awaits approval: <check>`. It restarts nothing, starts no lead run and does not merge main in,
+because a new head needs a new approval. A check that reports only after the others finish leaves a
+moment in which the head looks complete without it: list it in `checks` too, so a head without it is
+never merged. A conflict is the exception: main is merged in, and the new head asks again.
+
+The [read of what waits on the owner](engine-waiting.md) shows one request per head in "Needs you",
+which names the pull request and the commit. It closes once the check is green, the head moves or
+the PR closes. Recovery leaves such a PR alone too. Once the check is green, a later sweep merges
+the PR. Where GitHub requires an up-to-date branch and main has moved meanwhile, main is merged in
+first, and the new head needs its own approval.
+
+Any other red check makes the head a red pipeline again, [above](#a-red-pipeline). A missing
+required check is still recovered as on any other PR. The approval check itself must turn green: a
+second run of it that passed beside the red one still holds the PR. A [version
+PR](queue-releases.md#the-releases-bump-pr) of a release does not use this list.

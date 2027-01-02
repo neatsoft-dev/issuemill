@@ -3198,6 +3198,32 @@ Deno.test(`GraphQL quota: REST and a separate adapter stay available until reset
   ])
 })
 
+for (
+  const [name, core, paused] of [
+    [`confirmed`, { remaining: 0, reset: RESET }, true],
+    [`a probe with requests left`, { remaining: 3000, reset: RESET }, false],
+    [`a probe without REST`, undefined, false],
+  ] as const
+) {
+  Deno.test(`#3528 a REST refusal through gh, ${name}, ${paused ? `pauses` : `never pauses`} REST until the reset`, async () => {
+    using time = new FakeTime(NOW)
+    const probe = JSON.stringify({ resources: { graphql: { remaining: 9, reset: RESET }, core } })
+    const { github, calls } = limited(probe, `gh: API rate limit exceeded (HTTP 403)`)
+    const read = () => github.listMilestones(`acme/shop`)
+    const refused = await read().catch((error) => error)
+    expect(failureCategory(refused)).toBe(`GitHub: rate limited`)
+    time.tick(999)
+    if (paused) {
+      expect(failureCategory(await read().catch((error) => error))).toBe(`GitHub: rate limited`)
+    }
+    expect(await github.listIssues(`acme/shop`)).toEqual([])
+    time.tick(1)
+    expect(await read()).toEqual([])
+    const milestones = `api repos/acme/shop/milestones?state=open&per_page=100`
+    expect(calls).toEqual([milestones, `api rate_limit`, `issue list`, milestones])
+  })
+}
+
 Deno.test(`GraphQL quota: failed confirmation leaves unreadable checks uncached and unheld`, async () => {
   const { github } = limited(`failed`)
   const known = new Map<string, boolean>()

@@ -84,10 +84,10 @@ interface RunRecord extends RunOwner {
   costMicros: string | null
 }
 
-const runRow = (row: RunRecord): RunRow => ({
+const runRow = (row: RunRecord, ownerOf: (name: string) => string = (name) => name): RunRow => ({
   id: row.id,
   name: row.name,
-  project: row.project ?? codeProject(row.issue, row.cwd),
+  project: ownerOf(row.project ?? codeProject(row.issue, row.cwd)),
   mode: row.mode,
   issue: row.issue,
   title: row.title,
@@ -110,9 +110,11 @@ export async function listRuns(
   sql: postgres.Sql,
   filter: RunFilter,
   sees: (run: RunOwner) => boolean,
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<RunRow[]> {
   const { project, status = null, since = null, until = null, limit } = filter
   if (limit <= 0) return []
+  const target = project === undefined ? undefined : ownerOf(project)
   const batchSize = Math.max(limit, RUN_LIST_BATCH)
   const kept: RunRow[] = []
   let after: { cursorAt: string; id: string } | null = null
@@ -136,8 +138,8 @@ export async function listRuns(
     `
     for (const row of batch) {
       if (!sees(row)) continue
-      const mapped = runRow(row)
-      if (project === undefined || mapped.project === project) {
+      const mapped = runRow(row, ownerOf)
+      if (target === undefined || mapped.project === target) {
         kept.push(mapped)
         if (kept.length === limit) break
       }
@@ -186,6 +188,7 @@ export async function getRun(
   sql: postgres.Sql,
   id: string,
   sees: (run: RunTextOwner) => boolean = () => true,
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<RunDetail | null> {
   const [row] = await sql<(RunRecord & {
     model: string
@@ -211,7 +214,7 @@ export async function getRun(
   `
   const timeline = leadingEvents(events.map((event) => ({ ...event, at: event.at.toISOString() })))
   return {
-    ...runRow(row),
+    ...runRow(row, ownerOf),
     model: row.model,
     parent: row.parent,
     turns: row.turns,
@@ -272,6 +275,7 @@ export async function readRunSpend(
   since: string,
   until: string,
   sees: (project: string) => boolean,
+  ownerOf: (name: string) => string = (name) => name,
 ): Promise<RunSpend> {
   // Grouped by issue and folder too, because a new run's project is read from them in code.
   const rows = await sql<
@@ -299,7 +303,7 @@ export async function readRunSpend(
   }
   let totalMicros = 0
   for (const row of rows) {
-    const project = row.project ?? codeProject(row.issue, row.cwd)
+    const project = ownerOf(row.project ?? codeProject(row.issue, row.cwd))
     if (!sees(project)) continue
     const micros = Number(row.micros)
     totalMicros += micros

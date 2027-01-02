@@ -15,7 +15,8 @@ stops two of them from merging the same repository.
 
 Then, also before the lock, **the gate sweep** reads GitHub, as the old engine's
 `adoptGatePassed` does, at most every 10 minutes and never while the pass is paused (by the own
-pause with a live project, else by the old engine's). It stores the sweep's time first, so an
+pause with a live project, else by the old engine's), nor while GitHub's requests
+[run low](queue-dispatch.md#when-githubs-requests-run-out). It stores the sweep's time first, so an
 overlapping tick reads nothing, then lists every open PR the owner opened in an owner repository
 (`gh search prs`, at most 1,000, GitHub search's maximum) and reads each one (`gh pr
 view`). A PR is found when the owner opened it and the owner's newest `<!-- agent -->` comment

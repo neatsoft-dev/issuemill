@@ -65,6 +65,7 @@ import {
   giveBackItem,
   holdRecheck,
   holdStore,
+  hostGithubOutage,
   hostLibraryUnlinkDeps,
   hostLibraryUpgradeDeps,
   hostSeedSyncDeps,
@@ -79,6 +80,7 @@ import {
   mergeStep,
   mergeTrainer,
   oldEngineState,
+  pausedRest,
   pinBumper,
   PLAN_BRIEF_FILE,
   pollTips,
@@ -92,6 +94,7 @@ import {
   releasePublisher,
   releaseResolver,
   releaseTagger,
+  restAllowance,
   runningRuns,
   runtimeScratchFiles,
   saveAccounts,
@@ -108,7 +111,7 @@ import {
   watchedRepos,
   withLocalGit,
 } from "../../libs/server/engine-queue/+lib.ts"
-import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/lessons.ts"
+import { BRIEF_LESSON_KINDS, lessonKinds } from "../../libs/server/engine-lessons/+lib.ts"
 import { claudeCommand } from "../../libs/domain/engine/account.ts"
 import { agyAccounts } from "../../libs/server/engine-runs/agy.ts"
 import {
@@ -342,11 +345,19 @@ export function tickCommands(env: EnvReader, spawn?: CommandSpawner, request = f
   const run = scrubbedRun(env, spawn)
   const token = env.get(`GH_TOKEN`)
   let retryAt = 0
-  const gh = ghCli(token ? githubHttp(run, { token, fetch: request }) : run, undefined, (reset) => {
+  const rest = restAllowance()
+  const exec = token ? githubHttp(run, { token, fetch: request, allowance: rest }) : run
+  const gh = ghCli(exec, undefined, (reset) => {
     retryAt = reset
-  })
-  const github = withLocalGit(gh, run, console.error)
-  return { run, github, graphqlReset: () => retryAt }
+  }, rest)
+  // Its read of main's tip is a REST call too.
+  const restRun = pausedRest(run, rest)
+  const github = withLocalGit(
+    gh,
+    (argv, options) => (argv[0] === `gh` ? restRun : run)(argv, options),
+    console.error,
+  )
+  return { run, github, graphqlReset: () => retryAt, rest }
 }
 
 /** Runs the dispatcher until `signal` aborts and answers the exit code. */
@@ -368,7 +379,7 @@ export async function main(signal: AbortSignal): Promise<number> {
   // The CPU budget's own connection, so no pass waits for it and it waits for no pass.
   const cpuSql = createHostSql(processEnv, 1)!
   return await runDispatcher(signal, { sql, locks, mergeLocks, cpuSql }, async (updates) => {
-    const { run, github, graphqlReset } = tickCommands(processEnv)
+    const { run, github, graphqlReset, rest } = tickCommands(processEnv)
     const scratch = {
       run,
       files: runtimeScratchFiles,
@@ -391,6 +402,7 @@ export async function main(signal: AbortSignal): Promise<number> {
       conditions: hostConditionReads(),
       pins: pinBumper(scratch),
       scan: hostScan(processEnv),
+      restLow: () => rest.shortage() !== null,
     }
     const bumper = releaseBumper(sql, { scratch, github: tick.github, fetch }, () => new Date())
     const tagger = releaseTagger(sql, { scratch, github: tick.github, fetch }, () => new Date())
@@ -424,7 +436,14 @@ export async function main(signal: AbortSignal): Promise<number> {
     ]
     const starter = hostStarter(locks, sql, home, tick.github)
     const outage = hostTickOutage(sql, push, () => new Date(), console.error)
+    const githubOutage = hostGithubOutage(sql, {
+      shortage: rest.shortage,
+      push,
+      now: () => new Date(),
+      log: console.error,
+    })
     const pushes = async () => {
+      await githubOutage()
       await pushStatePoll({
         env: processEnv,
         readAccounts: hostReadAccounts(processEnv),
@@ -497,6 +516,7 @@ export async function main(signal: AbortSignal): Promise<number> {
     )
     const deps: DispatcherDeps = {
       graphqlReset,
+      restReset: rest.retryAt,
       // Merge steps share the maps the passes keep, so neither redoes the other's work.
       mains: {
         repos: tips.repos,
