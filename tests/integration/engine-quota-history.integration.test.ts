@@ -709,7 +709,11 @@ Deno.test(`fractional quota migration keeps whole readings and rejects nonfinite
     await before`INSERT INTO engine_quota_history
       (provider, subscription, pool, first_at, last_at, percent, resets_at, source)
       VALUES (${Provider.Antigravity}, 'agy', 'all', ${NOW}, ${NOW}, 40, ${RESET}, ${QuotaSource.Ping})`
-    await applyMigrations(sql, [migration, `t_2026_12_30_081938_quota_ties.sql`])
+    await applyMigrations(sql, [
+      migration,
+      `t_2026_12_30_081938_quota_ties.sql`,
+      `2027_01_02_115000_quota_history_quarter_ends.sql`,
+    ])
     await record(sql, { percent: 40.01, at: minutes(1) })
     expect(await rows(sql)).toEqual([row(NOW), row(minutes(1), minutes(1), 40.01)])
     for (const percent of [NaN, Infinity, -Infinity, -0.01]) {
@@ -1394,4 +1398,275 @@ Deno.test(`#36 concurrent shared Claude alias confirmations write only one refil
     expect(refillRows.map((r) => [r.percent, r.firstAt, r.lastAt, r.refill])).toEqual([
       [20, minutes(1), minutes(1), true],
     ])
+  }))
+
+Deno.test(`#35 equal readings across local hour and day boundaries stay one row with exact quarter ends`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    const start = new Date(`2026-12-26T22:50:00.000Z`)
+    const reset = new Date(`2027-01-01T00:00:00.000Z`)
+    const offsets = [0, 5, 10, 16, 25, 31, 46, 61, 70, 76, 85, 91]
+    for (const offset of offsets) {
+      const at = new Date(start.getTime() + offset * MINUTE)
+      await record(sql, { at, percent: 40, resetsAt: reset })
+    }
+    const stored = await sql<{
+      firstAt: Date
+      lastAt: Date
+      quarterEnds: Date[] | null
+    }[]>`
+      SELECT first_at AS "firstAt", last_at AS "lastAt", quarter_ends AS "quarterEnds"
+        FROM engine_quota_history`
+    expect(stored.length).toBe(1)
+    expect(stored[0].firstAt).toEqual(start)
+    expect(stored[0].lastAt).toEqual(new Date(start.getTime() + 91 * MINUTE))
+    expect(stored[0].quarterEnds).toEqual([
+      new Date(`2026-12-26T22:55:00.000Z`),
+      new Date(`2026-12-26T23:06:00.000Z`),
+      new Date(`2026-12-26T23:21:00.000Z`),
+      new Date(`2026-12-26T23:36:00.000Z`),
+      new Date(`2026-12-26T23:51:00.000Z`),
+      new Date(`2026-12-27T00:06:00.000Z`),
+    ])
+    const [pool] = await recorded(sql, new Date(`2026-12-27T00:25:00.000Z`))
+    expect(pool.history).toEqual([{
+      firstAt: start.toISOString(),
+      lastAt: new Date(start.getTime() + 91 * MINUTE).toISOString(),
+      percent: 40,
+      resetsAt: reset.toISOString(),
+      refill: false,
+      quarterEnds: stored[0].quarterEnds!.map((t) => t.toISOString()),
+    }])
+  }))
+
+Deno.test(`#35 exact 15-minute gap coalesces with previous bucket end; gap plus 1ms starts a new row`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    const t0 = new Date(`2026-12-26T10:00:00.000Z`)
+    const t1 = new Date(t0.getTime() + QUOTA_GAP_MS)
+    const t2 = new Date(t1.getTime() + QUOTA_GAP_MS + 1)
+    await record(sql, { at: t0 })
+    await record(sql, { at: t1 })
+    await record(sql, { at: t2 })
+    const stored = await sql<{
+      firstAt: Date
+      lastAt: Date
+      quarterEnds: Date[] | null
+    }[]>`
+      SELECT first_at AS "firstAt", last_at AS "lastAt", quarter_ends AS "quarterEnds"
+        FROM engine_quota_history
+       ORDER BY first_at, tie_order`
+    expect(stored).toEqual([
+      { firstAt: t0, lastAt: t1, quarterEnds: [t0] },
+      { firstAt: t2, lastAt: t2, quarterEnds: [] },
+    ])
+  }))
+
+Deno.test(`#35 undated replay of the latest reading never extends last_at or adds a row`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    const t0 = new Date(`2026-12-26T10:05:00.000Z`)
+    const t1 = new Date(`2026-12-26T10:25:00.000Z`)
+    expect(
+      await saveUsage(
+        sql,
+        `agy`,
+        weekly(40, RESET),
+        t0,
+        QuotaSource.RunStream,
+        undefined,
+        null,
+        true,
+      ),
+    )
+      .toBe(true)
+    // Same percent and reset, undated replay.
+    expect(
+      await saveUsage(
+        sql,
+        `agy`,
+        weekly(40, RESET),
+        t1,
+        QuotaSource.RunStream,
+        undefined,
+        null,
+        false,
+      ),
+    )
+      .toBe(false)
+    // Same percent and missing reset, undated replay.
+    expect(
+      await saveUsage(
+        sql,
+        `agy`,
+        weekly(40, null),
+        t1,
+        QuotaSource.RunStream,
+        undefined,
+        null,
+        false,
+      ),
+    )
+      .toBe(false)
+    // Strictly higher percent undated reading is still accepted.
+    expect(
+      await saveUsage(
+        sql,
+        `agy`,
+        weekly(45, RESET),
+        t1,
+        QuotaSource.RunStream,
+        undefined,
+        null,
+        false,
+      ),
+    )
+      .toBe(true)
+    const stored = await sql<{
+      firstAt: Date
+      lastAt: Date
+      percent: number
+      quarterEnds: Date[] | null
+    }[]>`
+      SELECT first_at AS "firstAt", last_at AS "lastAt", percent, quarter_ends AS "quarterEnds"
+        FROM engine_quota_history
+       ORDER BY first_at, tie_order`
+    expect(stored).toEqual([
+      { firstAt: t0, lastAt: t0, percent: 40, quarterEnds: [] },
+      { firstAt: t1, lastAt: t1, percent: 45, quarterEnds: [] },
+    ])
+  }))
+
+Deno.test(`#35 legacy null quarter_ends row stays untouched when an equal reading crosses a 15-minute bucket`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    const t0 = new Date(`2026-12-26T10:02:00.000Z`)
+    const t1 = new Date(`2026-12-26T12:10:00.000Z`)
+    const tSame = new Date(`2026-12-26T12:14:00.000Z`)
+    const tCross = new Date(`2026-12-26T12:16:00.000Z`)
+    await sql`
+      INSERT INTO engine_quota_history
+        (provider, subscription, pool, first_at, tie_order, last_at, percent, resets_at, source, refill, quarter_ends)
+      VALUES (${Provider.Antigravity}, 'agy', ${QUOTA_POOL_ALL}, ${t0}, 0, ${t1}, 40, ${RESET},
+        ${QuotaSource.Ping}, FALSE, NULL)`
+    // Same 15-minute bucket updates last_at in place without inventing quarter_ends.
+    expect(await record(sql, { at: tSame })).toBe(true)
+    // Crossing a 15-minute bucket starts a new row and preserves the legacy row.
+    expect(await record(sql, { at: tCross })).toBe(true)
+    const stored = await sql<{
+      firstAt: Date
+      lastAt: Date
+      quarterEnds: Date[] | null
+    }[]>`
+      SELECT first_at AS "firstAt", last_at AS "lastAt", quarter_ends AS "quarterEnds"
+        FROM engine_quota_history
+       ORDER BY first_at, tie_order`
+    expect(stored).toEqual([
+      { firstAt: t0, lastAt: tSame, quarterEnds: null },
+      { firstAt: tCross, lastAt: tCross, quarterEnds: [] },
+    ])
+    const [pool] = await recorded(sql, tCross)
+    expect(pool.history[0].quarterEnds).toBeUndefined()
+    expect(pool.history[1].quarterEnds).toBeUndefined()
+  }))
+
+Deno.test(`#35 a thousand equal readings a minute apart store 66 quarter ends and measure size and read cost`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    await sql.begin(async (tx) => {
+      for (let n = 0; n < 1000; n++) {
+        await recordQuota(tx, {
+          account: `agy`,
+          pool: QUOTA_POOL_ALL,
+          percent: 40,
+          resetsAt: RESET,
+          at: minutes(n),
+          source: QuotaSource.Ping,
+          refill: false,
+        })
+      }
+    })
+    const [rowInfo] = await sql<{
+      count: number
+      rowBytes: number
+      quarterCount: number
+    }[]>`
+      SELECT
+        count(*)::int AS count,
+        sum(pg_column_size(engine_quota_history))::int AS "rowBytes",
+        max(cardinality(quarter_ends))::int AS "quarterCount"
+      FROM engine_quota_history`
+    expect(rowInfo.count).toBe(1)
+    expect(rowInfo.quarterCount).toBe(66)
+    const startRead = performance.now()
+    const [pool] = await recorded(sql, minutes(1000))
+    const readMs = performance.now() - startRead
+    expect(pool.history.length).toBe(1)
+    expect(pool.history[0].quarterEnds?.length).toBe(66)
+    console.log(
+      `#35 1000-reading cost: rows=${rowInfo.count} quarterEnds=${rowInfo.quarterCount} rowBytes=${rowInfo.rowBytes} readMs=${
+        readMs.toFixed(2)
+      }`,
+    )
+  }))
+
+Deno.test(`#35 same-millisecond ties keep empty quarter_ends arrays and preserve order`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    const t0 = new Date(`2026-12-26T10:05:00.000Z`)
+    expect(await record(sql, { at: t0, percent: 4.32, resetsAt: null })).toBe(true)
+    expect(await record(sql, { at: t0, percent: 5.67, resetsAt: null })).toBe(true)
+    const stored = await sql<{
+      percent: number
+      resetsAt: Date | null
+      quarterEnds: Date[] | null
+    }[]>`
+      SELECT percent, resets_at AS "resetsAt", quarter_ends AS "quarterEnds"
+        FROM engine_quota_history
+       ORDER BY first_at, tie_order`
+    expect(stored).toEqual([
+      { percent: 4.32, resetsAt: null, quarterEnds: [] },
+      { percent: 5.67, resetsAt: null, quarterEnds: [] },
+    ])
+  }))
+
+Deno.test(`#35 rollover, confirmed refill, delayed reading and 7-day purge preserve invariants`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    const t0 = new Date(`2026-12-26T10:05:00.000Z`)
+    const t1 = new Date(`2026-12-26T10:20:00.000Z`)
+    const t2 = new Date(`2026-12-26T10:25:00.000Z`)
+    // Initial reading, then delayed older reading rejected.
+    expect(await saveUsage(sql, `agy`, weekly(72, RESET), t0, QuotaSource.Ping)).toBe(true)
+    expect(
+      await saveUsage(
+        sql,
+        `agy`,
+        weekly(80, RESET),
+        new Date(t0.getTime() - MINUTE),
+        QuotaSource.RunStream,
+      ),
+    ).toBe(false)
+    // Confirmed refill at same deadline, then later equal reading.
+    expect(await saveUsage(sql, `agy`, weekly(8, RESET), t1, QuotaSource.Ping, t1)).toBe(true)
+    expect(await saveUsage(sql, `agy`, weekly(8, RESET), t2, QuotaSource.Ping)).toBe(true)
+    // Unconfirmed drop rejected.
+    expect(
+      await saveUsage(
+        sql,
+        `agy`,
+        weekly(2, RESET),
+        new Date(t2.getTime() + MINUTE),
+        QuotaSource.RunStream,
+      ),
+    )
+      .toBe(false)
+    const [pool] = await recorded(sql, t2)
+    expect(pool.history.map((s) => [s.percent, s.refill, s.firstAt, s.lastAt])).toEqual([
+      [72, false, t0.toISOString(), t0.toISOString()],
+      [8, true, t1.toISOString(), t2.toISOString()],
+    ])
+    // 7-day purge removes both rows with quarter_ends atomically.
+    const purged = await purgeQuotaHistory(sql, new Date(t2.getTime() + QUOTA_HISTORY_MS + MINUTE))
+    expect(purged).toBe(2)
   }))
