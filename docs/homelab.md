@@ -43,10 +43,13 @@ To change a setting:
 
 The change goes live with the next Issuemill deploy.
 
-To go back to a local file, hold updates with the
-[`update-held` file](deploy-updates.md#roll-back) and remove the two `ENGINE_ENV_*` lines from the
-plain `infra/envs/.env.prod`. The update then no longer refreshes its clone's copy of that file, so
-put yours there before releasing the hold.
+To go back to a local file:
+
+1. Hold updates with the [`update-held` file](deploy-updates.md#roll-back).
+2. Remove the two `ENGINE_ENV_*` lines from `infra/envs/.env` of the installation
+   (`~/apps/issuemill`), because the update reads them there.
+3. Put your own file, also without those lines, at `infra/envs/.env.prod` in the update's clone
+   (`~/.local/share/issuemill/checkout`), then release the hold.
 
 ## How a person reaches it
 
@@ -119,7 +122,9 @@ cd /home/spy4x/apps/issuemill && deno task proxy:start
 
 ## Deploy again
 
-From a checkout of `main`, with the age key in place:
+From a checkout of `main`, with the age key in place, copy the private repository's current file to
+`infra/envs/.env.prod.age` first ([The env file](#the-env-file)). Without it `env:decrypt` writes
+nothing and the deploy sends whatever old `.env.prod` is there.
 
 ```sh
 deno task env:decrypt
