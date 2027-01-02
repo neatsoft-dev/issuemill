@@ -266,7 +266,7 @@ describe(`DayScreen`, () => {
     )
   })
 
-  it(`renders empty state with PrevNext preserved, shows error above it, and collapses top row when no providers`, async () => {
+  it(`renders empty state with PrevNext preserved, shows error above it, and omits providers card when none exist`, async () => {
     const day = makeDay({ empty: true, projects: [], providers: [] })
     await draw(<DayScreen {...dayProps({ day, error: `down` })} />)
     expect(one(`day-error`)).not.toBeNull()
@@ -275,8 +275,8 @@ describe(`DayScreen`, () => {
 
     const noProviders = makeDay({ providers: [] })
     await draw(<DayScreen {...dayProps({ day: noProviders })} />)
-    expect(one(`day-top-row`)?.className).not.toContain(`lg:grid-cols-2`)
-    expect(one(`day-run-row`)?.className).toContain(`items-start`)
+    expect(one(`day-top-row`)).not.toBeNull()
+    expect(one(`day-providers`)).toBeNull()
   })
 
   it(`renders active group scope, dir="ltr" on English blocks, and isolates interpolated labels`, async () => {
