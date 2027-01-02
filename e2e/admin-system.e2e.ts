@@ -23,7 +23,11 @@ const OPERATOR = 2
  */
 async function newestMigration(): Promise<string> {
   const dir = `libs/server/db/migrations`
-  const names = (await readdir(dir)).filter((name) => name.endsWith(`.sql`)).sort()
+  const era = (name: string) =>
+    /^t_\d{4}_\d{2}_\d{2}_\d{6}_/.test(name) ? 1 : /^\d{4}_\d{2}_\d{2}_\d{6}_/.test(name) ? 2 : 0
+  const names = (await readdir(dir)).filter((name) => name.endsWith(`.sql`)).sort(
+    (a, b) => era(a) - era(b) || (a < b ? -1 : a > b ? 1 : 0),
+  )
   const newest = names.at(-1)
   if (!newest) throw new Error(`no migration found in ${dir}`)
   return newest.replace(/(\.no_transaction)?\.sql$/, ``)
