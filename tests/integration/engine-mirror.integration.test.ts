@@ -2,14 +2,20 @@ import { TEST_INSTALL } from "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import type postgres from "postgres"
 import type { DatabaseSync } from "node:sqlite"
-import { MIRROR_LOCK, mirrorEngine, type TableReport } from "@server/engine-mirror/mirror.ts"
+import {
+  compareTables,
+  compareViews,
+  ENGINE_VIEWS,
+  MIRROR_LOCK,
+  mirrorEngine,
+  OLD_ENGINE_TABLES,
+  type TableReport,
+} from "@server/engine-mirror/+lib.ts"
 import {
   ENGINE_CHANGE_CHANNEL,
   listenForEngineChanges,
 } from "@server/engine-events/change-notify.ts"
 import { IMPORTED_TABLES, TRANSCRIPT_TABLES } from "@server/engine-import/+lib.ts"
-import { OLD_ENGINE_TABLES } from "@server/engine-mirror/tables.ts"
-import { compareTables, compareViews, ENGINE_VIEWS } from "@server/engine-mirror/compare.ts"
 import {
   createOldEngine,
   insertRow,

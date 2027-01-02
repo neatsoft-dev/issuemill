@@ -1,6 +1,6 @@
 {
   "tasks": {
-    "check": "deno check tables.ts read-snapshot.ts write-table.ts mirror.ts compare.ts",
+    "check": "deno check *.ts testing/*.ts",
     "test": "deno test read-snapshot.test.ts compare.test.ts tables.test.ts"
   }
 }
