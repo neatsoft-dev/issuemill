@@ -222,7 +222,7 @@ Deno.test(`the checks migration gives the owner's live projects their CI's check
       `t_2027_01_01_023341_queue_projects_restart_main.sql`,
       `t_2027_01_02_000001_queue_projects_approval_checks.sql`,
       `t_2027_01_02_091500_queue_projects_trunk_check.sql`,
-      `t_2027_01_02_093000_file_reservations.sql`,
+      `2027_01_02_103900_file_reservations.sql`,
     ])
 
     const rule = (required: string[], withoutCi = false) => ({ required, withoutCi, merging: true })
