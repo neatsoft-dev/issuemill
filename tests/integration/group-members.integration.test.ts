@@ -6,7 +6,7 @@ import { revision, team, withSchema } from "./group-team.ts"
 import { expectVersion7Ids } from "./ids.ts"
 
 /**
- * The members of a group against a real Postgres built from schema.sql: the list, role changes,
+ * The members of a group against a real Postgres built from the migrations: the list, role changes,
  * removal and leaving, who may do each, and what each leaves behind (audit rows, the raised
  * revision, the access-lost notification). Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME"
  * (`test:integration:throwaway`); it fails when they are missing.

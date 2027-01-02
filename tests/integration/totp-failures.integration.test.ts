@@ -10,7 +10,7 @@ interface IdRow extends postgres.Row {
   id: number
 }
 
-/** Runs `body` on a fresh database built from schema.sql, with a helper that opens more clients. */
+/** Runs `body` on a fresh database built from the migrations, with a helper that opens more clients. */
 async function withSchema(
   body: (open: () => postgres.Sql, sql: postgres.Sql) => Promise<void>,
 ): Promise<void> {
@@ -30,7 +30,7 @@ async function withSchema(
     return client
   }
   try {
-    await createTestDatabase(admin, schema, "schema.sql")
+    await createTestDatabase(admin, schema)
     const first = open()
     await body(open, first)
   } finally {

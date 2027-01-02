@@ -28,7 +28,7 @@ import { AppDbBase } from "../../apps/api/services/db-base.ts"
 import { insertUser, team, withSchema } from "./group-team.ts"
 
 /**
- * Image processing (#464, docs/files.md) against a real Postgres built from schema.sql, with the
+ * Image processing (#464, docs/files.md) against a real Postgres built from the migrations, with the
  * store, the folder on disk and `vips` faked: what the job keeps, what it deletes, and how a
  * profile picture is served before and after. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME"
  * and, for profile reads, "KV_HOSTNAME", "KV_PORT" and "KV_PASSWORD" (`test:integration:throwaway`).

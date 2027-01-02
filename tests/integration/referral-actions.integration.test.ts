@@ -35,7 +35,7 @@ import {
 
 /**
  * An operator refusing a pending referral and revoking a rewarded one, and what the worker does with
- * it afterwards. Against a real Postgres built from schema.sql.
+ * it afterwards. Against a real Postgres built from the migrations.
  *
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (`test:integration:throwaway`). It fails when
  * they are missing rather than skipping.

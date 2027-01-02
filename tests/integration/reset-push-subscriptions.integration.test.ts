@@ -17,7 +17,7 @@ import { generateVapidKeyPair } from "@spy4x/integrations/push"
 
 /**
  * A password reset removes every push subscription of the account, against a real Postgres
- * built from schema.sql. The case it closes: somebody signs up first with the owner's address and
+ * built from the migrations. The case it closes: somebody signs up first with the owner's address and
  * switches notifications on in their own browser; after the owner takes the account back with a
  * reset link, that browser must not get the account's notifications any more. Needs "DB_HOST",
  * "DB_USER", "DB_PASS" and "DB_NAME" (`test:integration:throwaway`); it fails when they are

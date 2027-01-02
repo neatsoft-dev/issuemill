@@ -57,7 +57,7 @@ const JOB = {
   aggregateId: JOB_AGGREGATE_ID,
 }
 
-/** Runs `body` on a fresh database built from schema.sql. */
+/** Runs `body` on a fresh database built from the migrations. */
 async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<void> {
   const connection = buildPostgresOptions(requireDbConnection())
   const admin = postgres({ ...connection, max: 1 })
@@ -70,7 +70,7 @@ async function withSchema(body: (sql: postgres.Sql) => Promise<void>): Promise<v
     onnotice: () => {},
   })
   try {
-    await createTestDatabase(admin, schema, "schema.sql")
+    await createTestDatabase(admin, schema)
     await body(sql)
   } finally {
     await sql.end({ timeout: 5 })
