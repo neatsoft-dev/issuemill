@@ -68,8 +68,44 @@ export const REVIEW_DEADLINE_SEC = 1_800
 export const REVIEW_BUDGET_MICROS = 2_000_000
 export const REVIEW_MAX_TURNS = 60
 
-/** How long one product's `deno task signals` may take. */
+/** How long one product's signals task may take. */
 export const SIGNALS_TIMEOUT_MS = 5 * 60_000
+
+/** The runtime that runs a checkout's signals script. */
+export type SignalsRunner = `bun` | `deno`
+
+/** Whether `packageJsonText` defines a non-empty string `scripts.signals`. */
+export function hasSignalsScript(packageJsonText: string | null): boolean {
+  if (packageJsonText === null) return false
+  try {
+    const parsed: unknown = JSON.parse(packageJsonText)
+    if (typeof parsed !== `object` || parsed === null || Array.isArray(parsed)) return false
+    const scripts = (parsed as Record<string, unknown>).scripts
+    if (typeof scripts !== `object` || scripts === null || Array.isArray(scripts)) return false
+    const signals = (scripts as Record<string, unknown>).signals
+    return typeof signals === `string` && signals.trim().length > 0
+  } catch {
+    return false
+  }
+}
+
+/** Chooses `bun` when `${cwd}/package.json` defines `scripts.signals`, else `deno`. */
+export async function signalsRunner(
+  cwd: string,
+  readText: (path: string) => Promise<string | null>,
+): Promise<SignalsRunner> {
+  return hasSignalsScript(await readText(`${cwd}/package.json`)) ? `bun` : `deno`
+}
+
+/** The command string for `runner`'s signals script. */
+export const signalsCommand = (runner: SignalsRunner): string =>
+  runner === `bun` ? `bun run signals` : `deno task signals`
+
+/** The argv that runs `runner`'s signals script writing to `out`. */
+export const signalsArgv = (runner: SignalsRunner, out: string): string[] =>
+  runner === `bun`
+    ? [`bun`, `run`, `signals`, `--days`, `1`, `--out`, out]
+    : [`deno`, `task`, `signals`, `--days`, `1`, `--out`, out]
 
 /**
  * All review runs of one engine day together may cost this much; a running one counts at its
@@ -197,8 +233,8 @@ export interface ReviewDeps {
   siteHost(cwd: string): Promise<string | null>
   /** Whether a path exists. */
   exists(path: string): Promise<boolean>
-  /** Runs `deno task signals --days 1 --out <out>` in `cwd`, with a cleared environment. */
-  signals(cwd: string, out: string): Promise<CommandAnswer>
+  /** Runs `bun run signals` or `deno task signals --days 1 --out <out>` in `cwd`, with a cleared environment. */
+  signals(cwd: string, out: string, runner?: SignalsRunner): Promise<CommandAnswer>
   /** Best-effort: ensures `labels` exist in `repo` before a review run starts. */
   ensureLabels?(repo: string, labels: readonly string[]): Promise<void>
   /** Starts one run through the lifecycle. */
@@ -338,6 +374,8 @@ export interface RunnerNotes {
   dry: boolean
   /** The host of the product's own site, the only one the run may fetch from, or null. */
   host: string | null
+  /** The signals command that already ran (defaults to `deno task signals`). */
+  signals?: string
 }
 
 /** The two-line header is public even when GitHub hides it in rendered Markdown. */
@@ -366,7 +404,7 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
     `- These notes win over the brief above whenever the two differ.`,
     `- Project \`${notes.project}\`, ${notes.date}.`,
     `- Today's bundle is written already: \`${notes.out}/signals.md\` and ` +
-    `\`${notes.out}/signals.json\`. Do not run \`deno task signals\` again.`,
+    `\`${notes.out}/signals.json\`. Do not run \`${notes.signals ?? `deno task signals`}\` again.`,
     ...readNotes([notes.repo]),
     `- File and comment only in \`${notes.repo}\`, one command alone: ` +
     `\`gh issue create --repo ${notes.repo} --title '…' --body '…' --label <label>\` or ` +
@@ -506,13 +544,19 @@ async function prepare(
   }
   const date = day(deps.now())
   const out = signalsOut(date)
-  const signals = await deps.signals(cwd, out)
+  const runner = await signalsRunner(cwd, deps.readText)
+  const command = signalsCommand(runner)
+  const signals = await deps.signals(cwd, out, runner)
   if (signals.code !== 0) {
-    return { refused: `deno task signals exited ${signals.code}: ${tail(signals.text)}` }
+    return { refused: `${command} exited ${signals.code}: ${tail(signals.text)}` }
   }
   const push = pushCommand()
   const repo = ownerRepo(project)
-  return { cwd, host, brief: reviewBrief(brief, { project, repo, date, out, push, dry, host }) }
+  return {
+    cwd,
+    host,
+    brief: reviewBrief(brief, { project, repo, date, out, push, dry, host, signals: command }),
+  }
 }
 
 /** The notice a review job sends: its title, and the word its own output lines start with. */

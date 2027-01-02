@@ -418,8 +418,8 @@ While the released repository's own project is stopped, every release of the rep
 
 With the daily review on, every morning one read-only run reads the product's signals and files at
 most three improvement issues. [engine-review.md](engine-review.md) describes the job. The project
-must have Seed's self-improving feature (the brief `infra/agents/self-improve.md` and the task
-`deno task signals`); the job refuses a project without it. From a shell on the host, turn it on
+must have Seed's self-improving feature (the brief `infra/agents/self-improve.md` and either
+`package.json` `scripts.signals` or `deno task signals`); the job refuses a project without it. From a shell on the host, turn it on
 with
 `deno task engine:settings set review on --project seed`
 ([settings](homelab-engine-jobs.md#read-and-change-the-settings)).

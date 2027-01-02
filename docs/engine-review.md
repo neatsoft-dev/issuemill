@@ -53,7 +53,8 @@ a job caught up late (the timer starts a missed job once the machine is back).
    `infra/agents/self-improve.md`. A project that has not taken Seed's feature yet is refused.
    So is one whose `SIGNALS_SITE_HOST` is set and is not one host name; the line does not repeat
    the value.
-5. Runs the checkout's `deno task signals --days 1 --out .signals/<date>` with a cleared environment
+5. Runs the checkout's `bun run signals --days 1 --out .signals/<date>` (when `package.json` defines
+   `scripts.signals`) or `deno task signals --days 1 --out .signals/<date>` with a cleared environment
    (`HOME` and `PATH` only), so the product's task reads its settings from its own
    `infra/envs/.env.signals` and no secret of the engine's reaches it. It may take 5 minutes.
 6. After any deploy wait, checks that the review is still on and checks stops 3 to 5 again.
@@ -157,7 +158,7 @@ deno task engine:review --check-briefs
 Without arguments it is the daily job. `--check-briefs` is a read-only preflight to run after
 enabling daily review or changing checkouts, before the next 07:00 run. It visits every enabled
 project and verifies checkout and `infra/agents/self-improve.md` availability only: it does not
-check `deno task signals`, `infra/envs/.env.signals`/`SIGNALS_SITE_HOST`, stops, or account
+check `bun run signals` / `deno task signals`, `infra/envs/.env.signals`/`SIGNALS_SITE_HOST`, stops, or account
 sign-in. It runs no signals task or agent, sends no notice, writes nothing, and never prints file
 contents, absolute paths, or raw errors. A missing checkout and a missing brief each print a
 distinct message with the next step, and an invalid project name fails before any filesystem access.

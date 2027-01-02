@@ -2,7 +2,7 @@ import "../../libs/server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { parse } from "@std/jsonc"
 import { type DryRunDeps, dryRunEnv, PERMISSIONS, reviewEnv, siteHost } from "./engine-review.ts"
-import { pushCommand } from "../../libs/server/engine-review/+lib.ts"
+import { pushCommand, signalsArgv } from "../../libs/server/engine-review/+lib.ts"
 import type { RunAccount } from "../../libs/server/engine-settings/+lib.ts"
 import type { SignInReading } from "../../libs/server/engine-runs/+lib.ts"
 import { Provider } from "../../libs/domain/engine/provider.ts"
@@ -11,7 +11,7 @@ import { Provider } from "../../libs/domain/engine/provider.ts"
 const NET_HOSTS =
   `$(deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E=ENGINE_NTFY_URL,ENGINE_WOODPECKER_URL,ENGINE_ACCOUNTS_FILE -R ./infra/scripts/engine-net-hosts.ts)`
 
-Deno.test(`the engine:review task reaches only the database and the hosts engine-net-hosts.ts names, writes only the runs folder and runs only systemctl, systemd-run, deno, the two Claude launchers and gitleaks`, async () => {
+Deno.test(`the engine:review task reaches only the database and the hosts engine-net-hosts.ts names, writes only the runs folder and runs only systemctl, systemd-run, deno, bun, gh, the two Claude launchers and gitleaks`, async () => {
   const config = parse(await Deno.readTextFile(`deno.jsonc`)) as {
     tasks: Record<string, { command: string }>
   }
@@ -26,7 +26,7 @@ Deno.test(`the engine:review task reaches only the database and the hosts engine
     `-N=$DB_HOST:$DB_PORT<net-hosts>`,
     `-R`,
     `-W=$HOME/.local/state/issuemill/runs`,
-    `--allow-run=systemctl,systemd-run,deno,gh,claude,claude-as,gitleaks`,
+    `--allow-run=systemctl,systemd-run,deno,bun,gh,claude,claude-as,gitleaks`,
   ])
 })
 
@@ -227,4 +227,25 @@ Deno.test(`a group's dry run signs in as the Claude account a read would start o
   expect(await dryRunEnv(empty.deps, CWD)).toEqual({
     refused: `the dry run cannot sign in: ${reason}`,
   })
+})
+
+Deno.test(`signalsArgv builds exact argv for bun and deno runners`, () => {
+  expect(signalsArgv(`bun`, `.signals/2027-01-02`)).toEqual([
+    `bun`,
+    `run`,
+    `signals`,
+    `--days`,
+    `1`,
+    `--out`,
+    `.signals/2027-01-02`,
+  ])
+  expect(signalsArgv(`deno`, `.signals/2027-01-02`)).toEqual([
+    `deno`,
+    `task`,
+    `signals`,
+    `--days`,
+    `1`,
+    `--out`,
+    `.signals/2027-01-02`,
+  ])
 })

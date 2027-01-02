@@ -101,6 +101,15 @@ const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
 const DENO_FAILURES = /(?:^|[\s\]])FAILURES$/
 const PLAYWRIGHT_FAILED = /(?:^|[\s\]])\d+ failed$/
 const PLAYWRIGHT_COUNT = /(?:^|[\s\]])(\d+) failed$/
+const BUN_FILE_HEADER = /^(?:\.\/)?(\S+\.(?:[cm]?[jt]sx?)):$/
+const BUN_FAIL_LINE = /(?:^|[\s\]])\(fail\) /
+const BUN_PASS_LINE = /^(?:\(pass\)|\(skip\)|\(todo\)) /
+const BUN_DURATION = / \[\d+(?:\.\d+)?(?:ns|µs|us|ms|s)\]$/
+const BUN_TIMEOUT_LINE = /^\s+\^ this test timed out/
+const BUN_SUMMARY_FAILED = /(?:^|[\s\]])[1-9]\d{0,5} fail$/
+const BUN_FAIL_COUNT = /^([1-9]\d{0,5}) fail$/
+const BUN_SUMMARY_CLEAR = /^(?:\d{1,6} (?:pass|fail)|Ran \d{1,6} tests? across \d{1,6} files?\.)/
+const BUN_UNHANDLED = /(?:^|[\s\]])# Unhandled error between tests$/
 const LIGHTHOUSE_PERFORMANCE = /categories[.:]performance failure for minScore/
 const LIGHTHOUSE_ASSERTION = / failure for (?:minScore|maxNumericValue|maxLength)\b/
 const DENO_ERRORS = /(?:^|[\s\]])ERRORS$/
@@ -189,9 +198,9 @@ const FAULTS: [CiFault, RegExp][] = [
   [`lighthouse`, LIGHTHOUSE_PERFORMANCE],
 ]
 
-/** The test runner's own line (`infra/scripts/test.ts`) when it stops `deno` at its time limit. */
+/** The test runner's own line (`infra/scripts/test.ts`) when it stops `deno` or `bun` at its time limit. */
 const RUNNER_TIMEOUT =
-  /(?:^|[\s\]])(?:Timed out after \d{1,6}s: deno |Stopped: .+: hit the \d{1,4} min deadline$)/
+  /(?:^|[\s\]])(?:Timed out after \d{1,6}s: (?:deno|bun) |Stopped: .+: hit the \d{1,4} min deadline$)/
 /** A test runner summary line that reports one or more failed tests. */
 const RUNNER_SUMMARY_FAILED = /\btest: FAILED \|.*\| [1-9]\d* failed\b/
 /**
@@ -220,6 +229,7 @@ export const DETERMINISTIC = /secrets|gitleaks|lint|fmt|format|type/i
 /** Whether a line proves a failure a rerun would repeat. */
 function isRealFailure(line: string): boolean {
   return DENO_FAILURES.test(line) || PLAYWRIGHT_FAILED.test(line) ||
+    BUN_FAIL_LINE.test(line) || BUN_SUMMARY_FAILED.test(line) || BUN_UNHANDLED.test(line) ||
     REAL_FAILURE_TEXT.test(line) ||
     (CONNECTION_REFUSED.test(line) && !LOCAL_REGISTRY_REFUSED.test(line)) ||
     (LIGHTHOUSE_ASSERTION.test(line) && !LIGHTHOUSE_PERFORMANCE.test(line))
@@ -264,16 +274,28 @@ function playwrightTitle(line: string): string | null {
   return location ? test.slice(location.index + location[0].length) : test
 }
 
+/** The test name on a Bun `(fail) <name> [<dur>]` line, preserving `>` and `=>`. */
+function bunTestName(line: string): string | null {
+  const text = line.replace(LINE_PREFIX, ``)
+  if (!text.startsWith(`(fail) `)) return null
+  const name = text.slice(`(fail) `.length).replace(BUN_DURATION, ``).trim()
+  return name ? name.slice(0, MAX_TEST_NAME) : null
+}
+
 /**
- * The test names in Deno's `FAILURES` block and under Playwright's `N failed` summary, or in `only`
- * one of them, each once.
+ * The test names in Deno's `FAILURES` block, under Playwright's `N failed` summary, and on Bun's
+ * `(fail)` lines, or in `only` one of them, each once.
  */
-function failingNames(lines: readonly string[], only?: `deno` | `playwright`): string[] {
+function failingNames(lines: readonly string[], only?: `deno` | `playwright` | `bun`): string[] {
   const names = new Set<string>()
   let block: `deno` | `playwright` | null = null
   for (const line of lines) {
     const text = line.replace(LINE_PREFIX, ``)
-    if (DENO_FAILURES.test(line)) block = `deno`
+    const bunName = bunTestName(line)
+    if (bunName !== null) {
+      block = null
+      if (!only || only === `bun`) names.add(bunName)
+    } else if (DENO_FAILURES.test(line)) block = `deno`
     else if (PLAYWRIGHT_FAILED.test(line)) block = `playwright`
     else if (block && text) {
       const name = block === `deno`
@@ -509,13 +531,59 @@ const repoFile = (file: string) =>
 
 const sum = (counts: readonly string[]) => counts.reduce((total, count) => total + Number(count), 0)
 
+/** One failed Bun test: its name, the file header above it (or `null`), and its lines. */
+interface BunSection {
+  name: string
+  file: string | null
+  body: string[]
+}
+
+/** Each Bun `(fail)` line paired with the file header above it and its surrounding failure lines. */
+function bunSections(lines: readonly string[]): BunSection[] {
+  const sections: BunSection[] = []
+  let currentFile: string | null = null
+  let pendingBody: string[] = []
+  for (const line of lines) {
+    const text = line.replace(LINE_PREFIX, ``)
+    if (BUN_SUMMARY_CLEAR.test(text)) {
+      currentFile = null
+      pendingBody = []
+      continue
+    }
+    const header = BUN_FILE_HEADER.exec(text)?.[1]
+    if (header) {
+      currentFile = header.slice(0, MAX_FILE)
+      pendingBody = []
+      continue
+    }
+    if (BUN_PASS_LINE.test(text)) {
+      pendingBody = []
+      continue
+    }
+    const name = bunTestName(line)
+    if (name !== null) {
+      sections.push({ name, file: currentFile, body: [...pendingBody, line] })
+      pendingBody = []
+      continue
+    }
+    if (BUN_TIMEOUT_LINE.test(line)) {
+      sections.at(-1)?.body.push(line)
+      continue
+    }
+    if (currentFile !== null) pendingBody.push(line)
+  }
+  return sections
+}
+
 /**
  * Every failing check of a log that accounts for each of its failures, or `null`:
  * preact-components' harness `FAIL` lines, which name no file; Deno's `ERRORS` sections, one for
  * each test its `FAILURES` block names and as many as its summaries' failures add up to (a file
- * that failed to load has none); and for each test (spec file and title) Playwright's `N failed`
- * summaries name, its section in the list of failures, as many as those counts add up to. `null`
- * also when the log shows no failing check, or a real failure ({@link isRealFailure}) besides those summaries.
+ * that failed to load has none); Bun's `(fail)` sections, as many as its non-zero `N fail`
+ * summaries add up to (with no `# Unhandled error between tests`); and for each test (spec file
+ * and title) Playwright's `N failed` summaries name, its section in the list of failures, as many
+ * as those counts add up to. `null` also when the log shows no failing check, or a real failure
+ * ({@link isRealFailure}) besides those summaries.
  */
 function failedChecks(lines: readonly string[]): FailedCheck[] | null {
   const texts = lines.map((line) => line.replace(LINE_PREFIX, ``))
@@ -530,6 +598,12 @@ function failedChecks(lines: readonly string[]): FailedCheck[] | null {
   if (deno.length > 0 || denoCounts.length > 0) {
     if (sum(denoCounts) !== deno.length) return null
     for (const { file, body } of deno) checks.push({ file: repoFile(file), body })
+  }
+  const bun = bunSections(lines)
+  const bunCounts = texts.flatMap((text) => BUN_FAIL_COUNT.exec(text)?.[1] ?? [])
+  if (bun.length > 0 || bunCounts.length > 0) {
+    if (bunCounts.length === 0 || sum(bunCounts) !== bun.length) return null
+    for (const { file, body } of bun) checks.push({ file: file ? repoFile(file) : null, body })
   }
   const failed = playwrightFailed(lines)
   const counts = lines.flatMap((line) => PLAYWRIGHT_COUNT.exec(line)?.[1] ?? [])
@@ -548,6 +622,7 @@ function failedChecks(lines: readonly string[]): FailedCheck[] | null {
   }
   const real = lines.some((line) =>
     isRealFailure(line) && !DENO_FAILURES.test(line) && !PLAYWRIGHT_FAILED.test(line) &&
+    !(bun.length > 0 && (BUN_FAIL_LINE.test(line) || BUN_SUMMARY_FAILED.test(line))) &&
     !(deno.length > 0 && line.replace(LINE_PREFIX, ``) === `error: Test failed`)
   )
   return checks.length === 0 || real ? null : checks

@@ -836,3 +836,100 @@ Deno.test(`a live review ensures origin-review before start, ignores its failure
   expect(calls.starts[0].brief).toContain(`--label origin-review`)
   expect(calls.starts[0].brief).toContain(`if GitHub refuses that label, file without it`)
 })
+
+Deno.test(`a project with package.json signals runs bun run signals and names it in the brief`, async () => {
+  const runners: (string | undefined)[] = []
+  const { deps: d, calls } = deps({ reviews: [`ledger`] })
+  const origRead = d.readText
+  d.readText = (path) =>
+    path === `${cwdOf(`ledger`)}/package.json`
+      ? Promise.resolve(JSON.stringify({ scripts: { signals: `bun run scripts/signals.ts` } }))
+      : origRead(path)
+  d.signals = (cwd, out, runner) => {
+    runners.push(runner)
+    calls.signals.push({ cwd, out })
+    return Promise.resolve({ code: 0, text: `written` })
+  }
+  const outcome = await main([], d)
+  expect(outcome.code).toBe(0)
+  expect(runners).toEqual([`bun`])
+  expect(calls.starts[0].brief).toContain(`Do not run \`bun run signals\` again.`)
+})
+
+Deno.test(`a project without package.json runs deno task signals and names it in the brief`, async () => {
+  const runners: (string | undefined)[] = []
+  const { deps: d, calls } = deps({ reviews: [`ledger`] })
+  d.signals = (cwd, out, runner) => {
+    runners.push(runner)
+    calls.signals.push({ cwd, out })
+    return Promise.resolve({ code: 0, text: `written` })
+  }
+  const outcome = await main([], d)
+  expect(outcome.code).toBe(0)
+  expect(runners).toEqual([`deno`])
+  expect(calls.starts[0].brief).toContain(`Do not run \`deno task signals\` again.`)
+})
+
+Deno.test(`a project with both package.json signals and deno.jsonc prefers bun run signals`, async () => {
+  const runners: (string | undefined)[] = []
+  const { deps: d, calls } = deps({ reviews: [`ledger`] })
+  const origRead = d.readText
+  d.readText = (path) => {
+    if (path === `${cwdOf(`ledger`)}/package.json`) {
+      return Promise.resolve(JSON.stringify({ scripts: { signals: `bun scripts/signals.ts` } }))
+    }
+    if (path === `${cwdOf(`ledger`)}/deno.jsonc`) {
+      return Promise.resolve(`{ "tasks": { "signals": "deno run signals.ts" } }`)
+    }
+    return origRead(path)
+  }
+  d.signals = (cwd, out, runner) => {
+    runners.push(runner)
+    calls.signals.push({ cwd, out })
+    return Promise.resolve({ code: 0, text: `written` })
+  }
+  const outcome = await main([], d)
+  expect(outcome.code).toBe(0)
+  expect(runners).toEqual([`bun`])
+})
+
+Deno.test(`package.json without a usable signals script falls back to deno task signals`, async () => {
+  for (
+    const pkg of [
+      JSON.stringify({ scripts: {} }),
+      JSON.stringify({ scripts: { signals: `   ` } }),
+      JSON.stringify({ scripts: { signals: 42 } }),
+      `not json{`,
+      `null`,
+      `[]`,
+    ]
+  ) {
+    const runners: (string | undefined)[] = []
+    const { deps: d, calls } = deps({ reviews: [`ledger`] })
+    const origRead = d.readText
+    d.readText = (path) =>
+      path === `${cwdOf(`ledger`)}/package.json` ? Promise.resolve(pkg) : origRead(path)
+    d.signals = (cwd, out, runner) => {
+      runners.push(runner)
+      calls.signals.push({ cwd, out })
+      return Promise.resolve({ code: 0, text: `written` })
+    }
+    const outcome = await main([], d)
+    expect(outcome.code).toBe(0)
+    expect(runners).toEqual([`deno`])
+  }
+})
+
+Deno.test(`a failing bun run signals refuses naming bun run signals and its exit code`, async () => {
+  const { deps: d, calls } = deps({ reviews: [`ledger`] })
+  const origRead = d.readText
+  d.readText = (path) =>
+    path === `${cwdOf(`ledger`)}/package.json`
+      ? Promise.resolve(JSON.stringify({ scripts: { signals: `bun scripts/signals.ts` } }))
+      : origRead(path)
+  d.signals = () => Promise.resolve({ code: 2, text: `boom` })
+  const outcome = await main([], d)
+  expect(outcome.code).toBe(1)
+  expect(outcome.text).toContain(`bun run signals exited 2: boom`)
+  expect(calls.starts).toEqual([])
+})
