@@ -760,6 +760,10 @@ export const RUN_ALL = [
   `infra/bin`,
   `infra/scripts/account-shim.sh`,
   `infra/scripts/engine-db-env.sh`,
+  `infra/scripts/db-schema.ts`,
+  `infra/scripts/db-migrate.ts`,
+  `infra/scripts/migration-run.ts`,
+  `infra/scripts/rollback-newsletter.sh`,
   `tests/engine-systemd/checkout.sh`,
 ]
 
@@ -1450,6 +1454,11 @@ async function preview(paths: string[]): Promise<number> {
 }
 
 if (import.meta.main) {
+  if (Deno.args[0] === `--runs-all`) {
+    const raw = await new Response(Deno.stdin.readable).text()
+    console.log(raw.split(`\0`).some((path) => path.length > 0 && runsAll(path)) ? `true` : `false`)
+    Deno.exit(0)
+  }
   if (Deno.args[0] === `--affected`) Deno.exit(await preview(Deno.args.slice(1)))
   const verbose = Deno.args.includes(`--verbose`) || Deno.env.get(`CI`) === `true`
   const { flags: given, paths } = splitArgs(Deno.args)
