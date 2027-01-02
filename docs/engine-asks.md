@@ -227,7 +227,9 @@ label is stored, and the answer returned has the shown one. `note` is trimmed an
 characters. Each
 row in Now's data carries `answer`: `null`, or its live answer as `engine.answer` returns it. An
 answered
-row stays listed, but the rail's count, Now's first line and the "Needs you" counts count only the
+row stays listed until its answer is used (`commented_at` or `applied_at` is set, or `applied_at`
+alone for a blocked item or a run's own ask still holding one; an `outside` row stays listed).
+The rail's count, Now's first line and the "Needs you" counts count only the
 unanswered ones (the rail's count and the first line also add each group held by its daily limit).
 Now reads only the live answers of the rows it lists, never one of a closed ask or
 an earlier block. A decision's row also carries its `options` (`label` and `detail` each, nothing
@@ -245,8 +247,8 @@ Both take the same-origin check every signed-in write takes. Each refusal writes
 | 400    | `ANSWER_INVALID`        | The body is no answer: no address, another key, a note over 2,000 characters, an option on a blocked item. |
 | 400    | `ANSWER_EMPTY`          | A decision with neither an option nor a note.                            |
 | 400    | `ANSWER_OPTION_INVALID` | An index past the decision's or question's options, an option on any other ask, an `optionLabel` without an option, or an option whose label changed since the page loaded. The SPA reads Now again then, so the new options show. |
-| 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. Also a row of a project of a group the writer is not in ([Groups](engine-projects.md#groups)), answered or not. |
-| 409    | `ASK_ANSWERED`          | The row has an answer that is not undone. Two answers at once: one wins. |
+| 409    | `ASK_NOT_WAITING`       | Now does not list the row: the ask is closed, the row's answer was settled (posted or applied) and dropped from Now, the decision's item is no longer blocked on its run, or the item is not blocked since that moment. Also a row of a project of a group the writer is not in ([Groups](engine-projects.md#groups)), answered or not. |
+| 409    | `ASK_ANSWERED`          | The row is still listed and has an unsettled answer that is not undone. Two answers at once: one wins. |
 | 404    | `ANSWER_NOT_FOUND`      | Undo of an id no answer has, or of an answer on a project of a group the writer is not in, undone or not. |
 | 409    | `ANSWER_UNDONE`         | Undo of an answer undone already, of one the tick has posted or filed on GitHub, or of one the tick has applied: a Mark done that moved its item or closed its action, or an answer whose own ask is closed. |
 

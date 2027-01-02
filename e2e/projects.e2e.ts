@@ -174,8 +174,15 @@ test.describe("Projects", () => {
       await gotoApp(page, `/projects`, mine)
       await expect(page.locator("[data-e2e=page-title]")).toHaveText("Projects")
       await expect(mine).toHaveCount(1)
-      // The account, then the group the project joined with it.
-      await expect(mine.locator("td").nth(1)).toHaveText(new RegExp(`^${account} · \\S`))
+      // The group the project joined, without its account name.
+      const groupCell = mine.locator("td").nth(1)
+      await expect(groupCell).toHaveText(/\S/)
+      await expect(groupCell).not.toContainText(account)
+      await expect(groupCell).not.toContainText(" · ")
+      await expect(groupCell.locator("[data-e2e=projects-row-group]")).toHaveAttribute(
+        "translate",
+        "no",
+      )
       await expect(mine.locator("td").nth(2)).toHaveText("0 running")
       await expect(mine.getByRole("spinbutton")).toHaveText("Unlimited")
 
@@ -224,15 +231,29 @@ test.describe("Projects", () => {
         queued: 1234,
         needsYou: 987,
         spend7Micros: 123_456_780_000,
+        live: false,
+        group: null,
+      }
+      const longGroup = {
+        id: "01a1cc62-8ac8-75b4-ba95-0229c4530d01",
+        name: "GroupWithAVeryLongUnbrokenNameToVerifyPhoneWrappingWithoutOverflowing12345",
       }
       await page.route(
         (url) => url.pathname === `/api/engine/projects`,
         (route) =>
-          route.fulfill({ json: { projects: [worst, { ...worst, name: "b", leadLimit: 10 }] } }),
+          route.fulfill({
+            json: { projects: [worst, { ...worst, name: "b", leadLimit: 10, group: longGroup }] },
+          }),
       )
       await page.setViewportSize({ width: 390, height: 2400 })
       await gotoApp(page, `/projects`, mine)
       await expect(mine.locator("[data-e2e=projects-row-meta]")).toContainText("1,234 queued")
+      await expect(mine.locator("[data-e2e=projects-row-meta]")).toContainText(
+        "No active group. New runs can’t start.",
+      )
+      await expect(
+        mine.locator("[data-e2e=projects-row-meta] [data-e2e=projects-row-group]"),
+      ).not.toHaveAttribute("translate", "no")
       for (const meta of await page.locator("[data-e2e=projects-row-meta]").all()) {
         expect(await meta.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
       }

@@ -118,7 +118,7 @@ again on every pass until it ends.
 
 ## PR stats
 
-While GitHub's REST requests [run low](queue-dispatch.md#when-githubs-requests-run-out), a pass
+While GitHub's requests or points [run low](queue-dispatch.md#when-githubs-requests-run-out), a pass
 skips this step and the main CI one, and asks GitHub nothing.
 
 After the transcripts, the pass reads the state, merge time, size, title and merge commit of

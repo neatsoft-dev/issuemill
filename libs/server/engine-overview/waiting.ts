@@ -77,6 +77,8 @@ export interface AnswerRecord {
   option: string | null
   note: string | null
   at: Date
+  commentedAt?: Date | null
+  appliedAt?: Date | null
 }
 
 /** The key a row and its answer share: the ask's id, or a blocked item's issue and since. */
@@ -115,7 +117,7 @@ export async function readAnswers(
   return await sql<AnswerRecord[]>`
     SELECT id, ask_id AS "askId", issue, blocked_since AS "blockedSince",
       blocked_reason AS "blockedReason", kind, option_label AS "option", note,
-      answered_at AS "at"
+      answered_at AS "at", commented_at AS "commentedAt", applied_at AS "appliedAt"
     FROM ask_answers ans
     WHERE undone_at IS NULL AND (ask_id = ANY(${askIds}::uuid[])
       OR EXISTS (
@@ -187,7 +189,8 @@ export const isApprovalDecision = (row: Pick<WaitingRow, `kind` | `options`>): b
  * the oldest. Each row carries its first ask push ({@link firstPushAt}) and its live
  * answer from `answers`: an ask's by its id, a blocked item's by its issue and the `since` it was
  * blocked at or the reason it was blocked with ({@link sameReason}), so an item blocked again later
- * for another reason waits unanswered.
+ * for another reason waits unanswered. Answered rows drop once `commentedAt` or `appliedAt` is set,
+ * keeping `outside` rows and rows still holding a blocked item until `appliedAt` is set.
  */
 export function waitingRows(
   asks: readonly AskRecord[],
@@ -213,23 +216,24 @@ export function waitingRows(
     answer,
   ]))
   const rows: WaitingRow[] = []
+  const matched = new Map<WaitingRow, AnswerRecord>()
   const asked = new Set<string>()
   // Asks raised with `engine:ask`: they stand for no blocked item and lose to an own copy.
   const raised = new Set<string>()
   for (const ask of asks) {
-    const row = askWaitingRow(
-      ask,
-      firstPushAt(pushes, ask.runId, ask.createdAt),
-      shown(live.get(rowKey(ask.id, null, null))),
-    )
+    const answer = live.get(rowKey(ask.id, null, null))
+    const row = askWaitingRow(ask, firstPushAt(pushes, ask.runId, ask.createdAt), shown(answer))
     if (!row) continue
     if (ask.source.startsWith(`ask:`)) raised.add(ask.id)
     else if (ask.runId && (ask.kind === `decision` || ask.kind === `action`)) asked.add(ask.runId)
+    if (answer) matched.set(row, answer)
     rows.push(row)
   }
   for (const item of blocked) {
     if (item.runId !== null && asked.has(item.runId)) continue
-    rows.push({
+    const answer = live.get(rowKey(null, item.issue, item.blockedAt)) ??
+      answers.find((entry) => sameReason(entry, item))
+    const row: WaitingRow = {
       project: ownerOf(projectOf(item.issue, ``, ``)),
       kind: `blocked`,
       title: item.title,
@@ -243,19 +247,27 @@ export function waitingRows(
       ask: false,
       pushedAt: firstPushAt(pushes, item.runId, item.blockedAt),
       askId: null,
-      answer: shown(
-        live.get(rowKey(null, item.issue, item.blockedAt)) ??
-          answers.find((answer) => sameReason(answer, item)),
-      ),
-    })
+      answer: shown(answer),
+    }
+    if (answer) matched.set(row, answer)
+    rows.push(row)
   }
+  const holding = new Set(blocked.map((item) => item.runId))
+  // Drop answered rows once the tick has used their answer (after matching, before dedup).
+  const open = rows.filter((row) => {
+    const answer = matched.get(row)
+    if (!answer || row.kind === `outside`) return true
+    const holds = !row.ask ||
+      (!raised.has(row.askId!) && row.runId !== null && holding.has(row.runId))
+    return holds ? answer.appliedAt == null : answer.commentedAt == null && answer.appliedAt == null
+  })
   const hidden = new Map(triage.map(({ project, key, request, ...disposition }) => [
     JSON.stringify([project, key, request]),
     disposition,
   ]))
   // Rows hidden only while the manual issue at this URL is listed with them.
   const behind = new Map<WaitingRow, string>()
-  const triaged = rows.filter((row) => {
+  const triaged = open.filter((row) => {
     const { project, kind, title, reason } = row
     if (row.answer || kind === `outside`) return true
     if (kind === `gate-failed`) {
@@ -291,7 +303,6 @@ export function waitingRows(
   )
   // Of the same action twice, the copy whose Mark done releases the issue: an own action of a run
   // that holds a blocked item, then any own action, then an `engine:ask` one.
-  const holding = new Set(blocked.map((item) => item.runId))
   const rank = (row: WaitingRow) =>
     raised.has(row.askId!) ? 0 : row.runId && holding.has(row.runId) ? 2 : 1
   const actionKey = (row: WaitingRow) => JSON.stringify([step(row), row.reason])

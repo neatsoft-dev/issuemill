@@ -19,7 +19,6 @@ const ROW = {
   needsYou: 0,
   spend7Micros: 3_000_000,
   live: false,
-  account: `personal`,
   group: null,
 } satisfies ProjectListRow
 

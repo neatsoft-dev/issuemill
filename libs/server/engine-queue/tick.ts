@@ -1218,6 +1218,12 @@ async function buildQueue(
   }
   let { states } = refreshed
   const missed = new Set<string>()
+  const needsConsumer = new Set(
+    lists.flatMap(({ repo, issues }) =>
+      issues.filter((issue) => hasLabel(issue, `needs-consumer`))
+        .map((issue) => canon(`${repo}#${issue.number}`).toLowerCase())
+    ),
+  )
   lines.push(
     ...await queueBlockers(
       rows,
@@ -1230,6 +1236,7 @@ async function buildQueue(
       states,
       missed,
       heldBack,
+      needsConsumer,
     ),
   )
   if (states) {
@@ -1257,6 +1264,7 @@ async function buildQueue(
     // `applyWakes` moves the woken rows after this.
     watched: new Set([...inputs.watching, ...wakes.unsettled, ...wakes.woken.keys()]),
     unread: missed,
+    needsConsumer,
     identified,
     now,
     canon,
