@@ -1,4 +1,5 @@
 import type postgres from "postgres"
+import { RunPlace } from "@domain/engine"
 import { announceEngineChange } from "@server/engine-events/change-notify.ts"
 import { RunEventKind, RunStatus } from "@server/engine-runs/run.ts"
 import type { Runner } from "@server/engine-runs/runner.ts"
@@ -89,7 +90,7 @@ async function reconcileLaunches(sql: postgres.Sql, active: Set<string>, runner:
       const [claim] = await tx`SELECT 1 FROM ${table} WHERE pending_run_id = ${id} FOR UPDATE`
       if (!claim) return
       // Serialize with the lifecycle's Start event even if the launcher's session disconnected.
-      const [run] = await tx`SELECT status, worker_node,
+      const [run] = await tx`SELECT status, worker_node, place,
         result IS NOT NULL OR events_offset > 0 AS worked
         FROM runs WHERE id = ${id} FOR UPDATE`
       if (!run) return await settle(tx, parked, id, false)
@@ -100,8 +101,8 @@ async function reconcileLaunches(sql: postgres.Sql, active: Set<string>, runner:
         const [start] = await tx`SELECT 1 FROM run_events
           WHERE run_id = ${id} AND kind = ${RunEventKind.Start}`
         if (!start) {
-          // Another machine's unit is not here, so this host cannot tell: the claim stays pending.
-          if (run.worker_node) return
+          // Another machine's or cloud run's unit is not here, so this host cannot tell: the claim stays pending.
+          if (run.worker_node || run.place !== RunPlace.Local) return
           const state = await runner.status(id)
           if (!state) return
           if (!state.alive) {

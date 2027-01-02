@@ -358,6 +358,10 @@ Deno.test(`the lead brief sends leads to the Checks lines rules for engine:facts
     `ruff format --check`,
     `tsc --noEmit`,
     `vitest run`,
+    `bun run`,
+    `bun test`,
+    `oxlint`,
+    `dprint check`,
   ]
   for (const command of commands) {
     expect({ command, present: section.includes(command) }).toEqual({ command, present: true })
