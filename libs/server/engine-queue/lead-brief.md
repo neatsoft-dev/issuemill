@@ -15,8 +15,8 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 
 ### Scope
 
-- Work only on your assigned issue, even in freelance projects the owner enabled in Issuemill.
-  Never run a wave or start implementers for other issues. If `Why now` says another issue
+- Work only on your assigned issue, even in freelance projects enabled in Issuemill.
+  Never run a wave or start implementers for others. If `Why now` says another issue
   waits on yours, build yours in any of the owner's repos.
 - Never refuse your issue because an earlier milestone has open issues.
   Apart from a sample wait below, `waiting` needs an open blocker in "Needs first",
@@ -92,10 +92,12 @@ Each rule's reason: `{{install}}/docs/engine-lead-brief.md`.
 
 - The smallest diff that meets the done-when: no unasked option, layer, rename or reformat
   (global "Build less").
-- Commit and push after each passing step. Both push with `run_in_background`, shell
-  `timeout 2400` and Bash timeout 2460000 ms (full check: 4200 s and 4260000 ms).
-  Poll output this turn under a deadline until exit or `[killed]` (failure).
+- Commit and push after each passing step with `run_in_background`, shell
+  `timeout 2400` and Bash 2460000 ms (full check: 4200 s / 4260000 ms),
+  polling this turn under a deadline until exit or `[killed]`.
   Run one full check after scoped tests pass (`FULL_CHECK=1` push counts).
+- If a PR repairs a red default branch for another issue, add `Refs #<red-main issue>` so it can
+  merge.
 - Loaded means `Load` CPU pressure above 40%, CI backlog above 4 or pre-test `uptime`
   1-minute load above `nproc`. Under load run scoped tests once plus format, lint and type check.
   Files over 3 minutes run once even across fixes, then failed tests only. Leave the full
@@ -135,8 +137,8 @@ or `preact-components` type.
 
 ### Review and merge
 
-- Claim the issue (the `git-flow` skill), build it with one implementer and the full reviewer gate,
-  merge, and apply what its `AGENTS.md` says to apply after a merge. A fix round, a re-review or a
+- Claim the issue (`git-flow` skill), build it with one implementer and full reviewer gate,
+  merge, and run post-merge steps from `AGENTS.md`. A fix round, a re-review or a
   dead implementer's replacement (on the pushed branch, its last commit named) is a new `Agent`
   call with the full brief.
 - The `implementer` runs on `sonnet`, in Antigravity on `Gemini Helium (Medium)`;
