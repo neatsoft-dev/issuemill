@@ -12,11 +12,9 @@ import { Router } from "wouter-preact"
 import { memoryLocation } from "wouter-preact/memory-location"
 import { type EngineOverview, waitingKey, type WaitingRow } from "@domain/engine"
 import { type User, UserRole } from "@domain/identity"
-import { dockSetting } from "../state/decision-dock.ts"
 import { engineAnswers } from "../state/engine-answers.ts"
 import { needsYouStore } from "../state/engine-overview.ts"
 import { sessionState } from "../state/session.ts"
-import { DecisionDockView } from "./DecisionDockView.tsx"
 import { nowPageActions, NowView } from "./NowView.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
@@ -85,8 +83,11 @@ afterAll(async () => {
   await window.happyDOM.close()
 })
 
-/** Draws Now and the dock over the same two decisions, the dock `open` or collapsed. */
-async function mount(open: boolean): Promise<void> {
+let lastNav = ``
+
+/** Draws Now over the same two decisions, recording navigation to `/needs-you`. */
+async function mount(): Promise<void> {
+  lastNav = ``
   const overview: EngineOverview = {
     now: NOW,
     project: null,
@@ -121,15 +122,20 @@ async function mount(open: boolean): Promise<void> {
   needsYouStore.open = () => () => {}
   needsYouStore.overview.value = overview
   sessionState.value = { ...sessionState.value, user: { id: 7, role: UserRole.OPERATOR } as User }
-  dockSetting.open.value = open
   root = window.document.createElement(`div`) as unknown as HTMLElement
   window.document.body.appendChild(root as never)
-  const { hook } = memoryLocation({ path: `/` })
+  const { hook, navigate } = memoryLocation({ path: `/` })
+  const trackingHook: typeof hook = () => {
+    const [loc] = hook()
+    return [loc, (to, opts) => {
+      lastNav = String(to)
+      return navigate(to, opts)
+    }]
+  }
   await act(() =>
     render(
-      <Router hook={hook}>
+      <Router hook={trackingHook}>
         <NowView />
-        <DecisionDockView />
       </Router>,
       root!,
     )
@@ -137,57 +143,29 @@ async function mount(open: boolean): Promise<void> {
 }
 
 const one = (e2e: string) => document.querySelector<HTMLElement>(`[data-e2e=${e2e}]`)
-const question = () => window.document.querySelector(`[data-e2e=dock-body] h2`)
 
-describe(`Now with the dock`, () => {
-  it(`opens a collapsed dock on its newest question with Answer next`, async () => {
-    await mount(false)
+describe(`Now navigates to Needs you`, () => {
+  it(`navigates to /needs-you on Answer next`, async () => {
+    await mount()
     await act(() => one(`now-answer-next`)!.click())
-    expect(dockSetting.open.value).toBe(true)
-    expect(question()?.textContent).toBe(`Newer?`)
-    expect(window.document.activeElement).toBe(question())
+    expect(lastNav).toBe(`/needs-you`)
   })
 
-  it(`opens the dock on the row that was clicked`, async () => {
-    await mount(true)
+  it(`navigates to /needs-you?item=<key> when a row is clicked`, async () => {
+    await mount()
     const rows = [...document.querySelectorAll<HTMLElement>(`[data-e2e=now-needs-row] button`)]
     await act(() => rows.find((button) => button.textContent?.includes(`Older?`))!.click())
-    expect(question()?.textContent).toBe(`Older?`)
-    expect(window.document.activeElement).toBe(question())
+    expect(lastNav).toBe(`/needs-you?item=${encodeURIComponent(waitingKey(OLDER))}`)
   })
 
-  it(`opens the dock on the palette's row, which Now hands over by its key`, async () => {
-    await mount(false)
+  it(`navigates to /needs-you?item=<key> when palette runs openAsk`, async () => {
+    await mount()
     await act(() => nowPageActions.value!.openAsk(waitingKey(OLDER)))
-    expect(dockSetting.open.value).toBe(true)
-    expect(question()?.textContent).toBe(`Older?`)
+    expect(lastNav).toBe(`/needs-you?item=${encodeURIComponent(waitingKey(OLDER))}`)
   })
 
-  it(`undoes once on Ctrl+Z, though Now and the dock are both mounted`, async () => {
-    let undone = 0
-    engineAnswers.undo = () => {
-      undone++
-      engineAnswers.offer.value = null
-      return Promise.resolve({ kind: `none` })
-    }
-    await mount(true)
-    await act(() => {
-      engineAnswers.offer.value = {
-        id: `01900000-0000-7000-8000-0000000000c1`,
-        key: `x`,
-        done: false,
-      }
-    })
-    await act(() => {
-      window.document.body.dispatchEvent(
-        new window.KeyboardEvent(`keydown`, {
-          key: `z`,
-          ctrlKey: true,
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
-    })
-    expect(undone).toBe(1)
+  it(`renders no corner decision dock on Now`, async () => {
+    await mount()
+    expect(one(`decision-dock`)).toBeNull()
   })
 })

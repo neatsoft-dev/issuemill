@@ -71,6 +71,7 @@ import { OverviewRedirect, OverviewView } from "./views/OverviewView.tsx"
 import { ProjectView } from "./views/ProjectView.tsx"
 import { NowView } from "./views/NowView.tsx"
 import { ProjectAddView } from "./views/ProjectAddView.tsx"
+import { NeedsYouView } from "./views/NeedsYouView.tsx"
 import { ProjectsView } from "./views/ProjectsView.tsx"
 import { SpendView } from "./views/SpendView.tsx"
 import { LimitsView } from "./views/LimitsView.tsx"
@@ -241,6 +242,7 @@ const PAGES: {
   "/invite/:token": (params) => <InvitationView key={params.token} token={params.token} />,
   "/r/:code": (params) => <ReferralPage code={params.code} />,
   "/notifications": () => <NotificationsView />,
+  "/needs-you": () => <NeedsYouView />,
   "/projects": () => <ProjectsView />,
   "/projects/new": () => <ProjectAddView />,
   "/projects/:name": (params) => <ProjectView key={params.name} name={params.name} />,

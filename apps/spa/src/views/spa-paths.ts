@@ -55,8 +55,9 @@ export const SPA_ROUTES = {
   // A referral link: keeps its code for a signed-out visitor's sign-up, which it opens.
   "/r/:code": { open: true, title: "AuthScreen.signUpTitle" },
   "/notifications": { open: false, title: "NotificationsScreen.title" },
-  // Issuemill's pages, for the operator; a person below operator goes home. Projects, Runs,
-  // Spend, Limits, one project's page and one run's read the old engine's mirrored data.
+  // Issuemill's pages, for the operator; a person below operator goes home. Needs you, Projects,
+  // Runs, Spend, Limits, one project's page and one run's read the old engine's mirrored data.
+  "/needs-you": { open: false, title: "NeedsYou.title" },
   "/projects": { open: false, title: "Frame.projects" },
   // Before `/projects/:name`, which would take "new" for a project's name.
   "/projects/new": { open: false, title: "Frame.projects" },

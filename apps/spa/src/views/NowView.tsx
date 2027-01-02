@@ -5,12 +5,12 @@ import { createOnlineStatus } from "@spy4x/preact-signals/online"
 import { waitingKey, type WaitingRow } from "@domain/engine"
 import { singleKeys } from "@platform/shortcuts.ts"
 import { NowScreen } from "@ui/now-screen.tsx"
-import { runPath } from "@ui/shell/progressive.tsx"
+import { needsYouPath, RINGMASTER_PATHS, runPath } from "@ui/shell/progressive.tsx"
 import { connectionDisplay } from "../modules.ts"
+import { engineAnswers } from "../state/engine-answers.ts"
 import { needsYouStore as store } from "../state/engine-overview.ts"
 import { dashboardScope } from "../state/now-scope.ts"
 import { sessionState } from "../state/session.ts"
-import { dockActions } from "./DecisionDockView.tsx"
 
 const network = createOnlineStatus()
 
@@ -20,7 +20,7 @@ function openUrl(url: string): void {
 }
 
 /**
- * Now's "Needs you" rows and what opens the decision dock on one of them, by its `waitingKey`,
+ * Now's "Needs you" rows and what opens the Needs you page on one of them, by its `waitingKey`,
  * while Now is open: the palette's Answer and Mark done commands. `null` on every other page.
  */
 export const nowPageActions = signal<
@@ -36,8 +36,8 @@ export const nowPageActions = signal<
  * reads again, so the device's copy answers and the page says it shows one. Only the operator
  * gets here (`HomePage` in `app.tsx`).
  *
- * Answering is the decision dock's (`DecisionDockView`), which `AppShell` mounts on Now too: Answer
- * next and a click on a row hand the question to it, and it binds Ctrl+Z.
+ * Answering lives on the dedicated Needs you page (`/needs-you`): Answer next and a click on a
+ * row navigate there.
  */
 export function NowView() {
   const [, navigate] = useLocation()
@@ -48,8 +48,12 @@ export function NowView() {
   useEffect(() => void (online || store.refresh()), [online])
   const rows = store.overview.value?.waiting.rows
   useEffect(() => {
-    nowPageActions.value = { rows: rows ?? [], openAsk: (key) => dockActions.value?.openRow(key) }
-  }, [rows])
+    if (rows) engineAnswers.notes.clearAnswered(rows)
+    nowPageActions.value = {
+      rows: rows ?? [],
+      openAsk: (key) => navigate(needsYouPath(key)),
+    }
+  }, [rows, navigate])
   useEffect(() => () => nowPageActions.value = null, [])
   return (
     <NowScreen
@@ -64,8 +68,8 @@ export function NowView() {
       onOpenUrl={openUrl}
       navigate={navigate}
       singleKeys={singleKeys.on.value}
-      onAnswerNext={() => dockActions.value?.answerNext()}
-      onOpenRow={(row) => dockActions.value?.openRow(waitingKey(row))}
+      onAnswerNext={() => navigate(RINGMASTER_PATHS.needsYou)}
+      onOpenRow={(row) => navigate(needsYouPath(waitingKey(row)))}
     />
   )
 }

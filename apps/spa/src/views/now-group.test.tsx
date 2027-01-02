@@ -12,7 +12,6 @@ import { Router } from "wouter-preact"
 import { memoryLocation } from "wouter-preact/memory-location"
 import { type EngineOverview, needsYouCount, type WaitingRow } from "@domain/engine"
 import { type User, UserRole } from "@domain/identity"
-import { dockSetting } from "../state/decision-dock.ts"
 import { engineAnswers } from "../state/engine-answers.ts"
 import { engineOverviewStore, needsYouStore } from "../state/engine-overview.ts"
 import { engineReads } from "../state/engine-reads.ts"
@@ -24,7 +23,6 @@ import { groupsStore } from "../state/groups.ts"
 import { allMyGroups, nowGroup } from "../state/now-scope.ts"
 import { selectionStore } from "../state/selection.ts"
 import { sessionState } from "../state/session.ts"
-import { DecisionDockView } from "./DecisionDockView.tsx"
 import { NowView } from "./NowView.tsx"
 
 const window = new Window({ url: `http://app.localhost/` })
@@ -154,7 +152,6 @@ async function mount(groups = [group(ALPHA, `Alpha`), group(BETA, `Beta`)]): Pro
   selectionStore.groupId.value = ALPHA
   selectionStore.known.value = true
   sessionState.value = { ...sessionState.value, user: { id: 7, role: UserRole.OPERATOR } as User }
-  dockSetting.open.value = true
   closers.push(needsYouStore.open(null))
   root = window.document.createElement(`div`) as unknown as HTMLElement
   window.document.body.appendChild(root as never)
@@ -163,7 +160,6 @@ async function mount(groups = [group(ALPHA, `Alpha`), group(BETA, `Beta`)]): Pro
     render(
       <Router hook={hook}>
         <NowView />
-        <DecisionDockView />
       </Router>,
       root!,
     )
@@ -181,7 +177,6 @@ async function answerAll(): Promise<void> {
 const text = (e2e: string) => document.querySelector(`[data-e2e=${e2e}]`)?.textContent
 const needsRows = () =>
   [...document.querySelectorAll(`[data-e2e=now-needs-row]`)].map((r) => r.textContent ?? ``)
-const dock = () => document.querySelector(`[data-e2e=dock-body]`)?.textContent ?? ``
 const railCount = () => needsYouCount(needsYouStore.overview.value)
 const allButton = () => document.querySelector<HTMLElement>(`[data-e2e=now-all-groups] button`)!
 
@@ -217,8 +212,7 @@ describe(`Now following the selected group`, () => {
       })
       await answerAll()
     }
-    const note = () => document.querySelector<HTMLTextAreaElement>(`textarea`)?.value
-    expect(note()).toBe(`Keep me`)
+    expect(engineAnswers.notes.get(IN_ALPHA.askId!)).toBe(`Keep me`)
 
     engineAnswers.notes.set(IN_BETA.askId!, `Hidden draft`)
     const answer = { id: ALPHA, kind: `answer` as const, at: NOW, note: null, option: `Ship today` }
@@ -228,8 +222,7 @@ describe(`Now following the selected group`, () => {
     await act(() => {
       needsYouStore.overview.value = overviewOf([IN_ALPHA, IN_BETA])
     })
-    expect(dock()).toContain(`Alpha question?`)
-    expect(note()).toBeUndefined()
+    expect(engineAnswers.notes.get(IN_ALPHA.askId!)).toBeUndefined()
     expect(engineAnswers.notes.get(IN_BETA.askId!)).toBeUndefined()
   })
 
@@ -240,7 +233,6 @@ describe(`Now following the selected group`, () => {
     expect(text(`now-title`)).toBe(`Now · ⁨Alpha⁩`)
     expect(needsRows().join()).toContain(`Alpha question?`)
     expect(railCount()).toBe(1)
-    expect(dock()).toContain(`Alpha question?`)
 
     await act(() => {
       selectionStore.groupId.value = BETA
@@ -248,7 +240,6 @@ describe(`Now following the selected group`, () => {
     expect(text(`now-title`)).toBe(`Now · ⁨Beta⁩`)
     expect(needsRows()).toEqual([])
     expect(railCount()).toBe(0)
-    expect(dock()).not.toContain(`Alpha question?`)
     expect(asked.map((read) => read.group)).toEqual([BETA])
 
     await answerAll()
@@ -284,7 +275,6 @@ describe(`Now following the selected group`, () => {
     expect(needsRows().join()).toContain(`Alpha question?`)
     expect(needsRows().join()).toContain(`Beta question?`)
     expect(railCount()).toBe(2)
-    expect(dock()).toContain(`question?`)
   })
 
   it(`follows the picker again, with All turned off, when another group is chosen`, async () => {

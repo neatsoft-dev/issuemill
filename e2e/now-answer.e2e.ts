@@ -1,5 +1,4 @@
 import type { APIRequestContext } from "@playwright/test"
-import { AxeBuilder } from "@axe-core/playwright"
 import { expect, test } from "./fixtures/stack.ts"
 import { gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
@@ -19,7 +18,6 @@ import { signUpAdmin } from "./fixtures/sign-up.ts"
 
 const appBase = "http://app.localhost"
 const password = "Passw0rd!"
-const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
 
 /** Opens an ask in the mirror, as a mirror pass would; answers its id. */
 async function openAsk(request: APIRequestContext, data: Record<string, unknown>): Promise<string> {
@@ -159,63 +157,21 @@ test.describe("answering on Now", () => {
       const decision = rows.filter({ hasText: `Ship ${tag}?` })
       const step = rows.filter({ hasText: `Rotate the key ${tag}` })
       await gotoApp(page, `/`, decision)
-      const dock = page.locator("[data-e2e=decision-dock]")
-      const toggle = page.locator("[data-e2e=dock-toggle]")
-      const question = page.locator("[data-e2e=dock-body]").getByRole(`heading`, { level: 2 })
-      const blink = page.locator(`[data-e2e=dock] .outline-accent-600`)
+      await expect(page.locator("[data-e2e=decision-dock]")).toHaveCount(0)
       await expect(page.locator("dialog[open]")).toHaveCount(0)
 
-      // A desktop's first visit shows the dock open. Collapsed, Answer next expands it.
-      await expect(toggle).toHaveAttribute(`aria-expanded`, `true`)
-      await toggle.click()
-      await expect(toggle).toHaveAttribute(`aria-expanded`, `false`)
+      // Answer next navigates to /needs-you.
       await page.locator("[data-e2e=now-answer-next]").click()
-      await expect(toggle).toHaveAttribute(`aria-expanded`, `true`)
-      await expect(question).toBeFocused()
-      await expect(blink).toHaveCount(0)
+      await expect(page).toHaveURL(/\/needs-you$/)
+      await expect(page.locator("[data-e2e=needs-you-open-card] h3")).toHaveText(`Ship ${tag}?`)
 
-      // Open already, `a` keeps it open, focuses the question and blinks it briefly.
-      await page.locator("body").click({ position: { x: 1, y: 1 } })
-      await page.keyboard.press(`a`)
-      await expect(question).toBeFocused()
-      await expect(blink).toHaveCount(1)
-      // Drawn, not only classed: the panel's shadow once hid a ring here.
-      await expect(blink).toHaveCSS(`outline-style`, `solid`)
-      await expect(blink).not.toHaveCSS(`outline-color`, `rgba(0, 0, 0, 0)`)
-      await expect(blink).toHaveCount(0)
-      await expect(toggle).toHaveAttribute(`aria-expanded`, `true`)
-
-      // Under reduced motion the same time shows an outline that goes without a transition.
-      await page.emulateMedia({ reducedMotion: `reduce` })
-      await page.locator("body").click({ position: { x: 1, y: 1 } })
-      await page.keyboard.press(`a`)
-      await expect(blink).toHaveCount(1)
-      await expect(blink).not.toHaveCSS(`transition-property`, /outline-color/)
-      await expect(blink).toHaveCSS(`animation-name`, `none`)
-      await expect(blink).toHaveCount(0)
-      await page.emulateMedia({ reducedMotion: `no-preference` })
-
-      // A row opens the dock on that row, its question focused; `1` answers it.
-      await decision.click()
-      await expect(question).toHaveText(`Ship ${tag}?`)
-      await expect(question).toBeFocused()
-      await page.keyboard.press(`1`)
-      await expect(decision).toContainText(/Answered: Ship today · \d{1,2}:\d{2}( [AP]M)?$/)
-      await expect(dock.locator("[data-e2e=now-answer-status]")).toHaveText(
-        /^Answer saved\. (Ctrl\+Z|⌘Z) undoes it\.$/,
-        { useInnerText: true },
-      )
-      await expect(page.locator("[data-e2e=now-answer-toast]")).toHaveCount(0)
-
-      // `e` marks the step done; Ctrl+Z undoes that one answer and leaves the first.
+      // Going back to Now and clicking a row navigates to /needs-you?item=...
+      await gotoApp(page, `/`, step)
       await step.click()
-      await expect(question).toHaveText(`Rotate the key ${tag}`)
-      await expect(question).toBeFocused()
-      await page.keyboard.press(`e`)
-      await expect(step).toContainText(/Answered: Done · \d{1,2}:\d{2}( [AP]M)?$/)
-      await page.keyboard.press(`ControlOrMeta+z`)
-      await expect(step).not.toContainText(`Answered:`)
-      await expect(decision).toContainText(`Answered: Ship today`)
+      await expect(page).toHaveURL(/\/needs-you\?item=/)
+      await expect(page.locator("[data-e2e=needs-you-open-card] h3")).toHaveText(
+        `Rotate the key ${tag}`,
+      )
     } finally {
       for (const id of asks) {
         await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
@@ -264,8 +220,6 @@ test.describe("answering on Now", () => {
       await gotoApp(page, `/`, step)
       const palette = page.locator("[data-e2e=palette]")
       const options = palette.getByRole(`option`)
-      const dock = page.locator("[data-e2e=decision-dock]")
-      const question = page.locator("[data-e2e=dock-body]").getByRole(`heading`, { level: 2 })
 
       // "reply" finds the decision's Answer command, and not the step's Mark done.
       await page.keyboard.press(`ControlOrMeta+k`)
@@ -276,22 +230,18 @@ test.describe("answering on Now", () => {
         .toHaveCount(0)
       await page.keyboard.press(`Escape`)
       await expect(palette).toBeHidden()
-      // The palette ignores its hotkey while focus is still in it; focus leaves on the dialog's
-      // close event, a task after Escape.
       await expect(palette.locator(`:focus`)).toHaveCount(0)
 
-      // "resolve" finds Mark done; picking it opens the dock on the step, its question focused.
+      // "resolve" finds Mark done; picking it navigates to /needs-you on the step.
       await page.keyboard.press(`ControlOrMeta+k`)
       await expect(palette).toBeVisible()
       await page.keyboard.type(`resolve`)
       await options.filter({ hasText: `Mark done: \u2068Rotate the key ${tag}\u2069` }).click()
       await expect(palette).toBeHidden()
-      await expect(question).toHaveText(`Rotate the key ${tag}`)
-      await expect(question).toBeFocused()
-      // Nothing was written: the owner presses Mark done in the dock.
-      await expect(step).not.toContainText(`Answered:`)
-      await page.keyboard.press(`Tab`)
-      await expect(dock.locator(`:focus`)).toHaveCount(1)
+      await expect(page).toHaveURL(/\/needs-you\?item=/)
+      await expect(page.locator("[data-e2e=needs-you-open-card] h3")).toHaveText(
+        `Rotate the key ${tag}`,
+      )
     } finally {
       for (const id of asks) {
         await request.post(`${appBase}/api/test/engine-ask/close`, { data: { id } })
@@ -341,63 +291,12 @@ test.describe("answering on Now", () => {
         hasText: `Which database ${tag}?`,
       })
       await gotoApp(page, `/`, row)
-      const dock = page.locator("[data-e2e=decision-dock]")
-      const toggle = page.locator("[data-e2e=dock-toggle]")
-      const question = page.locator("[data-e2e=dock-body]").getByRole(`heading`, { level: 2 })
-      const status = dock.locator("[data-e2e=now-answer-status]")
-      const next = page.locator("[data-e2e=now-answer-next]")
-      const typed = `Use Postgres ${tag}`
-
-      // A phone's first visit shows the dock collapsed; Answer next expands it.
-      await expect(toggle).toHaveAttribute(`aria-expanded`, `false`)
-      await next.tap()
-      await expect(toggle).toHaveAttribute(`aria-expanded`, `true`)
-      await expect(question).toBeVisible()
-      await toggle.tap()
-      await expect(toggle).toHaveAttribute(`aria-expanded`, `false`)
-
-      // A tap just above the text of "Open on GitHub" still opens the issue.
-      await context.route(`https://github.com/**`, (route) => route.fulfill({ body: `` }))
+      await expect(page.locator("[data-e2e=decision-dock]")).toHaveCount(0)
       await row.tap()
-      await expect(question).toHaveText(`Which database ${tag}?`)
-      const link = (await dock.getByRole(`link`, { name: `Open on GitHub` }).boundingBox())!
-      const opened = page.waitForEvent(`popup`, { timeout: 10_000 })
-      await page.touchscreen.tap(link.x + link.width / 2, link.y - 8)
-      const issue = await opened
-      await expect(issue).toHaveURL(`https://github.com/spy4x/seed/issues/1`)
-      await issue.close()
-      await toggle.tap()
-
-      const answerQuestion = async () => {
-        await row.tap()
-        await expect(question).toHaveText(`Which database ${tag}?`)
-        await dock.getByLabel(`Your answer`).fill(typed)
-        await dock.getByRole(`button`, { name: `Send answer` }).tap()
-        await expect(question).not.toHaveText(`Which database ${tag}?`)
-      }
-
-      await answerQuestion()
-      // The open dock covers neither Answer next nor the rest of the page's controls.
-      const dockBox = (await page.locator("[data-e2e=dock-body]").boundingBox())!
-      const nextBox = (await next.boundingBox())!
-      expect(nextBox.y + nextBox.height, `Answer next ends above the dock`).toBeLessThanOrEqual(
-        dockBox.y,
+      await expect(page).toHaveURL(/\/needs-you\?item=/)
+      await expect(page.locator("[data-e2e=needs-you-open-card] h3")).toHaveText(
+        `Which database ${tag}?`,
       )
-      await page.screenshot({ path: test.info().outputPath(`now-dock-390.png`) })
-      const { violations } = await new AxeBuilder({ page })
-        .include("[data-e2e=decision-dock]").withTags(WCAG_TAGS).analyze()
-      expect(violations.flatMap((each) => each.nodes.map((node) => `${each.id}: ${node.target}`)))
-        .toEqual([])
-      // No keyboard on a phone, so no key hint.
-      await expect(status).toHaveText(`Answer saved.`, { useInnerText: true })
-      await dock.locator("[data-e2e=now-answer-status-undo]").tap()
-      await expect(status).toHaveText(`Undone. It needs you again.`)
-      await expect(row).not.toContainText(`Answered:`)
-
-      await toggle.tap()
-      await answerQuestion()
-      await toggle.tap()
-      await expect(row).toContainText(new RegExp(`Answered: ${typed} · \\d{1,2}:\\d{2}( [AP]M)?$`))
     } finally {
       await context.close()
       for (const id of asks) {

@@ -362,6 +362,39 @@ describe(`a failed Undo`, () => {
     expect(removes.length).toBe(1)
     expect(state.answeredHere.value.has(ASK_ID)).toBe(false)
   })
+
+  it(`undoes an earlier answer by id even after another item is answered`, async () => {
+    const idA = `01900000-0000-7000-8000-0000000000b1`
+    const idB = `01900000-0000-7000-8000-0000000000b2`
+    const askB = `01900000-0000-7000-8000-0000000000a2`
+    const removed: string[] = []
+    const patched: [string, WaitingAnswer | null][] = []
+    const state = createEngineAnswers({
+      post: (body) => {
+        const askId = `askId` in body ? body.askId : ``
+        return Promise.resolve({
+          ok: true,
+          data: { ...SAVED, id: askId === ASK_ID ? idA : idB },
+        })
+      },
+      remove: (id) => {
+        removed.push(id)
+        return Promise.resolve({ ok: true, data: { id } })
+      },
+      patch: (key, answer) => patched.push([key, answer]),
+      refresh: () => {},
+    })
+    await state.answer(row({ askId: ASK_ID }), { option: 0 })
+    await state.answer(row({ askId: askB }), { option: 0 })
+    expect(state.offer.value?.id).toBe(idB)
+
+    const outcome = await state.undo(idA)
+    expect(outcome.kind).toBe(`undone`)
+    expect(removed).toEqual([idA])
+    expect(state.answeredHere.value.has(ASK_ID)).toBe(false)
+    expect(state.answeredHere.value.has(askB)).toBe(true)
+    expect(state.offer.value?.id).toBe(idB)
+  })
 })
 
 describe(`withAnswer`, () => {

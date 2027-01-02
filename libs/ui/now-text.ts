@@ -17,8 +17,8 @@ const DAY = 24 * HOUR
 /** How old the newest GitHub check may get before Now warns that its list may be out of date. */
 export const STALE_CHECK_MS = 15 * MINUTE
 
-/** How many "Needs you" rows Now shows before "Show N more". */
-export const NEEDS_YOU_SHOWN = 10
+/** How many "Needs you" rows Now previews before linking to the Needs you page. */
+export const NEEDS_YOU_SHOWN = 3
 
 /** How long "Live again." stays after the live connection comes back. */
 export const LIVE_AGAIN_MS = 4000

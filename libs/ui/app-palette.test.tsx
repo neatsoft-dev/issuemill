@@ -55,6 +55,20 @@ describe("paletteOptions", () => {
     expect(paletteOptions(EN, {}).map((option) => [option.label, option.aliases, option.kbd]))
       .toEqual([
         [`Go to Now`, [`Go to Now`, `home`, `live`, `dashboard`], undefined],
+        [
+          `Go to Needs you`,
+          [
+            `Go to Needs you`,
+            `needs you`,
+            `answer`,
+            `decisions`,
+            `questions`,
+            `queue`,
+            `ответить`,
+            `вопросы`,
+          ],
+          undefined,
+        ],
         [`Go to projects`, [`Go to projects`, `repos`, `repositories`], undefined],
         [`Go to runs`, [`Go to runs`, `sessions`, `history`], undefined],
         [`Go to spend`, [`Go to spend`, `cost`, `budget`, `money`, `usage`], undefined],
@@ -105,6 +119,7 @@ describe("paletteOptions", () => {
   it("asks the app to go to each page and the chat, add a project, open the shortcuts or sign out", () => {
     expect(paletteOptions(EN, {}).map((option) => option.choice)).toEqual([
       { kind: `page`, href: RINGMASTER_PATHS.now },
+      { kind: `page`, href: RINGMASTER_PATHS.needsYou },
       { kind: `page`, href: RINGMASTER_PATHS.projects },
       { kind: `page`, href: RINGMASTER_PATHS.runs },
       { kind: `page`, href: RINGMASTER_PATHS.spend },

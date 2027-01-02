@@ -1,8 +1,8 @@
 /**
  * Now (spy4x/ringmaster-prototype#195): the operator's home. Its first line says whether anything needs the
  * owner; under it come today's spend, the alarms he can act on, the runs going now and "Needs you".
- * **Answer next** (`a`), or Enter on a "Needs you" row, hands the question to the decision dock
- * (`decision-dock.tsx`), which answers one row at a time.
+ * **Answer next** (`a`), or Enter on a "Needs you" row, opens the Needs you page
+ * (`needs-you-screen.tsx`) on that row.
  *
  * @module
  */
@@ -26,6 +26,7 @@ import {
   type EngineOverview,
   heldGroups,
   issueUrl,
+  needsYouOrder,
   type Standstill,
   unansweredCount,
   waitingKey,
@@ -281,25 +282,20 @@ function NowBody(
   const now = Date.parse(overview.now)
   const t = useAppText()
   const format = useFormat()
-  const [expanded, setExpanded] = useState(false)
-  const firstMore = useRef<HTMLElement | null>(null)
-  const moreShown = useRef(false)
-  // "Show N more" disappears once pressed, so focus moves to the first row it revealed.
-  useEffect(() => {
-    if (expanded && !moreShown.current) {
-      ;(firstMore.current?.querySelector<HTMLElement>(`a, button`) ?? firstMore.current)?.focus()
-    }
-    moreShown.current = expanded
-  }, [expanded])
 
-  // Answered rows stay listed, after the ones that still wait.
+  // Unanswered rows first in the Needs you page's order (Do first then When you can, oldest first
+  // in each), then answered rows in the same order.
+  const openOrdered = needsYouOrder(overview.waiting.rows.filter((row) => row.answer === null))
+  const closedOrdered = needsYouOrder(overview.waiting.rows.filter((row) => row.answer !== null))
   const waiting = [
-    ...overview.waiting.rows.filter((row) => row.answer === null),
-    ...overview.waiting.rows.filter((row) => row.answer !== null),
+    ...openOrdered.doFirst,
+    ...openOrdered.whenYouCan,
+    ...closedOrdered.doFirst,
+    ...closedOrdered.whenYouCan,
   ]
   // Its own rows only: a held group counts in the first line and the rail, but is no row here.
   const openCount = unansweredCount(overview.waiting.rows)
-  const shown = expanded ? waiting : waiting.slice(0, NEEDS_YOU_SHOWN)
+  const shown = waiting.slice(0, NEEDS_YOU_SHOWN)
   const rows: CursorRow[] = [
     ...overview.running.map((run) => ({
       page: runHref(run.id),
@@ -361,7 +357,6 @@ function NowBody(
   const alarms = nowAlarms(overview)
   const standstills = overview.standstills ?? []
   const banners = nowBanners(overview)
-  const remaining = waiting.length - shown.length
   return (
     <>
       <div class="flex flex-col gap-4">
@@ -489,27 +484,20 @@ function NowBody(
                     cursor={{
                       ...rowProps,
                       onFocusIn: follow(overview.running.length + index),
-                      ref: (element) => {
-                        rowProps.ref(element)
-                        if (index === NEEDS_YOU_SHOWN) firstMore.current = element
-                      },
                     }}
                   />
                 )
               })}
             </Card>
-            {remaining > 0
-              ? (
-                <Button
-                  variant="ghost"
-                  class={`self-start ${TOUCH_HEIGHT}`}
-                  onClick={() => setExpanded(true)}
-                  data-e2e="now-show-more"
-                >
-                  {t.t(`Now.showMore`, { count: remaining })}
-                </Button>
-              )
-              : null}
+            <Button
+              variant="ghost"
+              class={`self-start ${TOUCH_HEIGHT}`}
+              href={RINGMASTER_PATHS.needsYou}
+              navigate={navigate}
+              data-e2e="now-see-all"
+            >
+              {t.t(`Now.seeAll`, { count: waiting.length })}
+            </Button>
           </Section>
         )
         : null}

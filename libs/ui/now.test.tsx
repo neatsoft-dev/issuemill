@@ -761,7 +761,7 @@ describe(`Now's rows`, () => {
       waitingRow({ pushedAt: ago(118) }),
     ]
     await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
-    const [manual, decision] = all(`now-needs-row`).map((row) => row.textContent)
+    const [decision, manual] = all(`now-needs-row`).map((row) => row.textContent)
     expect(manual).toContain(`Manual step`)
     expect(manual).toContain(`ts-libs`)
     expect(manual).toContain(`11 d`)
@@ -858,29 +858,25 @@ describe(`Now's rows`, () => {
     expect(shop).not.toBe(blog)
   })
 
-  it(`shows the first 10 rows, and Show N more reveals the rest with focus on the first of them`, async () => {
+  it(`shows the first 3 rows, and See all links to the Needs you page`, async () => {
     const rows = Array.from(
       { length: 13 },
       (_, i) => waitingRow({ title: `Item ${i + 1}`, since: ago(200 - i) }),
     )
     await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
-    expect(all(`now-needs-row`).length).toBe(10)
-    // The heading counts every row, not the 10 shown.
+    expect(all(`now-needs-row`).length).toBe(3)
+    // The heading counts every row, not the 3 shown.
     expect(one(`now-needs-you`)?.querySelector(`h2`)?.textContent).toBe(`Needs you · 13`)
-    const more = one(`now-show-more`) as unknown as HTMLElement
-    expect(more.textContent).toBe(`Show 3 more`)
-    await act(() => more.click())
-    expect(all(`now-needs-row`).length).toBe(13)
-    expect(one(`now-show-more`)?.outerHTML ?? null).toBeNull()
-    const focused = document.activeElement
-    expect(focused?.tagName).toBe(`BUTTON`)
-    expect(focused?.closest(`[data-e2e="now-needs-row"]`)).toBe(all(`now-needs-row`)[10])
+    const seeAll = one(`now-see-all`) as unknown as HTMLAnchorElement
+    expect(seeAll.textContent).toBe(`See all 13 items`)
+    expect(seeAll.getAttribute(`href`)).toBe(`/needs-you`)
   })
 
-  it(`has no Show more at exactly 10 rows`, async () => {
-    const rows = Array.from({ length: 10 }, (_, i) => waitingRow({ since: ago(100 - i) }))
+  it(`shows See all even at 3 rows`, async () => {
+    const rows = Array.from({ length: 3 }, (_, i) => waitingRow({ since: ago(100 - i) }))
     await mount({ overview: overview({ waiting: { rows, checkedAt: ago(3), failures: [] } }) })
-    expect([all(`now-needs-row`).length, one(`now-show-more`)]).toEqual([10, null])
+    expect(all(`now-needs-row`).length).toBe(3)
+    expect(one(`now-see-all`)?.getAttribute(`href`)).toBe(`/needs-you`)
   })
 })
 
@@ -1400,10 +1396,7 @@ describe(`Now in another language`, () => {
       const left: Record<string, string[]> = {}
       for (const [state, props] of STATES) {
         await mount(props, translator)
-        const more = one(`now-show-more`) as unknown as HTMLElement | null
-        // Before Show more, so its own words are checked; the rows it reveals are the same.
         left[state] = englishLeft(document.body, DATA)
-        if (more) await act(() => more.click())
       }
       expect(left).toEqual(Object.fromEntries(STATES.map(([state]) => [state, []])))
       // Every part the loaded state promises was drawn, so the check above saw it.
@@ -1413,7 +1406,7 @@ describe(`Now in another language`, () => {
         all(`now-alarm`).length,
         all(`now-paused-until`).length,
         all(`now-banner`).length,
-        all(`now-show-more`).length,
+        all(`now-see-all`).length,
         all(`now-merged`).length,
       ]).toEqual([1, 1, 1, 2, 1, 1])
     })
@@ -1480,7 +1473,7 @@ describe(`Now in another language`, () => {
     expect(one(`now-needs-you`)?.querySelector(`h2`)?.textContent).toBe(
       ARABIC.t(`Now.needsYouTitle`, { count: 13 }),
     )
-    expect(one(`now-show-more`)?.textContent).toBe(ARABIC.t(`Now.showMore`, { count: 3 }))
+    expect(one(`now-see-all`)?.textContent).toBe(ARABIC.t(`Now.seeAll`, { count: 13 }))
   })
 
   it(`isolates a held group's name inside the English sentence, so any script keeps its order`, async () => {
