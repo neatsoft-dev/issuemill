@@ -3245,6 +3245,8 @@ export default {
   "Now.openFix": "Abrir la corrección, {issue}",
   "Now.viewCommits": "Ver commits de la rama predeterminada",
   "Now.openRuns": "Abrir Ejecuciones",
+  "Now.githubUsedUp":
+    "Las solicitudes a GitHub se agotaron. Se restablecen a esta hora: {time}. Hasta entonces no se fusiona ninguna pull request.",
   "Now.paused": "El lead está en pausa",
   "Now.pausedBody": "No se inicia ninguna ejecución mientras esté en pausa.",
   "Now.resumesAt": "Se reanuda a las <value>{time}</value>.",

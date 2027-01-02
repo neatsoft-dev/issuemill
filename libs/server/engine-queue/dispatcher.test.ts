@@ -268,33 +268,35 @@ for (
     [`a stop during the read`, [1]],
   ] as const
 ) {
-  Deno.test(`GraphQL reset with ${scenario}`, async () => {
-    const controller = new AbortController()
-    let poll = 1
-    const starts: number[] = []
-    await dispatch({
-      graphqlReset: () =>
-        scenario === `a reset already past and a later reset`
-          ? (poll >= 3 ? 4 * POLL_MS : 2 * POLL_MS - 1)
-          : 2 * POLL_MS,
-      refreshUsage: async () => {},
-      read: async () => {
-        if (poll === 2 && scenario === `a failed signal read`) throw secret()
-        if (poll === 2 && scenario === `a stop during the read`) controller.abort()
-        const leads = scenario === `a lead ending` && poll === 1 ? [`a`] : []
-        return signals(leads, poll !== 2 || scenario !== `a full queue`)
-      },
-      pass: async () => {
-        starts.push(poll)
-      },
-      now: () => poll * POLL_MS,
-      sleep: async () => {
-        if (++poll > 5) controller.abort()
-      },
-      log: () => {},
-    }, controller.signal)
-    expect(starts).toEqual(expected)
-  })
+  for (const limit of [`graphqlReset`, `restReset`]) {
+    Deno.test(`${limit} with ${scenario}`, async () => {
+      const controller = new AbortController()
+      let poll = 1
+      const starts: number[] = []
+      await dispatch({
+        [limit]: () =>
+          scenario === `a reset already past and a later reset`
+            ? (poll >= 3 ? 4 * POLL_MS : 2 * POLL_MS - 1)
+            : 2 * POLL_MS,
+        refreshUsage: async () => {},
+        read: async () => {
+          if (poll === 2 && scenario === `a failed signal read`) throw secret()
+          if (poll === 2 && scenario === `a stop during the read`) controller.abort()
+          const leads = scenario === `a lead ending` && poll === 1 ? [`a`] : []
+          return signals(leads, poll !== 2 || scenario !== `a full queue`)
+        },
+        pass: async () => {
+          starts.push(poll)
+        },
+        now: () => poll * POLL_MS,
+        sleep: async () => {
+          if (++poll > 5) controller.abort()
+        },
+        log: () => {},
+      }, controller.signal)
+      expect(starts).toEqual(expected)
+    })
+  }
 }
 
 for (

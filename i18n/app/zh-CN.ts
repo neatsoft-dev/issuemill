@@ -2696,6 +2696,7 @@ export default {
   "Now.openFix": "打开修复：{issue}",
   "Now.viewCommits": "查看默认分支的提交记录",
   "Now.openRuns": "打开运行",
+  "Now.githubUsedUp": "GitHub 请求次数已用完，{time}恢复。在此之前不会合并任何拉取请求。",
   "Now.paused": "lead 已暂停",
   "Now.pausedBody": "暂停期间不会开始新的运行。",
   "Now.resumesAt": "将于<value>{time}</value>恢复。",

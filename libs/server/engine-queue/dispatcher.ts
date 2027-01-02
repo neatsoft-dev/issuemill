@@ -247,6 +247,8 @@ export interface DispatcherDeps {
   pushes?(): Promise<void>
   /** Last confirmed GraphQL reset in milliseconds, even if it passed between polls. */
   graphqlReset?(): number
+  /** When GitHub takes REST requests again, in milliseconds, even if it passed between polls. */
+  restReset?(): number
   /** This poll's signals; throws when the mirror cannot be read. */
   read(): Promise<Signals>
   /** Run one pass to its end, and answer the after part it leaves for the merge chain, if any. */
@@ -697,8 +699,10 @@ async function polling(
   // Keep the request across failed reads until a pass starts.
   let refilled = false
   let recheckAt = Infinity
-  let announcedReset = 0
-  let handledReset = 0
+  const limits = [
+    { name: `GraphQL`, read: deps.graphqlReset, reset: 0, announced: 0, handled: 0 },
+    { name: `REST`, read: deps.restReset, reset: 0, announced: 0, handled: 0 },
+  ]
   const failed = (operation: string, error: unknown) =>
     deps.log(`dispatcher: ${operation} failed: ${failureCategory(error)}`)
   const passes = async () => {
@@ -737,14 +741,13 @@ async function polling(
       await deps.pushes?.().catch((error) =>
         deps.log(`dispatcher: push work failed: ${failureCategory(error)}`)
       )
-      const reset = deps.graphqlReset?.() ?? 0
-      if (reset > announcedReset) {
-        announcedReset = reset
-        if (reset > deps.now()) {
-          deps.log(
-            `dispatcher: GitHub GraphQL rate limited, retry at ${new Date(reset).toISOString()}`,
-          )
-        }
+      for (const limit of limits) {
+        limit.reset = limit.read?.() ?? 0
+        if (limit.reset <= limit.announced) continue
+        limit.announced = limit.reset
+        if (limit.reset <= deps.now()) continue
+        const until = new Date(limit.reset).toISOString()
+        deps.log(`dispatcher: GitHub ${limit.name} rate limited, retry at ${until}`)
       }
       let signals: Signals
       try {
@@ -760,8 +763,9 @@ async function polling(
       if (readFailure !== undefined) deps.log(`dispatcher: signals readable again`)
       readFailure = undefined
       const now = deps.now()
-      if (reset > handledReset && reset <= now) {
-        handledReset = reset
+      for (const limit of limits) {
+        if (limit.reset <= limit.handled || limit.reset > now) continue
+        limit.handled = limit.reset
         refilled = true
       }
       const next = decide(memo, signals, now, refilled || now >= recheckAt)

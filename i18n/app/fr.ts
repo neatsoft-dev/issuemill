@@ -3328,6 +3328,8 @@ export default {
   "Now.openFix": "Ouvrir le correctif, {issue}",
   "Now.viewCommits": "Voir les commits de la branche par défaut",
   "Now.openRuns": "Ouvrir Exécutions",
+  "Now.githubUsedUp":
+    "Le quota de requêtes GitHub est épuisé. Retour à la normale : {time}. Aucune pull request n’est fusionnée d’ici là.",
   "Now.paused": "Le lead est en pause",
   "Now.pausedBody": "Aucune nouvelle exécution ne démarre tant qu’il est en pause.",
   "Now.resumesAt": "Reprise à <value>{time}</value>.",

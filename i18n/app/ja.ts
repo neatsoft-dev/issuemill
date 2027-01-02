@@ -2948,6 +2948,8 @@ export default {
   "Now.openFix": "修正を開く：{issue}",
   "Now.viewCommits": "デフォルトブランチのコミットを表示",
   "Now.openRuns": "実行を開く",
+  "Now.githubUsedUp":
+    "GitHub へのリクエストは{time}まで上限に達しています。それまでプルリクエストはマージされません。",
   "Now.paused": "リードは一時停止中です",
   "Now.pausedBody": "一時停止中は新しい実行を始めません。",
   "Now.resumesAt": "<value>{time}</value>に再開します。",

@@ -3421,6 +3421,7 @@ export default {
   "Now.openFix": "فتح الإصلاح، {issue}",
   "Now.viewCommits": "عرض التزامات الفرع الافتراضي",
   "Now.openRuns": "فتح التشغيلات",
+  "Now.githubUsedUp": "نفدت طلبات GitHub المتاحة، وستعود عند {time}. لن يُدمج أي طلب دمج قبل ذلك.",
   "Now.paused": "القائد متوقف مؤقتًا",
   "Now.pausedBody": "لا يبدأ أي تشغيل جديد ما دام متوقفًا.",
   "Now.resumesAt": "يُستأنف عند <value>{time}</value>.",

@@ -64,9 +64,10 @@ export function nowAlarms(overview: EngineOverview): NowAlarm[] {
   ]
 }
 
-/** One warning banner: the lead's pause, or how far the "Needs you" list can be trusted. */
+/** One warning banner: the lead's pause, GitHub's used-up requests, or how far the "Needs you" list can be trusted. */
 export type NowBanner =
   | { kind: `paused`; reason: string; until: string | null }
+  | { kind: `github`; until: string }
   | { kind: `stale`; checkedAt: string }
   | { kind: `unread`; repo: string }
 
@@ -84,18 +85,20 @@ export function dayAwareTime(
 
 /**
  * The warnings under the alarms: the lead's pause with its reason (no button: this page cannot
- * resume it), the newest GitHub check older than {@link STALE_CHECK_MS}, then
+ * resume it), GitHub's requests used up until a time, the newest GitHub check older than {@link STALE_CHECK_MS}, then
  * one per repository the last check could not read. A list never checked has no stale banner.
  */
 export function nowBanners(overview: EngineOverview): NowBanner[] {
   const { checkedAt, failures } = overview.waiting
   const { paused, pausedUntil } = overview.banner ?? { paused: null, pausedUntil: null }
+  const github = overview.banner?.githubUntil ?? null
   const stale = checkedAt !== null &&
     Date.parse(overview.now) - Date.parse(checkedAt) > STALE_CHECK_MS
   return [
     ...(paused !== null
       ? [{ kind: `paused` as const, reason: paused, until: pausedUntil ?? null }]
       : []),
+    ...(github !== null ? [{ kind: `github` as const, until: github }] : []),
     ...(stale ? [{ kind: `stale` as const, checkedAt: checkedAt! }] : []),
     ...failures.map((failure) => ({ kind: `unread` as const, repo: failure.repo })),
   ]

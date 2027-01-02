@@ -551,6 +551,11 @@ export interface OverviewBanner {
    * older copy: Now shows no end.
    */
   pausedUntil?: string | null
+  /**
+   * When GitHub takes the engine's requests again, as an ISO time; `null` while it does. Absent from
+   * an older server or the device's older copy.
+   */
+  githubUntil?: string | null
   /** Today's spend in micros, millionths of a dollar ({@link AdminOverview.todayMicros}). */
   todayMicros: number
   /**

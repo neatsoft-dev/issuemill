@@ -3189,6 +3189,8 @@ export default {
   "Now.openFix": "Korrektur öffnen, {issue}",
   "Now.viewCommits": "Commits des Standardbranches ansehen",
   "Now.openRuns": "Läufe öffnen",
+  "Now.githubUsedUp":
+    "Die GitHub-Anfragen sind aufgebraucht und ab {time} wieder verfügbar. Bis dahin wird kein Pull-Request gemergt.",
   "Now.paused": "Der Lead ist pausiert",
   "Now.pausedBody": "Solange er pausiert ist, startet kein neuer Lauf.",
   "Now.resumesAt": "Geht um <value>{time}</value> weiter.",

@@ -3005,6 +3005,8 @@ export default {
   "Now.openFix": "Open the fix, {issue}",
   "Now.viewCommits": "View default branch commits",
   "Now.openRuns": "Open Runs",
+  "Now.githubUsedUp":
+    "GitHub requests are used up until {time}. No pull request merges before then.",
   "Now.paused": "The lead is paused",
   "Now.pausedBody": "No new run starts while it is paused.",
   "Now.resumesAt": "Resumes at <value>{time}</value>.",

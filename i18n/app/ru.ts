@@ -3352,6 +3352,8 @@ export default {
   "Now.openFix": "Открыть исправление, {issue}",
   "Now.viewCommits": "Посмотреть коммиты ветки по умолчанию",
   "Now.openRuns": "Открыть запуски",
+  "Now.githubUsedUp":
+    "Лимит запросов к GitHub исчерпан. Он обновится: {time}. До этого пул-реквесты не вливаются.",
   "Now.paused": "Лид на паузе",
   "Now.pausedBody": "Пока он на паузе, новые запуски не начинаются.",
   "Now.resumesAt": "Продолжит в <value>{time}</value>.",

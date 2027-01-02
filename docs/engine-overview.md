@@ -73,7 +73,9 @@ every app language; durations stay English until #539):
    else the mirrored one (no button,
    so it is no red alarm: `engine.pause.set` lifts the own pause, and `agent-run unpause` on the old
    engine lifts the mirrored one); a timed own pause says "Resumes at 18:30." (`banner.pausedUntil`;
-   the date too when the end is not today) and the page reads again when it passes; the newest
+   the date too when the end is not today) and the page reads again when it passes; until when
+   GitHub's [requests are used up](queue-dispatch.md#when-githubs-requests-run-out)
+   (`banner.githubUntil`); the newest
    GitHub check older than 15 minutes (with its date when not today), and one per
    repository the last check could not read or whose list it cut, both from the new engine's
    `waiting_checks`.
