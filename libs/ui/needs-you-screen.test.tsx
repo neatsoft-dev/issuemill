@@ -310,4 +310,94 @@ describe(`NeedsYouScreen`, () => {
     await act(() => one(`needs-you-row-undo`)!.click())
     expect(undone).toEqual([answerId])
   })
+
+  it(`keeps the next open item at the same screen y after answering and adds spacer when short`, async () => {
+    const r1 = makeRow(3, { title: `First?` })
+    const r2 = makeRow(2, { title: `Second?` })
+    const r3 = makeRow(1, { title: `Third?` })
+    const origScrollBy = globalThis.scrollBy
+    const origInnerHeight = globalThis.innerHeight
+    const origScrollY = globalThis.scrollY
+    const scrolls: number[] = []
+    let currentScrollY = 0
+    const docEl = window.document.documentElement
+    const origScrollHeight = Object.getOwnPropertyDescriptor(docEl, `scrollHeight`)
+    Object.defineProperty(docEl, `scrollHeight`, {
+      configurable: true,
+      get: () => 950 + parseInt(one(`needs-you-spacer`)?.style.height || `0`, 10),
+    })
+    Object.assign(globalThis, {
+      innerHeight: 900,
+      scrollY: 0,
+      scrollBy: (_x: number, y: number) => {
+        scrolls.push(y)
+        currentScrollY += y
+        Object.assign(globalThis, { scrollY: currentScrollY })
+      },
+    })
+    const origGetRect = window.Element.prototype.getBoundingClientRect
+    window.Element.prototype.getBoundingClientRect = function () {
+      const e2e = this.getAttribute(`data-e2e`)
+      if (e2e === `needs-you-open-card`) {
+        const heading = this.querySelector(`h3`)?.textContent
+        // Before answering, First? sits at y=200. After answering, Second? renders at y=264 (64px lower)
+        // because the answered row sits above it.
+        const base = heading === `Second?` ? 264 : 200
+        const top = base - currentScrollY
+        return new window.DOMRect(0, top, 600, 120)
+      }
+      return origGetRect.call(this)
+    }
+    try {
+      await mount({ overview: makeOverview([r1, r2, r3]) })
+      expect(one(`needs-you-open-card`)?.querySelector(`h3`)?.textContent).toBe(`First?`)
+      const btn = [...one(`needs-you-open-card`)!.querySelectorAll(`button`)].find((b) =>
+        b.textContent?.includes(`Option A`)
+      )
+      await act(() => btn!.click())
+      expect(one(`needs-you-open-card`)?.querySelector(`h3`)?.textContent).toBe(`Second?`)
+      // Should have scrolled by +64px to align Second? with First?'s previous y=200.
+      expect(scrolls.reduce((a, b) => a + b, 0)).toBe(64)
+      // Since scrollHeight (950) - innerHeight (900) = 50 < 64, spacerHeight must be added (>= 14).
+      const spacer = one(`needs-you-spacer`)
+      expect(spacer).not.toBeNull()
+      expect(parseInt(spacer!.style.height, 10)).toBeGreaterThanOrEqual(14)
+    } finally {
+      window.Element.prototype.getBoundingClientRect = origGetRect
+      if (origScrollHeight) Object.defineProperty(docEl, `scrollHeight`, origScrollHeight)
+      else delete (docEl as unknown as Record<string, unknown>).scrollHeight
+      Object.assign(globalThis, {
+        scrollBy: origScrollBy,
+        innerHeight: origInnerHeight,
+        scrollY: origScrollY,
+      })
+    }
+  })
+
+  it(`reopens an undone item in its place and focuses its heading`, async () => {
+    const r1 = makeRow(2, { title: `First?` })
+    const r2 = makeRow(1, { title: `Second?` })
+    const answerId = `01900000-0000-7000-8000-00000000bbbb`
+    const answeredR1: WaitingRow = {
+      ...r1,
+      answer: { id: answerId, kind: `answer`, option: `Option A`, note: null, at: NOW },
+    }
+    await mount({ overview: makeOverview([r1, r2]) })
+    // r1 is answered here; r2 opens.
+    await mount({
+      overview: makeOverview([answeredR1, r2]),
+      answeredHere: new Set([waitingKey(r1)]),
+    })
+    expect(one(`needs-you-answered-row`)).not.toBeNull()
+    expect(one(`needs-you-open-card`)?.querySelector(`h3`)?.textContent).toBe(`Second?`)
+
+    // Undo completes: r1 becomes unanswered again and leaves answeredHere.
+    await mount({
+      overview: makeOverview([r1, r2]),
+      answeredHere: new Set(),
+    })
+    const openHeading = one(`needs-you-open-card`)?.querySelector(`h3`)
+    expect(openHeading?.textContent).toBe(`First?`)
+    expect(window.document.activeElement).toBe(openHeading)
+  })
 })

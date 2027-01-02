@@ -229,14 +229,14 @@ export function shortcutsMenuItems(
  *
  * - The top of the 72 px rail is the group switcher ({@link GroupPicker}) when `groupPicker` is
  *   given: the group Limits and Projects show.
- * - The middle of the 72 px rail is Issuemill's six pages ({@link navItems}), Now with the count
- *   of what needs the owner.
+ * - The middle of the 72 px rail is Issuemill's seven pages ({@link navItems}), Now with the count
+ *   of alarms and Needs you with the count of Do first items.
  * - The bottom is the connection while it is not live, then the account menu: the person's name and
  *   portrait, which open the profile, then Keyboard shortcuts on a device with a fine pointer, then
  *   Sign out. The theme is chosen on the profile only.
  *
  * On a phone the tab bar holds the first four pages, and its last slot is "Account": the avatar,
- * opening a sheet with Limits and Chat, the groups ({@link GroupSheet}) and the account's choices.
+ * opening a sheet with Spend, Limits and Chat, the groups ({@link GroupSheet}) and the account's choices.
  *
  * Seed's notes, tags, groups, notifications and billing keep their pages, reached by address, but
  * the frame links to none of them.

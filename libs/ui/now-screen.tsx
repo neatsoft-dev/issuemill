@@ -1,8 +1,8 @@
 /**
  * Now (spy4x/ringmaster-prototype#195): the operator's home. Its first line says whether anything needs the
  * owner; under it come today's spend, the alarms he can act on, the runs going now and "Needs you".
- * **Answer next** (`a`), or Enter on a "Needs you" row, hands the question to the decision dock
- * (`decision-dock.tsx`), which answers one row at a time.
+ * **Answer next** (`a`), or Enter on a "Needs you" row, opens the Needs you page
+ * (`needs-you-screen.tsx`) on that row.
  *
  * @module
  */

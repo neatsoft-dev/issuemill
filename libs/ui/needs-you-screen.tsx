@@ -255,6 +255,7 @@ function NeedsYouBody(
   const openItemRef = useRef<HTMLDivElement | null>(null)
   const prevOpenTop = useRef<number | null>(null)
   const prevOpenKey = useRef<string | null>(openKey)
+  const anchorNextOpen = useRef<number | null>(null)
   const focusNextKey = useRef<string | null>(null)
   const [spacerHeight, setSpacerHeight] = useState(0)
 
@@ -316,8 +317,10 @@ function NeedsYouBody(
     const nextSettled = new Map(settled)
 
     // Remove any settled row that became unanswered again (e.g., after Undo).
-    for (const key of nextSettled.keys()) {
+    let reopenedKey: string | null = null
+    for (const [key, entry] of nextSettled) {
       if (liveUnansweredMap.has(key)) {
+        if (entry.state === `answered`) reopenedKey = key
         nextSettled.delete(key)
         changed = true
       }
@@ -354,7 +357,11 @@ function NeedsYouBody(
 
     if (changed) {
       setSettled(nextSettled)
-      if (openKey !== null && nextSettled.get(openKey)?.state === `answered`) {
+      if (reopenedKey !== null) {
+        setGuardAfterAnswer(false)
+        setOpenKey(reopenedKey)
+        focusNextKey.current = reopenedKey
+      } else if (openKey !== null && nextSettled.get(openKey)?.state === `answered`) {
         const nextUnanswered = liveUnanswered.find((r) => waitingKey(r) !== openKey)
         setOpenKey(nextUnanswered ? waitingKey(nextUnanswered) : null)
       }
@@ -408,28 +415,55 @@ function NeedsYouBody(
     if (!el) {
       prevOpenTop.current = null
       prevOpenKey.current = openKey
+      anchorNextOpen.current = null
       return
     }
     const newTop = el.getBoundingClientRect().top
-    if (
-      prevOpenKey.current === openKey &&
-      prevOpenTop.current !== null &&
-      Math.abs(newTop - prevOpenTop.current) > 0.5
-    ) {
-      globalThis.scrollBy?.(0, newTop - prevOpenTop.current)
+    const targetTop = anchorNextOpen.current !== null
+      ? anchorNextOpen.current
+      : prevOpenKey.current === openKey && prevOpenTop.current !== null
+      ? prevOpenTop.current
+      : null
+    if (targetTop !== null) {
+      const delta = newTop - targetTop
+      if (Math.abs(delta) > 0.5) {
+        if (delta > 0) {
+          const doc = el.ownerDocument?.documentElement
+          const maxScroll = doc
+            ? Math.max(
+              0,
+              doc.scrollHeight - (globalThis.innerHeight ?? 0) - (globalThis.scrollY ?? 0),
+            )
+            : 0
+          if (maxScroll < delta) {
+            setSpacerHeight((h) => h + Math.ceil(delta - maxScroll))
+            return
+          }
+        }
+        globalThis.scrollBy?.(0, delta)
+        if (Math.abs(el.getBoundingClientRect().top - targetTop) <= 1) {
+          anchorNextOpen.current = null
+        }
+      } else {
+        anchorNextOpen.current = null
+      }
     }
     prevOpenTop.current = el.getBoundingClientRect().top
     prevOpenKey.current = openKey
   })
 
-  // Record the open item's position continuously on scroll.
+  // Record the open item's position continuously on scroll and resize.
   useEffect(() => {
-    const onScroll = () => {
+    const record = () => {
       const el = openItemRef.current
       if (el) prevOpenTop.current = el.getBoundingClientRect().top
     }
-    globalThis.addEventListener?.(`scroll`, onScroll, { passive: true })
-    return () => globalThis.removeEventListener?.(`scroll`, onScroll)
+    globalThis.addEventListener?.(`scroll`, record, { passive: true })
+    globalThis.addEventListener?.(`resize`, record, { passive: true })
+    return () => {
+      globalThis.removeEventListener?.(`scroll`, record)
+      globalThis.removeEventListener?.(`resize`, record)
+    }
   }, [])
 
   // Clear bottom spacer when the person scrolls upward.
@@ -482,14 +516,10 @@ function NeedsYouBody(
       setGuardAfterAnswer(true)
       setOpenKey(nextKey)
       focusNextKey.current = nextKey
-      // Keep the new open item at the same screen y by adding a temporary bottom spacer if needed.
+      // Keep the new open item at the same screen y; useLayoutEffect adds a bottom spacer if needed.
       if (prevTop !== null) {
         prevOpenTop.current = prevTop
-        const docHeight = openItemRef.current?.ownerDocument?.documentElement?.scrollHeight ?? 0
-        const viewHeight = globalThis.innerHeight ?? 0
-        if (docHeight > 0 && viewHeight > 0 && prevTop > viewHeight * 0.4) {
-          setSpacerHeight((h) => Math.max(h, Math.ceil(prevTop)))
-        }
+        anchorNextOpen.current = prevTop
       }
     } else {
       setOpenKey(null)

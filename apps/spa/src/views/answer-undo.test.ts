@@ -168,7 +168,7 @@ describe(`the answer and Undo controller`, () => {
     })
     const toasts = createToastStore()
     const undo = createAnswerUndo(answers, toasts)
-    // What `DecisionDockView` does: the expanded dock's visibility opens and closes its line.
+    // Keeps the answered view open while its last answer saves and offers Undo on its line.
     const shown: boolean[] = []
     let was = false
     const stop = effect(() => {
