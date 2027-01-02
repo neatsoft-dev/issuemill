@@ -82,44 +82,6 @@ const firstLines = (body: string) => body.split(/\r\n|\r|\n/).slice(0, 2).join(`
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-/**
- * Removes `in-progress` from `issue` when it carries it, and posts {@link mergedComment} unless a
- * comment by the owner already starts with it. A failed read or an outside issue gets no writes.
- * A failed write is one line and the other write still goes.
- */
-async function closeIssue(
-  github: Pick<GitHub, `viewIssue` | `removeLabel` | `commentIssue`>,
-  pr: string,
-  issue: string,
-): Promise<string[]> {
-  const read = await github.viewIssue(issue).catch((error) => messageOf(error))
-  if (typeof read === `string`) return [`${issue} not closed out: ${read}`]
-  const owner = install().owner
-  if (read.author.login !== owner) return [`${issue} not closed out: outside author`]
-  const lines: string[] = []
-  if (read.labels.some(({ name }) => name === IN_PROGRESS)) {
-    lines.push(
-      await github.removeLabel(issue, IN_PROGRESS).then(
-        () => `removed ${IN_PROGRESS} from ${issue}`,
-        (error) => `${issue} keeps ${IN_PROGRESS}: ${messageOf(error)}`,
-      ),
-    )
-  }
-  const body = mergedComment(pr)
-  const posted = read.comments.some((comment) =>
-    comment.author?.login === owner && firstLines(comment.body) === body
-  )
-  if (!posted) {
-    lines.push(
-      await github.commentIssue(issue, body).then(
-        () => `commented the merge on ${issue}`,
-        (error) => `${issue} got no merge comment: ${messageOf(error)}`,
-      ),
-    )
-  }
-  return lines
-}
-
 /** The GitHub operation that failed during post-merge cleanup. */
 export type CleanupOperation =
   | `mergeView`
@@ -313,7 +275,7 @@ export interface MergedPull {
 }
 
 /**
- * Closes out `merged` just after its merge: each issue first ({@link closeIssue}), then the
+ * Closes out `merged` just after its merge: each issue first ({@link closeOutIssues}), then the
  * checkout ({@link cleanCheckout}) when `checkouts` is given; a host without it cleans none. One
  * failure never stops the rest. Never throws.
  */
@@ -322,8 +284,7 @@ export async function closeOut(
   checkouts: CheckoutPorts | null,
   merged: MergedPull,
 ): Promise<string[]> {
-  const lines: string[] = []
-  for (const issue of merged.issues) lines.push(...await closeIssue(github, merged.pr, issue))
+  const { lines } = await closeOutIssues(github, merged.pr, merged.issues)
   if (!checkouts) return lines
   const cleaned = await cleanCheckout(checkouts, merged.pr, merged.branch, merged.head).catch(
     (error) => [`no checkout cleaned: ${messageOf(error)}`],

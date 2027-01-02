@@ -537,3 +537,219 @@ Deno.test(`closeNarrowedDetailed treats CRLF comment body as already posted`, as
     [`gh`, `issue`, `close`, `5`, `-R`, REPO, `--reason`, `completed`],
   ])
 })
+
+Deno.test(`concurrent finish() calls for different PRs preserve both entries`, async () => {
+  const fake = fakeGh()
+  openIssue(fake, 1)
+  openIssue(fake, 2)
+  const store = new Map<string, string>()
+  let releaseGets!: () => void
+  const getsGate = new Promise<void>((resolve) => {
+    releaseGets = resolve
+  })
+  let getCount = 0
+
+  const marks: PushMarks = {
+    async get(key) {
+      const value = store.get(key) ?? null
+      getCount += 1
+      if (getCount === 1) {
+        // Yield after reading so an unserialized second caller reads the same stale snapshot.
+        const timer = setTimeout(releaseGets, 20)
+        await getsGate
+        clearTimeout(timer)
+      } else {
+        releaseGets()
+      }
+      return value
+    },
+    set(key, value) {
+      store.set(key, value)
+      return Promise.resolve()
+    },
+    clear(key) {
+      store.delete(key)
+      return Promise.resolve()
+    },
+  }
+
+  const failingGithub = ghCli(async (argv, options) => {
+    if (argv[1] === `issue` && argv[2] === `comment`) {
+      throw new Error(`quota exhausted`)
+    }
+    return await fake.exec(argv, options)
+  })
+
+  const runner = mergeCleanups({
+    github: failingGithub,
+    marks,
+    now: () => new Date(`2027-01-02T10:00:00Z`),
+  })
+
+  await Promise.all([
+    runner.finish(
+      {
+        pr: `${REPO}#10`,
+        head: HEAD,
+        branch: `feat/10`,
+        issues: [`${REPO}#1`],
+        builtFor: null,
+        body: `Closes #1.`,
+      },
+      null,
+    ),
+    runner.finish(
+      {
+        pr: `${REPO}#20`,
+        head: HEAD,
+        branch: `feat/20`,
+        issues: [`${REPO}#2`],
+        builtFor: null,
+        body: `Closes #2.`,
+      },
+      null,
+    ),
+  ])
+
+  const saved = JSON.parse(store.get(PENDING_CLEANUPS_KEY) ?? `[]`) as { pr: string }[]
+  expect(saved.map((e) => e.pr).sort()).toEqual([`${REPO}#10`, `${REPO}#20`])
+})
+
+Deno.test(`finish() during in-flight resume() keeps the new entry when resume() finishes`, async () => {
+  const pr10 = `${REPO}#10`
+  const pr20 = `${REPO}#20`
+  const fake = fakeGh()
+  openIssue(fake, 1)
+  openIssue(fake, 2)
+  fake.mergeViews.set(pr10, mergedView({ body: `Closes #1.` }))
+
+  const marks = memoryMarks()
+  const nowMs = Date.parse(`2027-01-02T10:00:00Z`)
+  await marks.set(
+    PENDING_CLEANUPS_KEY,
+    JSON.stringify([{
+      pr: pr10,
+      head: HEAD,
+      ordinary: [`${REPO}#1`],
+      narrowed: null,
+      nextRetryAt: nowMs,
+      operation: `commentIssue`,
+    }]),
+  )
+
+  let enteredMergeView!: () => void
+  const mergeViewStarted = new Promise<void>((resolve) => {
+    enteredMergeView = resolve
+  })
+  let releaseMergeView!: () => void
+  const mergeViewGate = new Promise<void>((resolve) => {
+    releaseMergeView = resolve
+  })
+
+  const github = ghCli(async (argv, options) => {
+    if (argv[1] === `issue` && argv[2] === `comment` && argv[3] === `2`) {
+      throw new Error(`quota exhausted`)
+    }
+    return await fake.exec(argv, options)
+  })
+  const wrapped: MergeCleanupDepsGithub = {
+    ...github,
+    async mergeView(pr) {
+      if (pr === pr10) {
+        enteredMergeView()
+        await mergeViewGate
+      }
+      return await github.mergeView(pr)
+    },
+  }
+
+  const runner = mergeCleanups({
+    github: wrapped,
+    marks,
+    now: () => new Date(nowMs),
+  })
+
+  const resumePromise = runner.resume()
+  await mergeViewStarted
+
+  const finishLines = await runner.finish(
+    {
+      pr: pr20,
+      head: HEAD,
+      branch: `feat/20`,
+      issues: [`${REPO}#2`],
+      builtFor: null,
+      body: `Closes #2.`,
+    },
+    null,
+  )
+  expect(finishLines.some((l) => l.includes(`cleanup pending`))).toBe(true)
+
+  releaseMergeView()
+  await resumePromise
+
+  const saved = JSON.parse(marks.store.get(PENDING_CLEANUPS_KEY) ?? `[]`) as { pr: string }[]
+  expect(saved.map((e) => e.pr)).toEqual([pr20])
+})
+
+type MergeCleanupDepsGithub = Pick<
+  GitHub,
+  | `mergeView`
+  | `viewIssue`
+  | `removeLabel`
+  | `commentIssue`
+  | `repoName`
+  | `stepIssues`
+  | `closeIssue`
+>
+
+Deno.test(`finish() on corrupt JSON logs not saved, keeps cached nextRetryAt, and preserves store`, async () => {
+  const fake = fakeGh()
+  openIssue(fake, 1)
+  const marks = memoryMarks()
+  const nowMs = Date.parse(`2027-01-02T10:00:00Z`)
+  const retryAt = nowMs + 120_000
+  await marks.set(
+    PENDING_CLEANUPS_KEY,
+    JSON.stringify([{
+      pr: `${REPO}#10`,
+      head: HEAD,
+      ordinary: [`${REPO}#1`],
+      narrowed: null,
+      nextRetryAt: retryAt,
+      operation: `commentIssue`,
+    }]),
+  )
+
+  const failingGithub = ghCli(async (argv, options) => {
+    if (argv[1] === `issue` && argv[2] === `comment`) {
+      throw new Error(`quota exhausted`)
+    }
+    return await fake.exec(argv, options)
+  })
+  const runner = mergeCleanups({
+    github: failingGithub,
+    marks,
+    now: () => new Date(nowMs),
+  })
+  await runner.load()
+  expect(runner.nextRetryAt()).toBe(retryAt)
+
+  await marks.set(PENDING_CLEANUPS_KEY, `{corrupt`)
+  const lines = await runner.finish(
+    {
+      pr: PR,
+      head: HEAD,
+      branch: BRANCH,
+      issues: [`${REPO}#1`],
+      builtFor: null,
+      body: `Closes #1.`,
+    },
+    null,
+  )
+
+  expect(lines.some((l) => l.includes(`not saved`))).toBe(true)
+  expect(lines.some((l) => l.includes(`cleanup pending`))).toBe(false)
+  expect(runner.nextRetryAt()).toBe(retryAt)
+  expect(marks.store.get(PENDING_CLEANUPS_KEY)).toBe(`{corrupt`)
+})

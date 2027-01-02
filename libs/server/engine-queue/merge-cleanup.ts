@@ -16,6 +16,7 @@ import {
   type CleanupFailure,
   closeOutIssues,
 } from "./close-out.ts"
+import { failureCategory } from "./failure.ts"
 import type { GitHub } from "./github.ts"
 import { closeNarrowedDetailed } from "./narrowed.ts"
 import { repoOf } from "./refs.ts"
@@ -59,8 +60,8 @@ export interface MergeCleanupInput {
 export interface MergeCleanups {
   /** Runs post-merge issue cleanup and independent checkout cleanup, saving unfinished work. */
   finish(input: MergeCleanupInput, checkouts: CheckoutPorts | null): Promise<string[]>
-  /** Retries due unfinished cleanups (optionally restricted to `onlyRepos`). Never throws. */
-  resume(onlyRepos?: readonly string[]): Promise<string[]>
+  /** Retries due unfinished cleanups. Never throws. */
+  resume(): Promise<string[]>
   /** Earliest `nextRetryAt` in milliseconds across loaded pending entries, or `0` if none. */
   nextRetryAt(): number
   /** Loads pending cleanups from the store into memory so {@link nextRetryAt} survives restarts. */
@@ -110,14 +111,14 @@ async function readPending(
   try {
     raw = await marks.get(PENDING_CLEANUPS_KEY)
   } catch (error) {
-    return { entries: [], error: `merge cleanups not read: ${messageOf(error)}` }
+    return { entries: [], error: `merge cleanups not read: ${failureCategory(error)}` }
   }
   if (!raw) return { entries: [], error: null }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch (error) {
-    return { entries: [], error: `merge cleanups corrupt JSON: ${messageOf(error)}` }
+    return { entries: [], error: `merge cleanups corrupt JSON: ${failureCategory(error)}` }
   }
   const checked = PendingCleanupsSchema(parsed)
   if (checked instanceof type.errors) {
@@ -131,10 +132,25 @@ async function writePending(marks: PushMarks, entries: PendingCleanup[]): Promis
   else await marks.set(PENDING_CLEANUPS_KEY, JSON.stringify(entries))
 }
 
+type ResumeOutcome =
+  | { kind: `drop` }
+  | { kind: `update`; entry: PendingCleanup }
+
 /** Creates a {@link MergeCleanups} backed by `deps.marks`. */
 export function mergeCleanups(deps: MergeCleanupDeps): MergeCleanups {
   const retryDelayMs = deps.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS
   let cached: PendingCleanup[] = []
+  let resuming = false
+  let storeChain: Promise<void> = Promise.resolve()
+
+  function mutateStore<T>(fn: () => Promise<T>): Promise<T> {
+    const run = storeChain.then(fn, fn)
+    storeChain = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
 
   const stopBefore = () => (deps.graphqlReset?.() ?? 0) > deps.now().getTime()
   const computeNextRetry = () => {
@@ -145,8 +161,10 @@ export function mergeCleanups(deps: MergeCleanupDeps): MergeCleanups {
 
   return {
     async load() {
-      const { entries, error } = await readPending(deps.marks)
-      if (!error) cached = entries
+      await mutateStore(async () => {
+        const { entries, error } = await readPending(deps.marks)
+        if (!error) cached = entries
+      })
     },
 
     nextRetryAt() {
@@ -193,138 +211,175 @@ export function mergeCleanups(deps: MergeCleanupDeps): MergeCleanups {
         lines.push(...cleaned)
       }
 
-      const loaded = await readPending(deps.marks)
-      if (loaded.error) lines.push(loaded.error)
-      const next = loaded.entries.filter((entry) => entry.pr !== input.pr)
-      let changed = next.length !== loaded.entries.length
-
+      let pending: PendingCleanup | null = null
+      let pendingMsg: string | null = null
       if (ordinary.remaining.length > 0 || !narrowedDone) {
         const failure = ordinary.failure ?? narrowedFailure
         const nextRetryAt = computeNextRetry()
-        next.push({
+        pending = {
           pr: input.pr,
           head: input.head,
           ordinary: ordinary.remaining,
           narrowed: narrowedDone ? null : { issue: input.builtFor!, body: input.body! },
           nextRetryAt,
           operation: failure?.operation ?? `cleanup`,
-        })
-        lines.push(pendingLine(input.pr, failure, nextRetryAt))
-        changed = true
+        }
+        pendingMsg = pendingLine(input.pr, failure, nextRetryAt)
       }
 
-      if (changed && !loaded.error) {
-        await writePending(deps.marks, next).catch((error) => {
-          lines.push(`merge cleanups not saved: ${messageOf(error)}`)
-        })
-      }
-      cached = next
+      await mutateStore(async () => {
+        const loaded = await readPending(deps.marks)
+        if (loaded.error) {
+          lines.push(pending ? `merge cleanups not saved: ${loaded.error}` : loaded.error)
+          return
+        }
+        const next = loaded.entries.filter((entry) => entry.pr !== input.pr)
+        let changed = next.length !== loaded.entries.length
+        if (pending) {
+          next.push(pending)
+          changed = true
+        }
+        if (!changed) {
+          cached = next
+          return
+        }
+        try {
+          await writePending(deps.marks, next)
+          cached = next
+          if (pendingMsg) lines.push(pendingMsg)
+        } catch (error) {
+          lines.push(`merge cleanups not saved: ${failureCategory(error)}`)
+        }
+      })
       return lines
     },
 
-    async resume(onlyRepos) {
-      const loaded = await readPending(deps.marks)
-      if (loaded.error) return [loaded.error]
-      const lines: string[] = []
-      const remainingEntries: PendingCleanup[] = []
-      let dirty = false
-      const owner = install().owner
+    async resume() {
+      if (resuming) return []
+      resuming = true
+      try {
+        const loaded = await mutateStore(() => readPending(deps.marks))
+        if (loaded.error) return [loaded.error]
+        const lines: string[] = []
+        const outcomes = new Map<string, ResumeOutcome>()
+        const owner = install().owner
 
-      for (const entry of loaded.entries) {
-        if (onlyRepos && !onlyRepos.includes(repoOf(entry.pr))) {
-          remainingEntries.push(entry)
-          continue
-        }
-        const now = deps.now().getTime()
-        const reset = deps.graphqlReset?.() ?? 0
-        if (now < entry.nextRetryAt || now < reset) {
-          if (reset > entry.nextRetryAt) {
-            remainingEntries.push({ ...entry, nextRetryAt: reset })
-            dirty = true
-          } else {
-            remainingEntries.push(entry)
-          }
-          continue
-        }
-
-        let view: Awaited<ReturnType<MergeCleanupDeps[`github`][`mergeView`]>>
-        try {
-          view = await deps.github.mergeView(entry.pr)
-        } catch (error) {
-          const nextRetryAt = computeNextRetry()
-          remainingEntries.push({ ...entry, operation: `mergeView`, nextRetryAt })
-          dirty = true
-          lines.push(
-            `${entry.pr} cleanup held (mergeView failed): ${messageOf(error)}; ` +
-              `retry at ${new Date(nextRetryAt).toISOString()}`,
-          )
-          continue
-        }
-
-        if (view.state !== `MERGED` || view.headRefOid !== entry.head) {
-          dirty = true
-          lines.push(
-            `${entry.pr} cleanup dropped: PR is ${view.state} at ${view.headRefOid.slice(0, 7)}, ` +
-              `expected MERGED at ${entry.head.slice(0, 7)}`,
-          )
-          continue
-        }
-
-        if (view.author?.login !== owner) {
-          dirty = true
-          lines.push(`${entry.pr} cleanup dropped: PR author is outside or unreadable`)
-          continue
-        }
-
-        const ordinary = await closeOutIssues(deps.github, entry.pr, entry.ordinary, stopBefore)
-        lines.push(...ordinary.lines)
-
-        let narrowedDone = true
-        let narrowedFailure: CleanupFailure | null = null
-        if (entry.narrowed) {
-          if (stopBefore()) {
-            narrowedDone = false
-            narrowedFailure = {
-              issue: entry.narrowed.issue,
-              operation: `viewIssue`,
-              error: `GitHub GraphQL rate limited`,
+        for (const entry of loaded.entries) {
+          const now = deps.now().getTime()
+          const reset = deps.graphqlReset?.() ?? 0
+          if (now < entry.nextRetryAt || now < reset) {
+            if (reset > entry.nextRetryAt) {
+              outcomes.set(entry.pr, { kind: `update`, entry: { ...entry, nextRetryAt: reset } })
             }
-          } else {
-            const narrowed = await closeNarrowedDetailed(
-              deps.github,
-              entry.pr,
-              entry.narrowed.issue,
-              view.body || entry.narrowed.body,
-            )
-            lines.push(...narrowed.lines)
-            narrowedDone = narrowed.done
-            narrowedFailure = narrowed.failure
+            continue
           }
+
+          let view: Awaited<ReturnType<MergeCleanupDeps[`github`][`mergeView`]>>
+          try {
+            view = await deps.github.mergeView(entry.pr)
+          } catch (error) {
+            const nextRetryAt = computeNextRetry()
+            outcomes.set(entry.pr, {
+              kind: `update`,
+              entry: { ...entry, operation: `mergeView`, nextRetryAt },
+            })
+            lines.push(
+              `${entry.pr} cleanup held (mergeView failed): ${messageOf(error)}; ` +
+                `retry at ${new Date(nextRetryAt).toISOString()}`,
+            )
+            continue
+          }
+
+          if (view.state !== `MERGED` || view.headRefOid !== entry.head) {
+            outcomes.set(entry.pr, { kind: `drop` })
+            lines.push(
+              `${entry.pr} cleanup dropped: PR is ${view.state} at ${
+                view.headRefOid.slice(0, 7)
+              }, ` +
+                `expected MERGED at ${entry.head.slice(0, 7)}`,
+            )
+            continue
+          }
+
+          if (view.author?.login !== owner) {
+            outcomes.set(entry.pr, { kind: `drop` })
+            lines.push(`${entry.pr} cleanup dropped: PR author is outside or unreadable`)
+            continue
+          }
+
+          const ordinary = await closeOutIssues(deps.github, entry.pr, entry.ordinary, stopBefore)
+          lines.push(...ordinary.lines)
+
+          let narrowedDone = true
+          let narrowedFailure: CleanupFailure | null = null
+          if (entry.narrowed) {
+            if (stopBefore()) {
+              narrowedDone = false
+              narrowedFailure = {
+                issue: entry.narrowed.issue,
+                operation: `viewIssue`,
+                error: `GitHub GraphQL rate limited`,
+              }
+            } else {
+              const narrowed = await closeNarrowedDetailed(
+                deps.github,
+                entry.pr,
+                entry.narrowed.issue,
+                view.body ?? entry.narrowed.body,
+              )
+              lines.push(...narrowed.lines)
+              narrowedDone = narrowed.done
+              narrowedFailure = narrowed.failure
+            }
+          }
+
+          if (ordinary.remaining.length === 0 && narrowedDone) {
+            outcomes.set(entry.pr, { kind: `drop` })
+            continue
+          }
+          const failure = ordinary.failure ?? narrowedFailure
+          const nextRetryAt = computeNextRetry()
+          outcomes.set(entry.pr, {
+            kind: `update`,
+            entry: {
+              ...entry,
+              ordinary: ordinary.remaining,
+              narrowed: narrowedDone ? null : entry.narrowed,
+              nextRetryAt,
+              operation: failure?.operation ?? `cleanup`,
+            },
+          })
+          lines.push(pendingLine(entry.pr, failure, nextRetryAt))
         }
 
-        dirty = true
-        if (ordinary.remaining.length === 0 && narrowedDone) {
-          continue
+        if (outcomes.size > 0) {
+          await mutateStore(async () => {
+            const latest = await readPending(deps.marks)
+            if (latest.error) {
+              lines.push(`merge cleanups not saved: ${latest.error}`)
+              return
+            }
+            const next: PendingCleanup[] = []
+            for (const item of latest.entries) {
+              const outcome = outcomes.get(item.pr)
+              if (!outcome) {
+                next.push(item)
+                continue
+              }
+              if (outcome.kind === `update`) next.push(outcome.entry)
+            }
+            try {
+              await writePending(deps.marks, next)
+              cached = next
+            } catch (error) {
+              lines.push(`merge cleanups not saved: ${failureCategory(error)}`)
+            }
+          })
         }
-        const failure = ordinary.failure ?? narrowedFailure
-        const nextRetryAt = computeNextRetry()
-        remainingEntries.push({
-          ...entry,
-          ordinary: ordinary.remaining,
-          narrowed: narrowedDone ? null : entry.narrowed,
-          nextRetryAt,
-          operation: failure?.operation ?? `cleanup`,
-        })
-        lines.push(pendingLine(entry.pr, failure, nextRetryAt))
+        return lines
+      } finally {
+        resuming = false
       }
-
-      if (dirty) {
-        await writePending(deps.marks, remainingEntries).catch((error) => {
-          lines.push(`merge cleanups not saved: ${messageOf(error)}`)
-        })
-      }
-      cached = remainingEntries
-      return lines
     },
   }
 }

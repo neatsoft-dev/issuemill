@@ -125,23 +125,6 @@ export async function closeNarrowed(
   issue: string | null,
   body: string | null | undefined,
 ): Promise<string[]> {
-  if (!issue || !body || issue === pr || repoOf(issue) !== repoOf(pr)) return []
-  try {
-    const view = await github.viewIssue(issue)
-    const owner = install().owner
-    if (view.state !== `OPEN` || !view.url.includes(`/issues/`) || view.author.login !== owner) {
-      return []
-    }
-    const listedAs = await github.repoName(repoOf(issue))
-    if (!scopeFinished(issue, body, await github.stepIssues(issue), listedAs)) return []
-    const comment = closingComment(pr)
-    const posted = view.comments.some(({ author, body }) =>
-      author?.login === owner && body.replaceAll(`\r\n`, `\n`) === comment
-    )
-    if (!posted) await github.commentIssue(issue, comment)
-    await github.closeIssue(issue)
-    return [`closed ${issue}: ${pr} finished its narrowed scope`]
-  } catch (error) {
-    return [`${issue} stays open: ${messageOf(error)}`]
-  }
+  const { lines } = await closeNarrowedDetailed(github, pr, issue, body)
+  return lines
 }
