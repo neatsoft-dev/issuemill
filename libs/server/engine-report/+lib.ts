@@ -12,6 +12,14 @@
  */
 
 export { main as reportCli, type ReportCliDeps } from "./cli.ts"
+export { buildDayPage, readDayListFor, readDayPageFor } from "./day-history.ts"
+export {
+  buildAndStoreDayRecords,
+  computeDailyRecords,
+  isIssueRef,
+  lastStoredEngineDate,
+} from "./day-record.ts"
+export { calendarDayBounds, isLiveBoundary, missedEngineDates } from "./day-window.ts"
 export { type Digest, digestText, type Obstacle, type ReportRun } from "./digest.ts"
 export { readGroupSections } from "./groups.ts"
 export { readDigestList, readDigestListFor, readDigestPage, readDigestPageFor } from "./history.ts"

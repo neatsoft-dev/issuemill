@@ -41,7 +41,12 @@ import {
 import { scopedPage, viewerOverview } from "@server/engine-overview/read-overview.ts"
 import { readGroupScope, readProjectGroups } from "@server/engine-settings/+lib.ts"
 import { readEngineRun } from "@server/engine-run/+lib.ts"
-import { readDigestListFor, readDigestPageFor } from "@server/engine-report/+lib.ts"
+import {
+  readDayListFor,
+  readDayPageFor,
+  readDigestListFor,
+  readDigestPageFor,
+} from "@server/engine-report/+lib.ts"
 import { readWeeklyListFor, readWeeklyPageFor } from "@server/engine-weekly/history.ts"
 import {
   chatImagesFull,
@@ -377,6 +382,10 @@ app.route(
     run: async (id, now, viewer) =>
       readEngineRun(sql, id, now, await readGroupScope(sql, viewer.id, viewer.role), viewer.id),
     checkProject: (name) => checkProject(sql, name),
+    days: async (opts, viewer) =>
+      readDayListFor(sql, await readGroupScope(sql, viewer.id, viewer.role), opts),
+    day: async (date, group, viewer) =>
+      readDayPageFor(sql, date, await readGroupScope(sql, viewer.id, viewer.role), group),
     // The stored digests hold agent text no secret scan saw: read here only, never cached.
     // Only a viewer who sees every group reads them: the text holds every group's work.
     digests: async (before, viewer) =>

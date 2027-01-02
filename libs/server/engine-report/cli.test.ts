@@ -2,7 +2,6 @@ import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { renamer } from "@server/engine-queue/+lib.ts"
 import { main, notStored, type ReportCliDeps } from "./cli.ts"
-import type { Digest } from "./digest.ts"
 import type { StoredDigest } from "./store.ts"
 import { summaryInput } from "./summary.ts"
 import { FULL, NOW, QUIET, RUNS } from "./testing/facts.ts"
@@ -184,19 +183,26 @@ function fullStored(): StoredDigest {
   }
 }
 
-const SUMMARY = `Merged 4 issues for $12.\nspy4x/shop#11 needs a chart library.`
-
-Deno.test(`--store stores the whole report and its summary and pushes nothing`, async () => {
+Deno.test(`--store stores the whole report with no AI summary and pushes nothing`, async () => {
   const w = world()
-  const asked: unknown[] = []
-  w.deps.summarise = (facts) => {
-    asked.push(facts)
-    return Promise.resolve(SUMMARY)
+  const calls: string[] = []
+  const storedDays: string[] = []
+  // Dependencies the command no longer has: a run that still reached for them would call them.
+  Object.assign(w.deps, {
+    env: { get: () => `true` },
+    push: () => calls.push(`push`),
+    summarise: () => calls.push(`summarise`),
+  })
+  w.deps.lastDayDate = () => Promise.resolve(`2026-12-16`)
+  w.deps.storeDay = (date) => {
+    storedDays.push(date)
+    return Promise.resolve()
   }
   const outcome = await main([`--store`, `--since`, `6h`], w.deps)
   expect(outcome).toEqual({ code: 0, text: FULL_TEXT })
-  expect(asked).toEqual([fullStored().facts])
-  expect(w.stored).toEqual([{ ...fullStored(), summary: SUMMARY }])
+  expect(calls).toEqual([])
+  expect(w.stored).toEqual([{ ...fullStored(), summary: null }])
+  expect(storedDays.length).toBeGreaterThan(0)
 })
 
 Deno.test(`--store never calls a push, whatever the push settings say`, async () => {
@@ -212,30 +218,43 @@ Deno.test(`--store never calls a push, whatever the push settings say`, async ()
   expect(w.stored).toEqual([fullStored()])
 })
 
-Deno.test(`a summary call that fails leaves the digest stored without one`, async () => {
+Deno.test(`--date with --store regenerates only the named engine date`, async () => {
   const w = world()
-  w.deps.summarise = () => Promise.reject(new Error(`claude is gone`))
-  const outcome = await main([`--store`, `--since`, `6h`], w.deps)
-  expect(outcome).toEqual({ code: 0, text: FULL_TEXT })
-  expect(w.stored).toEqual([fullStored()])
-})
-
-Deno.test(`a summary call that throws at once leaves the digest stored without one`, async () => {
-  const w = world()
-  w.deps.summarise = () => {
-    throw new Error(`claude is gone`)
+  const storedDays: string[] = []
+  w.deps.storeDay = (date) => {
+    storedDays.push(date)
+    return Promise.resolve()
   }
-  const outcome = await main([`--store`, `--since`, `6h`], w.deps)
-  expect(outcome).toEqual({ code: 0, text: FULL_TEXT })
-  expect(w.stored).toEqual([fullStored()])
+  const outcome = await main([`--date`, `2026-12-15`, `--store`], w.deps)
+  expect(outcome.code).toBe(0)
+  expect(storedDays).toEqual([`2026-12-15`])
+  expect(w.stored).toEqual([])
+  expect(w.reads).toEqual([])
 })
 
-Deno.test(`without --store no summary is asked for`, async () => {
+Deno.test(`--date rejects malformed or impossible calendar dates with exit 2`, async () => {
+  for (
+    const args of [[`--date`], [`--date`, `2026-02-30`], [`--date`, `not-a-date`], [
+      `--date`,
+      `2026-12-15`,
+      `--date`,
+      `2026-12-16`,
+    ]]
+  ) {
+    const w = world()
+    const outcome = await main(args, w.deps)
+    expect(outcome.code, args.join(` `)).toBe(2)
+    expect(w.reads).toEqual([])
+    expect(w.stored).toEqual([])
+  }
+})
+
+Deno.test(`--date with --store returns exit 1 when storeDay fails`, async () => {
   const w = world()
-  let asked = 0
-  w.deps.summarise = () => Promise.resolve(`${asked++}`)
-  await main([`--since`, `6h`], w.deps)
-  expect(asked).toBe(0)
+  w.deps.storeDay = () => Promise.reject(new Error(`db offline`))
+  const outcome = await main([`--date`, `2026-12-15`, `--store`], w.deps)
+  expect(outcome.code).toBe(1)
+  expect(outcome.text).toContain(`Digest not stored: db offline.`)
 })
 
 Deno.test(`--since sets the window`, async () => {
@@ -445,18 +464,13 @@ Deno.test(`the window's stretches reach the report, and a reader that fails leav
 /** A reader of names on which `acme/shop` is now `acme/store`. */
 const toStore = () => Promise.resolve(renamer(new Map([[`acme/shop`, `acme/store`]])))
 
-Deno.test(`the report and its summary show current names; stored facts and groups do not`, async () => {
+Deno.test(`the report shows current names; stored facts and groups do not`, async () => {
   const w = world()
-  const summarised: Digest[] = []
   const grouped: unknown[] = []
   w.deps.names = toStore
   w.deps.groups = (_since, _now, done) => {
     grouped.push(done)
     return Promise.resolve([])
-  }
-  w.deps.summarise = (facts) => {
-    summarised.push(facts)
-    return Promise.resolve(null)
   }
   const outcome = await main([`--store`, `--since`, `6h`], w.deps)
   expect(outcome.text).toContain(`acme/store#`)
@@ -465,9 +479,6 @@ Deno.test(`the report and its summary show current names; stored facts and group
   const facts = { ...fullStored().facts, groups: [] }
   expect(w.stored).toEqual([{ ...fullStored(), text: outcome.text, facts }])
   expect(grouped).toEqual([FULL.done])
-  expect(summarised[0].done.map(({ issue }) => issue)).toEqual(
-    FULL.done.map(({ issue }) => issue.replace(`acme/shop`, `acme/store`)),
-  )
 })
 
 Deno.test(`a reader of names that fails leaves the registered names and the report goes out`, async () => {
