@@ -6,7 +6,6 @@ import type {
   LoadLimitsChange,
   PauseChange,
   PrioritiesChange,
-  ProjectAccountChange,
   ProjectChecksChange,
   ProjectGroupChange,
   ProjectLiveChange,
@@ -16,6 +15,7 @@ import type {
   WaitingAnswer,
   WeeklyIdea,
   WorkstationCpuChange,
+  WorkstationCpuRetryResult,
 } from "@domain/engine"
 import type { Actor } from "@domain/identity"
 import type { Operations } from "@spy4x/realtime/operations"
@@ -33,7 +33,6 @@ import {
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
-  EngineProjectAccountCommand,
   EngineProjectAddCommand,
   type EngineProjectAddResult,
   EngineProjectChecksCommand,
@@ -49,6 +48,7 @@ import {
   type EngineRunStopResult,
   EngineWeeklyIdeaAnswerCommand,
   EngineWeeklyIdeaUndoCommand,
+  EngineWorkstationCpuRetryCommand,
   EngineWorkstationCpuSetCommand,
 } from "../../cqrs/commands.ts"
 import { discardingPages, type KeptPages } from "../../services/engine-news.ts"
@@ -62,6 +62,7 @@ export interface EngineOperationDependencies {
   messageRun(command: EngineRunMessageCommand): Promise<EngineRunMessageResult>
   requestTestPush(command: EnginePushTestCommand): Promise<TestPushRequest>
   retryChat(command: EngineChatRetryCommand): Promise<EngineChatSendResult>
+  retryWorkstationCpu(command: EngineWorkstationCpuRetryCommand): Promise<WorkstationCpuRetryResult>
   sendChat(command: EngineChatSendCommand): Promise<EngineChatSendResult>
   setAccountGroup(command: EngineAccountGroupCommand): Promise<AccountGroupChange>
   setAccountPause(command: EngineAccountPauseSetCommand): Promise<PauseChange>
@@ -72,7 +73,6 @@ export interface EngineOperationDependencies {
   setLoadLimits(command: EngineLoadLimitsSetCommand): Promise<LoadLimitsChange>
   setPause(command: EnginePauseSetCommand): Promise<PauseChange>
   setPriorities(command: EnginePrioritiesSetCommand): Promise<PrioritiesChange>
-  setProjectAccount(command: EngineProjectAccountCommand): Promise<ProjectAccountChange>
   setProjectChecks(command: EngineProjectChecksCommand): Promise<ProjectChecksChange>
   setProjectGroup(command: EngineProjectGroupCommand): Promise<ProjectGroupChange>
   setProjectLive(command: EngineProjectLiveCommand): Promise<ProjectLiveChange>
@@ -99,6 +99,7 @@ export function engineOperationsOnBuses(
     messageRun: (command) => commandBus.execute(command),
     requestTestPush: (command) => commandBus.execute(command),
     retryChat: (command) => commandBus.execute(command),
+    retryWorkstationCpu: (command) => commandBus.execute(command),
     sendChat: (command) => commandBus.execute(command),
     setAccountGroup: (command) => commandBus.execute(command),
     setAccountPause: (command) => commandBus.execute(command),
@@ -109,7 +110,6 @@ export function engineOperationsOnBuses(
     setLoadLimits: (command) => commandBus.execute(command),
     setPause: (command) => commandBus.execute(command),
     setPriorities: (command) => commandBus.execute(command),
-    setProjectAccount: (command) => commandBus.execute(command),
     setProjectChecks: (command) => commandBus.execute(command),
     setProjectGroup: (command) => commandBus.execute(command),
     setProjectLive: (command) => commandBus.execute(command),
@@ -237,13 +237,6 @@ export function createEngineOperations(
           new EngineProjectReviewCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
-    "engine.project.account": {
-      kind: "command",
-      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
-        await dependencies.setProjectAccount(
-          new EngineProjectAccountCommand({ actor, payload, requestId, idempotencyKey }),
-        ),
-    },
     "engine.account.group": {
       kind: "command",
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
@@ -284,6 +277,13 @@ export function createEngineOperations(
       handle: async ({ actor, requestId, payload, idempotencyKey }) =>
         await dependencies.setWorkstationCpu(
           new EngineWorkstationCpuSetCommand({ actor, payload, requestId, idempotencyKey }),
+        ),
+    },
+    "engine.workstation_cpu.retry": {
+      kind: "command",
+      handle: async ({ actor, requestId, payload, idempotencyKey }) =>
+        await dependencies.retryWorkstationCpu(
+          new EngineWorkstationCpuRetryCommand({ actor, payload, requestId, idempotencyKey }),
         ),
     },
     "engine.priorities.set": {

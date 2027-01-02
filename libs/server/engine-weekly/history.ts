@@ -8,6 +8,7 @@
 import type postgres from "postgres"
 import {
   WEEKLY_PAGE_SIZE,
+  type WeeklyCheckTimeProject,
   type WeeklyIdea,
   type WeeklyMessageList,
   type WeeklyMessagePage,
@@ -78,8 +79,14 @@ export async function readWeeklyPageFor(
   scope: GroupScope,
 ): Promise<WeeklyMessagePage | null> {
   if (!await seesEveryGroup(sql, scope)) return null
-  const [found] = await sql<(WeeklyMessageRow & { shipped: WeeklyShippedProject[] })[]>`
-    SELECT ${ROW(sql)}, m.shipped FROM weekly_messages m WHERE m.id = ${id}`
+  const [found] = await sql<
+    (WeeklyMessageRow & {
+      shipped: WeeklyShippedProject[]
+      checkTimes: WeeklyCheckTimeProject[] | null
+    })[]
+  >`
+    SELECT ${ROW(sql)}, m.shipped, m.check_times AS "checkTimes" FROM weekly_messages m
+    WHERE m.id = ${id}`
   if (!found) return null
   const ideas = await sql<WeeklyIdeaRecord[]>`
     SELECT ${ideaColumns(sql)} FROM weekly_message_ideas
@@ -92,6 +99,7 @@ export async function readWeeklyPageFor(
     WHERE week_start > ${found.weekStart}::date ORDER BY week_start ASC LIMIT 1`
   return {
     ...found,
+    checkTimes: Array.isArray(found.checkTimes) ? found.checkTimes : [],
     ideas: ideas.map(weeklyIdea),
     previousId: older?.id ?? null,
     previousWeekStart: older?.weekStart ?? null,

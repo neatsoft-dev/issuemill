@@ -48,7 +48,7 @@ const settings = (): EngineSettings => ({
       checks: { required: [`ci/woodpecker/pr/ci`], withoutCi: false, merging: true },
       stop: null,
       leadLimit: 2,
-      account: `personal`,
+      group: { id: PERSONAL, name: `Personal` },
     },
     {
       name: `seed`,
@@ -59,7 +59,7 @@ const settings = (): EngineSettings => ({
       checks: { required: [], withoutCi: true, merging: false },
       stop: null,
       leadLimit: 1,
-      account: `work`,
+      group: { id: WORK, name: `Work` },
     },
   ],
   groups: [
@@ -95,6 +95,7 @@ const settings = (): EngineSettings => ({
   workstationCpu: {
     settings: { selection: `automatic`, focus: 100, normal: 100, away: 100 },
     configured: false,
+    generation: 0,
     status: null,
   },
 })
@@ -130,7 +131,6 @@ function fakeStore(
     setProjectChecks: record(`setProjectChecks`),
     setProjectStop: record(`setProjectStop`),
     setLeadLimit: record(`setLeadLimit`),
-    setProjectAccount: record(`setProjectAccount`),
     setAccountCommand: (...args: unknown[]) => {
       calls.push({ name: `setAccountCommand`, args })
       return Promise.resolve({ set: `setAccountCommand` })
@@ -151,6 +151,11 @@ function fakeStore(
       calls.push({ name: `moveAccount`, args })
       const outcome = args[0] === `nobody` ? `not_found` : `set`
       return Promise.resolve({ outcome, change: { set: `moveAccount` } })
+    },
+    moveProject: (...args: unknown[]) => {
+      calls.push({ name: `moveProject`, args })
+      const outcome = args[0] === `ghost` ? `not_found` : `set`
+      return Promise.resolve({ outcome, change: { set: `moveProject` } })
     },
   } as unknown as SettingsStore
   return { store, calls }
@@ -327,13 +332,19 @@ Deno.test(`a set with no live administrator to act as exits 1 unwritten`, async 
 Deno.test(`a project setting finds the project by repo and sends its value now as expected`, async () => {
   const { store, calls } = fakeStore()
   expect((await run(`set lead-limit 4 --project spy4x/seed`, store)).code).toBe(0)
-  expect((await run(`set account personal --project seed`, store)).code).toBe(0)
   expect((await run(`set stop CI is red --project seed`, store)).code).toBe(0)
   expect(calls.map(({ name, args }) => [name, ...args.slice(0, 3)])).toEqual([
     [`setLeadLimit`, `seed`, 4, 1],
-    [`setProjectAccount`, `seed`, `personal`, `work`],
     [`setProjectStop`, `seed`, `CI is red`, null],
   ])
+})
+
+Deno.test(`set account is refused as an unknown setting`, async () => {
+  const { store, calls } = fakeStore()
+  const outcome = await run(`set account personal --project seed`, store)
+  expect(outcome.code).toBe(1)
+  expect((outcome.body as { error: string }).error).toContain(`unknown setting "account"`)
+  expect(calls).toEqual([])
 })
 
 Deno.test(`checks sends only a project's required checks, comma-separated`, async () => {
@@ -481,6 +492,43 @@ Deno.test(`group create makes the group the words name, owned by the owner`, asy
   expect(requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/)
 })
 
+Deno.test(`group move-project moves the project into the named group with expected id`, async () => {
+  const { store, calls } = fakeStore({ owner: 7 })
+  expect((await run(`group move-project seed Personal`, store)).code).toBe(0)
+  const [project, group, expected, actor] = calls[0].args as [
+    string,
+    string,
+    string | null,
+    { userId: number },
+  ]
+  expect([calls.length, project, group, expected, actor.userId]).toEqual([
+    1,
+    `seed`,
+    PERSONAL,
+    WORK,
+    7,
+  ])
+})
+
+Deno.test(`group move-project refuses an unknown project or group and alias`, async () => {
+  const { store, calls } = fakeStore()
+  const badProject = await run(`group move-project ghost Personal`, store)
+  expect(badProject.code).toBe(1)
+  expect((badProject.body as { error: string }).error).toContain(`unknown project "ghost"`)
+  const badGroup = await run(`group move-project seed Nope`, store)
+  expect(badGroup.code).toBe(1)
+  expect((badGroup.body as { error: string }).error).toContain(`unknown group "Nope"`)
+  expect(calls).toEqual([])
+  const twin = fakeStore(TWINS)
+  const alias = await run(
+    `group move-project spy4x/seed Personal`,
+    twin.store,
+    fakeGithub(7).github,
+  )
+  expect(alias).toEqual({ code: 1, body: { success: false, error: ALIAS_REFUSAL } })
+  expect(twin.calls).toEqual([])
+})
+
 Deno.test(`group move-account moves the account into the named group as the owner`, async () => {
   const { store, calls } = fakeStore({ owner: 7 })
   expect((await run(`group move-account work Personal`, store)).code).toBe(0)
@@ -492,6 +540,7 @@ Deno.test(`a group command with a missing word, no owner, or an unknown account 
   const cases: [string, string, { owner?: null }][] = [
     [`group create`, `usage: engine:settings`, {}],
     [`group move-account work`, `usage: engine:settings`, {}],
+    [`group move-project seed`, `usage: engine:settings`, {}],
     [`group rename Personal Home`, `usage: engine:settings`, {}],
     [`group create --help`, `unknown flag --help`, {}],
     [`group create Client --force`, `unknown flag --force`, {}],
@@ -695,7 +744,6 @@ const PROJECT_VALUES: Record<string, string> = {
   "trunk-check": `trunk:check`,
   stop: `broken`,
   "lead-limit": `1`,
-  account: `personal`,
   weight: `2`,
 }
 

@@ -8,6 +8,7 @@ import {
   addProject,
   readGroupScope,
   readProjectGroups,
+  retryWorkstationCpu,
   setAccountGroup,
   setCeiling,
   setGroupLimit,
@@ -15,7 +16,6 @@ import {
   setLoadLimits,
   setPause,
   setPriorities,
-  setProjectAccount,
   setProjectChecks,
   setProjectGroup,
   setProjectLive,
@@ -44,7 +44,6 @@ import {
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
-  EngineProjectAccountCommand,
   EngineProjectAddCommand,
   EngineProjectChecksCommand,
   EngineProjectGroupCommand,
@@ -55,6 +54,7 @@ import {
   EnginePushTestCommand,
   EngineRunMessageCommand,
   EngineRunStopCommand,
+  EngineWorkstationCpuRetryCommand,
   EngineWorkstationCpuSetCommand,
 } from "../../apps/api/cqrs/commands.ts"
 import { createSessionGate } from "../../apps/api/cqrs/session-gate.ts"
@@ -69,7 +69,6 @@ import {
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
   createEnginePrioritiesSetHandler,
-  createEngineProjectAccountHandler,
   createEngineProjectAddHandler,
   createEngineProjectChecksHandler,
   createEngineProjectGroupHandler,
@@ -80,6 +79,7 @@ import {
   createEnginePushTestHandler,
   createEngineRunMessageHandler,
   createEngineRunStopHandler,
+  createEngineWorkstationCpuRetryHandler,
   createEngineWorkstationCpuSetHandler,
 } from "../../apps/api/features/engine/handlers.ts"
 import { noKeptPages } from "../../apps/api/_testing/fake-engine-dependencies.ts"
@@ -136,17 +136,16 @@ export function engineCalls(
     setProjectStop: (name, value, expected, actor) =>
       setProjectStop(app, name, value, expected, actor),
     setProjectReview: (name, on, actor) => setProjectReview(app, { name, on }, actor),
-    setProjectAccount: (name, value, expected, actor, scope) =>
-      setProjectAccount(app, name, value, expected, actor, scope),
     setAccountGroup: (account, group, expected, actor, scope) =>
       setAccountGroup(app, account, group, expected, actor, scope),
-    setProjectGroup: (name, group, account, expected, actor, scope) =>
-      setProjectGroup(app, name, group, account, expected, actor, scope),
+    setProjectGroup: (name, group, expected, actor, scope) =>
+      setProjectGroup(app, name, group, expected, actor, scope),
     setGroupLimit: (group, value, expected, actor, scope, at) =>
       setGroupLimit(app, group, value, expected, actor, scope, at),
     setCeiling: (value, expected, actor) => setCeiling(app, value, expected, actor),
     setLoadLimits: (value, expected, actor) => setLoadLimits(app, value, expected, actor),
     setWorkstationCpu: (value, expected, actor) => setWorkstationCpu(app, value, expected, actor),
+    retryWorkstationCpu: (expected, actor) => retryWorkstationCpu(app, expected, actor),
     setPriorities: (value, expected, actor, scope) =>
       setPriorities(app, value, expected, actor, scope),
     requestTestPush: (actor, at) => requestTestPush(app, actor, at),
@@ -165,13 +164,16 @@ export function engineCalls(
   bus.register(EngineProjectChecksCommand, createEngineProjectChecksHandler(dependencies))
   bus.register(EngineProjectStopCommand, createEngineProjectStopHandler(dependencies))
   bus.register(EngineProjectReviewCommand, createEngineProjectReviewHandler(dependencies))
-  bus.register(EngineProjectAccountCommand, createEngineProjectAccountHandler(dependencies))
   bus.register(EngineAccountGroupCommand, createEngineAccountGroupHandler(dependencies))
   bus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(dependencies))
   bus.register(EngineGroupLimitCommand, createEngineGroupLimitHandler(dependencies))
   bus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(dependencies))
   bus.register(EngineLoadLimitsSetCommand, createEngineLoadLimitsSetHandler(dependencies))
   bus.register(EngineWorkstationCpuSetCommand, createEngineWorkstationCpuSetHandler(dependencies))
+  bus.register(
+    EngineWorkstationCpuRetryCommand,
+    createEngineWorkstationCpuRetryHandler(dependencies),
+  )
   bus.register(EnginePrioritiesSetCommand, createEnginePrioritiesSetHandler(dependencies))
   bus.register(EnginePushTestCommand, createEnginePushTestHandler(dependencies))
   const route = createCallRoute({

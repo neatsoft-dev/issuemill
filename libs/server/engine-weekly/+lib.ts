@@ -5,6 +5,16 @@
  * @module
  */
 export { answerWeeklyIdea, undoWeeklyIdea, type WeeklyAnswerOutcome } from "./answers.ts"
+export {
+  type CheckTimeJob,
+  type CheckTimeWorkflowRun,
+  compareWithBaseline,
+  computeProjectCheckTimes,
+  filterEligibleRuns,
+  percentile,
+  readWeeklyCheckTimes,
+  sampleEvenly,
+} from "./check-times.ts"
 export { weeklyCli, type WeeklyCliDeps, type WeeklyCliOutcome } from "./cli.ts"
 export { readCandidateIdeas, type WeeklyRepoTarget } from "./github.ts"
 export { readWeeklyListFor, readWeeklyPageFor } from "./history.ts"
@@ -26,6 +36,7 @@ export {
 } from "./shipped.ts"
 export {
   markWeeklyPushed,
+  readCheckTimeHistory,
   readIdeaHistory,
   storeWeeklyMessage,
   type StoreWeeklyMessageInput,

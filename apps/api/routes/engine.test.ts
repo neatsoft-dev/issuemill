@@ -101,6 +101,7 @@ const weeklyList: WeeklyMessageList = {
 const weeklyPage: WeeklyMessagePage = {
   ...weeklyList.messages[0],
   shipped: [{ project: `seed`, features: [], otherCount: 2 }],
+  checkTimes: [],
   ideas: [],
   previousId: OLDER_ID,
   previousWeekStart: `2026-10-26`,

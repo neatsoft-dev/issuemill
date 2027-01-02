@@ -232,7 +232,7 @@ Deno.test(`a deleted group's projects and accounts start nothing, named by that 
   await withSchema(async (sql, app) => {
     const { other } = await twoGroups(sql)
     await sql`UPDATE group_daily_limits SET usd = 5 WHERE group_id = ${other}`
-    const client = { account: `client`, group: { id: other, name: OTHER_GROUP } }
+    const client = { group: { id: other, name: OTHER_GROUP } }
     const live = async () => {
       expect((await readProjectGroups(app)).get(`clientapp`)).toEqual(client)
       expect((await readAccountGroups(app)).get(`client`)).toEqual(client.group)

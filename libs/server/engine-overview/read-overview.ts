@@ -21,11 +21,11 @@ import {
   ownerRepo,
   type ProjectGroup,
   readGroupChoices,
-  readOfferedAccounts,
   readProjectBinding,
   readProjectGroups,
   readRunAccount,
   readSelectedScope,
+  readWorkstationCpuReadback,
 } from "@server/engine-settings/+lib.ts"
 import { readBanner, readBannerDetail } from "./banner.ts"
 import { readDaily } from "./daily.ts"
@@ -94,6 +94,7 @@ export async function readEngineOverview(
       kpis: await readKpis(db, now, sees, aliases.ownerOf),
       runs: null,
       queue: null,
+      workstationCpu: await readWorkstationCpuReadback(db),
     }
   })
 }
@@ -136,6 +137,7 @@ export async function readAdminOverview(
       runs: await readRuns(db, null, sees, aliases.ownerOf),
       queue: await readQueue(db, null, QUEUE_SHOWN, sees, aliases),
       acrossProjects: await readAcrossProjects(db, now, projects, scope !== null, aliases),
+      workstationCpu: await readWorkstationCpuReadback(db),
     }
   })
 }
@@ -232,13 +234,12 @@ async function readAccount(
   now: Date,
 ): Promise<ProjectAccount> {
   const own = (await readProjectGroups(db)).get(project) ?? null
-  const signedIn = await readOfferedAccounts(db)
   const groups = await readGroupChoices(db, scope)
   const choice = groups.find((group) => group.id === own?.group.id)
   const signIn = await readRunAccount(db, project, { now })
   return {
-    name: own?.account ?? null,
-    signedIn: own !== null && own.account !== null && signedIn.includes(own.account),
+    name: null,
+    signedIn: false,
     group: own?.group ?? null,
     deletedGroup: (await readProjectBinding(db, project))?.deletedGroup ?? null,
     offered: choice?.accounts ?? [],

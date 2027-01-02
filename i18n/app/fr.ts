@@ -1242,6 +1242,7 @@ export default {
     "Vous obtiendrez un nouveau compte avec des données d’exemple pour tester.",
   "GuestScreens.demoWipe": "Démo publique, effacée chaque jour à {time}.",
   "GuestScreens.createRealAccount": "Créez votre vrai compte",
+  "GuestScreens.demoTask": "Essayez\u00a0: <task>ouvrez une note d’exemple</task>",
   "GuestScreens.banner":
     "Ce compte n’existe que dans ce navigateur. Si les données du navigateur sont effacées, il disparaît. Ajoutez une méthode de connexion pour le garder.",
   "GuestScreens.hide": "Masquer ce message",
@@ -2141,6 +2142,7 @@ export default {
   "SignInMethods.passkeyName": "Nom de la clé d’accès",
   "SignInMethods.addedUsed": "Ajoutée <added></added> · Dernière utilisation <used></used>",
   "SignInMethods.addedUnused": "Ajoutée <added></added> · Pas encore utilisée",
+  "SignInMethods.addedLinked": "Ajouté <added></added>",
   "SignInMethods.usedHere": "Utilisée sur cet appareil",
   "SignInMethods.linkedAccount": "Compte associé",
   "SignInMethods.onlyPasskey":
@@ -2149,6 +2151,36 @@ export default {
     "C’est votre seule méthode de connexion : vous ne pouvez donc pas la dissocier.",
   "SignInMethods.passkeyNotSaved": "Impossible d’enregistrer la clé d’accès. Réessayez.",
   "SignInMethods.passkeyOnDevice": "Cet appareil possède déjà une clé d’accès pour votre compte.",
+  "SignInReview.notice":
+    "Vous avez réinitialisé votre mot de passe. Les autres méthodes de connexion à votre compte fonctionnent toujours.",
+  "SignInReview.review": "Vérifier",
+  "SignInReview.title": "Autres méthodes de connexion",
+  "SignInReview.intro":
+    "Vous avez réinitialisé votre mot de passe le <date></date>. Tout ce qui figure ici donne encore accès à votre compte sans lui. Si vous avez tout ajouté vous-même, vous pouvez le garder. Sinon, retirez-le.",
+  "SignInReview.someInSecurity": "N’en retirer que certaines dans Sécurité",
+  "SignInReview.removing":
+    "Le retrait déconnecte tous les appareils qui se sont connectés avec un élément de cette liste. Votre mot de passe fonctionne toujours. Pour réutiliser une clé d’accès ou un compte associé, ajoutez-le de nouveau dans votre profil.",
+  "SignInReview.removingCurrent":
+    "Le retrait déconnecte tous les appareils qui se sont connectés avec un élément de cette liste, y compris celui-ci. Reconnectez-vous avec votre mot de passe. Pour réutiliser une clé d’accès ou un compte associé, ajoutez-le de nouveau dans votre profil.",
+  "SignInReview.passkeysToo":
+    "Dans votre gestionnaire de mots de passe, supprimez aussi les clés d’accès que vous avez retirées de votre compte.",
+  "SignInReview.telegramToo":
+    "Tout retirer dissocie aussi votre conversation Telegram, qui reçoit vos notifications et peut agir en votre nom. Pour ne dissocier que la conversation, ouvrez Notifications dans votre profil.",
+  "SignInReview.passwordHint":
+    "Utilisez votre nouveau mot de passe. Il est demandé dans les deux cas, pour que personne d’autre ne puisse décider à votre place.",
+  "SignInReview.removeAll": "Tout retirer",
+  "SignInReview.removeBusy": "Retrait…",
+  "SignInReview.keepAll": "Tout garder",
+  "SignInReview.keepBusy": "Enregistrement…",
+  "SignInReview.failed": "Impossible d’enregistrer votre choix. Réessayez.",
+  "SignInReview.removed": "Méthodes retirées de votre compte",
+  "SignInReview.removedBody":
+    "Les appareils connectés de cette façon ont été déconnectés. Votre mot de passe fonctionne toujours.",
+  "SignInReview.removedHere":
+    "Cet appareil a aussi été déconnecté. Connectez-vous avec votre mot de passe.",
+  "SignInReview.kept": "Rien n’a été retiré",
+  "SignInReview.keptBody":
+    "Vous pouvez retirer une méthode de connexion à tout moment dans votre profil.",
   "SignUpCodeScreen.checkFailed": "Impossible de vérifier le code",
   "SignUpCodeScreen.offline": "Impossible de joindre le serveur. Réessayez.",
   "SignUpCodeScreen.title": "Consultez votre boîte de réception",
@@ -3655,15 +3687,27 @@ export default {
   },
   "Project.raised": "La limite quotidienne de son groupe s’applique toujours.",
   "Project.undo": "Annuler",
-  "Project.account": "Compte",
-  "Project.accountHelp":
-    "Les exécutions de {name} se connectent avec ce compte et comptent dans ses limites de session et hebdomadaires.",
-  "Project.accountOffline": "Revenez en ligne pour changer de compte.",
-  "Project.accountFailed":
-    "Impossible de changer de compte. Vérifiez votre connexion, puis réessayez.",
-  "Project.accountSet": "Compte réglé sur {name}.",
-  "Project.accountNext":
-    "Les exécutions en cours gardent leur compte. La suivante se connectera avec celui-ci.",
+  "Project.group": "Groupe",
+  "Project.groupNoAccountsTag": "aucun compte",
+  "Project.groupHelp":
+    "Les exécutions de {name} utilisent les comptes de ce groupe et sont décomptées de sa limite quotidienne. Choisissez un autre groupe puis confirmez pour le déplacer.",
+  "Project.groupHelpOnly":
+    "Les exécutions de {name} utilisent les comptes de ce groupe et sont décomptées de sa limite quotidienne. Vous n'appartenez à aucun autre groupe actif.",
+  "Project.groupOffline": "Connectez-vous pour changer le groupe.",
+  "Project.groupFailed":
+    "Impossible de changer le groupe. Vérifiez votre connexion puis réessayez.",
+  "Project.groupSet": "Projet déplacé vers {group}.",
+  "Project.groupNext":
+    "Les exécutions en cours se terminent. Les nouvelles utilisent les comptes et la limite quotidienne de ce groupe.",
+  "Project.noGroupBody":
+    "Aucune exécution de ce projet ne démarre tant que vous ne le déplacez pas vers un groupe actif.",
+  "Project.noGroupHelp":
+    "Choisissez un groupe puis confirmez pour déplacer {name}. Les groupes vides sont autorisés, mais les exécutions attendent un compte connecté.",
+  "Project.groupApply": "Déplacer vers {group}",
+  "Project.groupDeletedBody":
+    "Aucune exécution de ce projet ne démarre tant que vous ne le déplacez pas vers un groupe actif ou ne restaurez pas {name}.",
+  "Project.noGroupNone":
+    "Vous n'appartenez à aucun groupe actif. Créez ou rejoignez un groupe d'abord, puis déplacez-y ce projet.",
   "Project.review": "Revue quotidienne",
   "Project.reviewOn": "Activée",
   "Project.reviewOff": "Désactivée",
@@ -3676,24 +3720,9 @@ export default {
     "Impossible de modifier la revue quotidienne. Vérifiez votre connexion, puis réessayez.",
   "Project.reviewSetOn": "Revue quotidienne activée.",
   "Project.reviewSetOff": "Revue quotidienne désactivée.",
-  "Project.noSignInTitle": "Aucune connexion pour le compte {name}",
-  "Project.noSignInBody":
-    "Aucune exécution de ce projet ne démarre tant que vous n’avez pas lancé claude-as {name} --setup sur cette machine, ou choisi un autre compte.",
-  "Project.groupAccounts": "Dans le groupe {group}. Seuls ses comptes sont proposés.",
-  "Project.groupNoAccounts":
-    "Dans le groupe {group}, qui n’a aucun compte connecté. Attribuez-lui-en un dans Limites.",
   "Project.notStartingTitle": "Aucune exécution de ce projet ne démarre",
   "Project.noGroupTitle": "Ce projet n’appartient à aucun groupe",
-  "Project.noGroupBody":
-    "Aucune de ses exécutions ne démarre tant qu’il n’a pas de compte. Choisissez-en un, puis confirmez : le projet rejoint le groupe de ce compte.",
-  "Project.groupApply": "Placer dans {group}",
-  "Project.groupApplyNone": "Choisissez d’abord un compte",
   "Project.groupDeletedTitle": "Le groupe {name} a été supprimé",
-  "Project.groupDeletedBody":
-    "Aucune exécution de ce projet ne démarre tant que vous ne l’avez pas déplacé dans un groupe ci-dessous, ou que vous n’avez pas restauré {name}.",
-  "Project.noGroupNone":
-    "Aucun de vos groupes n’a de compte connecté. Commencez par en attribuer un dans Limites.",
-  "Project.groupSet": "Projet déplacé dans {group}.",
   "Project.queuePartial": "{shown} issues affichées sur {total} ouvertes.",
   "Project.queueTitle": {
     "one": "File · {count}",

@@ -6,6 +6,7 @@ import { ENGINE_CHANGE_CHANNEL } from "@server/engine-events/change-notify.ts"
 import {
   readWorkstationCpu,
   recordWorkstationCpu,
+  retryWorkstationCpu,
   setWorkstationCpu,
 } from "@server/engine-settings/workstation-cpu.ts"
 import { engineCalls } from "./engine-calls.ts"
@@ -29,6 +30,7 @@ Deno.test(`workstation CPU defaults to automatic full capacity without an applie
       settings: initial,
       lastPercent: null,
       configured: false,
+      generation: 0,
     })
     expect(await sql`SELECT * FROM engine_workstation_cpu`).toHaveLength(0)
   })
@@ -43,6 +45,7 @@ for (const lastPercent of [null, 25.25]) {
         settings: initial,
         lastPercent,
         configured: true,
+        generation: 1,
       })
       expect((await setWorkstationCpu(sql, initial, initial, actor)).outcome).toBe(`unchanged`)
       expect(await sql`SELECT details FROM audit_events`).toEqual([{
@@ -96,6 +99,7 @@ Deno.test(`workstation CPU survives a group switch on a new connection and annou
       settings: manual,
       lastPercent: null,
       configured: true,
+      generation: 1,
     })
     expect(
       await sql`SELECT event_kind, entity_type, actor_user_id, request_id, details FROM audit_events`,
@@ -175,6 +179,7 @@ Deno.test(`workstation CPU concurrent first edits have one winner and retain the
       settings: winner,
       lastPercent: 36.5,
       configured: true,
+      generation: 1,
     })
     expect(await sql`SELECT id FROM audit_events`).toHaveLength(1)
   })
@@ -198,18 +203,21 @@ Deno.test(`workstation CPU remembers applied budgets independently of edits, pau
       settings: initial,
       lastPercent: 25.25,
       configured: false,
+      generation: 0,
     })
     await setWorkstationCpu(app, manual, initial, actor)
     expect(await readWorkstationCpu(sql)).toEqual({
       settings: manual,
       lastPercent: 25.25,
       configured: true,
+      generation: 1,
     })
     await recordWorkstationCpu(app, 100)
     expect(await readWorkstationCpu(sql)).toEqual({
       settings: manual,
       lastPercent: 100,
       configured: true,
+      generation: 1,
     })
     expect(await sql`SELECT reason FROM engine_pause`).toEqual([{ reason: `break` }])
     expect(await sql`SELECT pressure FROM engine_load_limits`).toEqual([{ pressure: 40 }])
@@ -224,5 +232,102 @@ Deno.test(`workstation CPU rejects invalid applied percentages without replacing
       await expect(recordWorkstationCpu(sql, bad)).rejects.toThrow(RangeError)
     }
     expect((await readWorkstationCpu(sql)).lastPercent).toBe(22)
+  })
+})
+
+Deno.test(`workstation CPU retry bumps generation, audits, announces and leaves policy unchanged`, async () => {
+  await withSchema(async (sql, app, schema) => {
+    const seen: string[] = []
+    const marker = Promise.withResolvers<void>()
+    await sql.listen(ENGINE_CHANGE_CHANNEL, (payload) => {
+      if (payload === `end`) marker.resolve()
+      else if (JSON.parse(payload).schema === schema) seen.push(payload)
+    })
+
+    // Unconfigured retry keeps configured: false and default policy.
+    expect(await retryWorkstationCpu(sql, initial, actor)).toEqual({
+      outcome: `retried`,
+      result: { settings: initial, generation: 1 },
+    })
+    expect(await readWorkstationCpu(app)).toEqual({
+      settings: initial,
+      lastPercent: null,
+      configured: false,
+      generation: 1,
+    })
+
+    await setWorkstationCpu(sql, manual, initial, actor)
+    await recordWorkstationCpu(sql, 40)
+    const [before] = await sql`
+      SELECT selection, focus, normal, away, last_percent, updated_by, updated_at, generation
+      FROM engine_workstation_cpu`
+
+    const call = engineCalls(app, 1, () => new Date())
+    const key = uuidV7()
+    const first = await call(`engine.workstation_cpu.retry`, { expected: manual }, { key })
+    expect(first.status).toBe(200)
+    expect(await first.json()).toEqual({ settings: manual, generation: 3 })
+
+    // Duplicate idempotencyKey returns cached result without double-bumping or double-auditing.
+    const dup = await call(`engine.workstation_cpu.retry`, { expected: manual }, { key })
+    expect(dup.status).toBe(200)
+    expect(await dup.json()).toEqual({ settings: manual, generation: 3 })
+
+    const [after] = await sql`
+      SELECT selection, focus, normal, away, last_percent, updated_by, updated_at, generation
+      FROM engine_workstation_cpu`
+    expect({ ...after, generation: Number(after.generation) }).toEqual({
+      ...before,
+      generation: 3,
+    })
+
+    const retries = await sql`
+      SELECT event_kind, actor_user_id, details FROM audit_events
+      WHERE event_kind = 'engine.workstation_cpu_retry' ORDER BY id`
+    expect(retries).toEqual([
+      {
+        event_kind: `engine.workstation_cpu_retry`,
+        actor_user_id: 1,
+        details: { settings: initial, generation: 1 },
+      },
+      {
+        event_kind: `engine.workstation_cpu_retry`,
+        actor_user_id: 1,
+        details: { settings: manual, generation: 3 },
+      },
+    ])
+
+    // Stale retry is refused without writing, auditing or announcing.
+    const stale = await call(`engine.workstation_cpu.retry`, { expected: initial })
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({
+      error: { reason: `WORKSTATION_CPU_CHANGED`, details: { current: manual } },
+    })
+
+    // Invalid payload (extra key) is refused 400.
+    const bad = await call(`engine.workstation_cpu.retry`, { expected: manual, command: `reboot` })
+    expect(bad.status).toBe(400)
+    expect(await bad.json()).toMatchObject({ error: { reason: `WORKSTATION_CPU_INVALID` } })
+
+    // Non-admin refused 403; unauthenticated refused 401.
+    await sql`UPDATE users SET role = ${UserRole.OPERATOR} WHERE id = 1`
+    expect((await call(`engine.workstation_cpu.retry`, { expected: manual })).status).toBe(403)
+    const anon = engineCalls(app, null, () => new Date())
+    expect((await anon(`engine.workstation_cpu.retry`, { expected: manual })).status).toBe(401)
+
+    expect((await readWorkstationCpu(sql)).generation).toBe(3)
+    expect(
+      await sql`SELECT id FROM audit_events WHERE event_kind = 'engine.workstation_cpu_retry'`,
+    ).toHaveLength(2)
+
+    await sql`SELECT pg_notify(${ENGINE_CHANGE_CHANNEL}, 'end')`
+    const timer = setTimeout(() => marker.reject(new Error(`missing marker`)), 5000)
+    try {
+      await marker.promise
+      // 1st retry + save + 2nd retry = 3 notices (refused calls announce nothing).
+      expect(seen).toHaveLength(3)
+    } finally {
+      clearTimeout(timer)
+    }
   })
 })

@@ -203,6 +203,7 @@ async function writeUsage(
         at,
         source,
         refill: historyRefill,
+        dated,
       })
       if (!accepted) {
         await sql.rollback()

@@ -7,7 +7,7 @@
  * @module
  */
 import type postgres from "postgres"
-import { QUOTA_GAP_MS } from "@domain/engine"
+import { QUOTA_BUCKET_MS, QUOTA_GAP_MS } from "@domain/engine"
 
 /** Where a reading came from. */
 export enum QuotaSource {
@@ -36,6 +36,8 @@ export interface QuotaReading {
   source: QuotaSource
   /** The provider confirmed a refill, so the percent may drop within the window. */
   refill: boolean
+  /** Whether `at` is the reading's own observation time (default `true`). */
+  dated?: boolean
 }
 
 /** One stretch of equal readings. */
@@ -46,6 +48,7 @@ export interface QuotaObservation {
   resetsAt: Date | null
   source: QuotaSource
   refill: boolean
+  quarterEnds: Date[] | null
 }
 
 /**
@@ -113,7 +116,7 @@ export async function recordQuota(
   tx: postgres.TransactionSql,
   reading: QuotaReading,
 ): Promise<boolean> {
-  const { account, pool, percent, resetsAt, at, source, refill } = reading
+  const { account, pool, percent, resetsAt, at, source, refill, dated = true } = reading
   const [identity] = await tx<{ provider: number; subscription: string }[]>`
     SELECT provider, COALESCE(quota_primary, account) AS subscription
       FROM engine_accounts WHERE account = ${account}`
@@ -125,7 +128,7 @@ export async function recordQuota(
     (Omit<QuotaObservation, "source"> & { tieOrder: number })[]
   >`
     SELECT first_at AS "firstAt", tie_order AS "tieOrder", last_at AS "lastAt",
-      percent, resets_at AS "resetsAt", refill
+      percent, resets_at AS "resetsAt", refill, quarter_ends AS "quarterEnds"
       FROM engine_quota_history
      WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
      ORDER BY first_at DESC, tie_order DESC LIMIT 1`
@@ -133,6 +136,12 @@ export async function recordQuota(
   if (latest) {
     const reset = resetsAt?.getTime()
     const latestReset = latest.resetsAt?.getTime()
+    if (
+      !dated && latest.percent === percent &&
+      (latestReset === reset || (reset === undefined && latestReset !== undefined))
+    ) {
+      return false
+    }
     const elapsed = at.getTime() - latest.lastAt.getTime()
     if (elapsed < 0 || (elapsed === 0 && (latest.refill || refill))) return false
     if (latest.refill && latestReset !== undefined && reset === undefined) return false
@@ -149,12 +158,33 @@ export async function recordQuota(
     }
     const equal = latest.percent === percent && latestReset === reset
     if (!refill && equal && elapsed <= QUOTA_GAP_MS) {
-      await tx`
-        UPDATE engine_quota_history
-           SET last_at = ${at}, source = ${source}
-         WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
-           AND first_at = ${latest.firstAt} AND tie_order = ${latest.tieOrder}`
-      return true
+      const sameBucket = Math.floor(at.getTime() / QUOTA_BUCKET_MS) ===
+        Math.floor(latest.lastAt.getTime() / QUOTA_BUCKET_MS)
+      if (latest.quarterEnds !== null) {
+        if (sameBucket) {
+          await tx`
+            UPDATE engine_quota_history
+               SET last_at = ${at}, source = ${source}
+             WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
+               AND first_at = ${latest.firstAt} AND tie_order = ${latest.tieOrder}`
+        } else {
+          await tx`
+            UPDATE engine_quota_history
+               SET last_at = ${at}, source = ${source},
+                   quarter_ends = array_append(quarter_ends, last_at)
+             WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
+               AND first_at = ${latest.firstAt} AND tie_order = ${latest.tieOrder}`
+        }
+        return true
+      }
+      if (sameBucket) {
+        await tx`
+          UPDATE engine_quota_history
+             SET last_at = ${at}, source = ${source}
+           WHERE provider = ${provider} AND subscription = ${subscription} AND pool = ${pool}
+             AND first_at = ${latest.firstAt} AND tie_order = ${latest.tieOrder}`
+        return true
+      }
     }
     if (reset !== undefined && latestReset !== undefined) {
       if (reset < latestReset) return false
@@ -165,9 +195,10 @@ export async function recordQuota(
   }
   await tx`
     INSERT INTO engine_quota_history
-      (provider, subscription, pool, first_at, tie_order, last_at, percent, resets_at, source, refill)
+      (provider, subscription, pool, first_at, tie_order, last_at, percent, resets_at, source,
+       refill, quarter_ends)
     VALUES (${provider}, ${subscription}, ${pool}, ${at}, ${tieOrder}, ${at}, ${percent},
-      ${resetsAt}, ${source}, ${refill})`
+      ${resetsAt}, ${source}, ${refill}, ARRAY[]::TIMESTAMPTZ(3)[])`
   return true
 }
 

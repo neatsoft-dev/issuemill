@@ -36,6 +36,7 @@ import {
   engineTimeZone,
   type GroupScope,
   inScope,
+  readAccountGroups,
   readHeldGroups,
   readProjectGroups,
   readRunScope,
@@ -183,10 +184,12 @@ function engineReader(
     const signIns = await readSignIns(db, at, scope, groups)
     const heldGroups = (await readHeldGroups(db, at)).filter((group) => inScope(scope, group.id))
     if (project === null) return { signIns, heldGroups }
-    // A project's account is in its group, so the filters above already hide an unseen one.
     const own = groups.get(aliases.ownerOf(project))
+    const accounts = await readAccountGroups(db)
     return {
-      signIns: signIns.filter((signIn) => signIn.account === own?.account),
+      signIns: signIns.filter((signIn) =>
+        own !== undefined && accounts.get(signIn.account)?.id === own.group.id
+      ),
       heldGroups: heldGroups.filter((group) => group.id === own?.group.id),
     }
   }

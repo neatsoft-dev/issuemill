@@ -208,18 +208,12 @@ export default {
     "请选择一个账号：小写字母、数字和连字符，最多 40 个字符。未保存任何内容。",
   "Reason.ACCOUNT_NOT_SIGNED_IN":
     "此账号在这台机器上未登录。请先运行 claude-as <account> --setup。未保存任何内容。",
-  "Reason.ACCOUNT_CHANGED": "你打开此页面后账号已更改。未保存任何内容。",
-  "Reason.GROUP_INVALID": "请选择一个分组及其中的一个账户。未保存任何内容。",
+  "Reason.GROUP_INVALID": "请选择分组。移动账号时也请选择账号。未保存任何更改。",
   "Reason.GROUP_CHANGED": "自你打开此页面后，分组已更改。未保存任何内容。",
   "Reason.GROUP_LIMIT_INVALID": "请选择一个分组，以及 0 或更大的整数美元金额。未保存任何内容。",
   "Reason.GROUP_LIMIT_CHANGED": "你打开此页面后，分组的每日上限已被更改。未保存任何内容。",
-  "Reason.ACCOUNT_OTHER_GROUP":
-    "此账户属于与项目不同的分组。请选择该项目分组中的账户。未保存任何内容。",
   "Reason.ACCOUNT_NO_GROUP":
     "此账户尚未属于任何分组。请先在 Limits 页面中将其分配到一个分组。未保存任何内容。",
-  "Reason.PROJECT_NO_GROUP":
-    "此项目尚未属于任何分组。请先将其设置到某个分组的账户上。未保存任何内容。",
-  "Reason.ACCOUNT_IN_USE": "仍有项目在此账户上运行。请先将该项目移到另一个账户。未保存任何内容。",
   "Reason.PERIOD_NOT_OFFERED": "该套餐不支持这个计费周期，请选择另一个。",
   "Reason.PERSONAL_PLAN_EXISTS": "你已经有个人套餐了。",
   "Reason.PERSONAL_PLAN_MISSING": "你还没有个人套餐。",

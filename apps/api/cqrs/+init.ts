@@ -52,7 +52,6 @@ import {
   EngineLoadLimitsSetCommand,
   EnginePauseSetCommand,
   EnginePrioritiesSetCommand,
-  EngineProjectAccountCommand,
   EngineProjectAddCommand,
   EngineProjectChecksCommand,
   EngineProjectGroupCommand,
@@ -65,6 +64,7 @@ import {
   EngineRunStopCommand,
   EngineWeeklyIdeaAnswerCommand,
   EngineWeeklyIdeaUndoCommand,
+  EngineWorkstationCpuRetryCommand,
   EngineWorkstationCpuSetCommand,
   FeedbackSendCommand,
   OnboardingMarkCommand,
@@ -243,7 +243,6 @@ import {
   createEngineLoadLimitsSetHandler,
   createEnginePauseSetHandler,
   createEnginePrioritiesSetHandler,
-  createEngineProjectAccountHandler,
   createEngineProjectAddHandler,
   createEngineProjectChecksHandler,
   createEngineProjectGroupHandler,
@@ -256,6 +255,7 @@ import {
   createEngineRunStopHandler,
   createEngineWeeklyIdeaAnswerHandler,
   createEngineWeeklyIdeaUndoHandler,
+  createEngineWorkstationCpuRetryHandler,
   createEngineWorkstationCpuSetHandler,
 } from "../features/engine/handlers.ts"
 import { engineDependencies } from "./engine-dependencies.ts"
@@ -413,10 +413,6 @@ commandBus.register(
   EngineProjectReviewCommand,
   createEngineProjectReviewHandler(engineDependencies),
 )
-commandBus.register(
-  EngineProjectAccountCommand,
-  createEngineProjectAccountHandler(engineDependencies),
-)
 commandBus.register(EngineAccountGroupCommand, createEngineAccountGroupHandler(engineDependencies))
 commandBus.register(EngineProjectGroupCommand, createEngineProjectGroupHandler(engineDependencies))
 commandBus.register(EngineCeilingSetCommand, createEngineCeilingSetHandler(engineDependencies))
@@ -427,6 +423,10 @@ commandBus.register(
 commandBus.register(
   EngineWorkstationCpuSetCommand,
   createEngineWorkstationCpuSetHandler(engineDependencies),
+)
+commandBus.register(
+  EngineWorkstationCpuRetryCommand,
+  createEngineWorkstationCpuRetryHandler(engineDependencies),
 )
 commandBus.register(
   EnginePrioritiesSetCommand,

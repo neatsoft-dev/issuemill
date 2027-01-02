@@ -11,6 +11,7 @@ import {
   type Priorities,
   PROJECT_LIVE_SET_EVENT,
   RunMode,
+  WORKSTATION_CPU_SET_EVENT,
 } from "@domain/engine"
 import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { PLAN_ORDER_MAX } from "@server/engine-overview/plan-orders.ts"
@@ -235,7 +236,14 @@ for (const { reader, role, groups, sees } of READERS) {
             VALUES (${kind}, ${sql.json({ project: name })})`
         }
       }
-      for (const kind of [PAUSE_SET_EVENT, CEILING_SET_EVENT, LOAD_LIMITS_SET_EVENT]) {
+      for (
+        const kind of [
+          PAUSE_SET_EVENT,
+          CEILING_SET_EVENT,
+          LOAD_LIMITS_SET_EVENT,
+          WORKSTATION_CPU_SET_EVENT,
+        ]
+      ) {
         await sql`INSERT INTO audit_events (event_kind) VALUES (${kind})`
       }
       let scope: GroupScope | null = null
@@ -251,7 +259,12 @@ for (const { reader, role, groups, sees } of READERS) {
       expect({ leadLimit: Object.keys(leadLimit).sort(), live: Object.keys(live).sort() })
         .toEqual({ leadLimit: sees, live: sees })
       const change = { at: expect.any(String), by: null, engine: true }
-      expect(engineWide).toEqual({ pause: change, ceiling: change, loadLimits: change })
+      expect(engineWide).toEqual({
+        pause: change,
+        ceiling: change,
+        loadLimits: change,
+        workstationCpu: change,
+      })
     })
   })
 }

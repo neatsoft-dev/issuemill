@@ -52,7 +52,7 @@ The answers, in order:
 | ---------------------------------------- | --------------------- | -------------------------------------------------- |
 | 400                                      | `PROJECT_NAME_INVALID` | The payload is not exactly `{ name, account }` with such a name. |
 | 400                                      | `ACCOUNT_INVALID`      | The name is fine, but `account` is missing or no account name. |
-| 400                                      | `ACCOUNT_NOT_SIGNED_IN` | The host has no sign-in for `account` ([Set the account](#set-the-account)). |
+| 400                                      | `ACCOUNT_NOT_SIGNED_IN` | The host has no sign-in for `account` ([Set the group](#set-the-group)). |
 | 409                                      | `PROJECT_EXISTS`       | The old engine's registry or this one has it.      |
 | 400                                      | `PROJECT_NO_CHECKOUT`  | The mirror's last pass saw no checkout of it.      |
 | 200                                      |                        | Added.                                             |
@@ -121,57 +121,26 @@ limit and answers 409, or 200 unchanged when it asked for the same limit.
 Every page reads the limit through `v_lead_limits`, which exposes `project_lead_limits`.
 While any project is live, the dispatcher and the tick use the same view.
 
-## Set the account
+## Set the group
 
-Each project has one account of its own, and its group's other accounts share its new runs
+Each project belongs to one group, and its group's accounts share its new runs
 ([group pools](engine-providers.md#group-pools)). An account is a profile name such as `personal`,
 `neatsoft` or a client's, lowercase letters, digits and dashes, up to 40. A Claude Code account's
 sign-in is the token file `~/.config/claude-<name>/token` on the engine's host, which `claude-as
 <name> --setup` writes (dotfiles `docs/claude-accounts.md`), or instead an Anthropic API key in
-`~/.config/claude-<name>/api-key` ([engine-runs.md](engine-runs.md#accounts)). Only the name is
-stored, in `project_accounts`, with the project's group ([Groups](#groups)); a project without a row
-belongs to no group and runs nothing, never on another account. How a run uses the token:
+`~/.config/claude-<name>/api-key` ([engine-runs.md](engine-runs.md#accounts)). The project's group
+is stored in `project_accounts` ([Groups](#groups)); a project without a row belongs to no group and
+runs nothing, never on another group's account. How a run uses the token:
 [engine-runs.md](engine-runs.md#accounts).
 
-The accounts on offer are the ones of the project's group whose sign-in the dispatcher last
-found, in `engine_accounts`; it looks on every poll and replaces the set when it changes.
-The project's page names the group and shows the account as chips, one per account on offer, each
-with its agent after its name ("work · Codex"; Add project adds the group: "work · Codex ·
-Personal"), so a move to another account never changes the agent unseen. It applies a pick at once
-with a toast and
-Undo; the chips stay focusable while it saves, and a pick made then is ignored. Once the save lands
-or is refused, focus on a chip moves to the checked one, so the next Space keeps the account the
-page shows. Add project asks for
-one, picks it for you only when the host has one, and says so with Try again when the accounts could
-not be read; once they arrive after Try again, focus goes to the checked chip or the first one. Its
-refusal for the account goes as soon as a chip is picked. Projects shows each
-project's account. If the host lacks a sign-in, Projects tells admins to sign in on the host
-or switch accounts on the project page. Readers see a prompt to ask an admin to switch accounts.
-The project page also warns about that
-account, though the group's other accounts may still run the project. Limits shows each account's
-usage, and its runs, merged PRs and spend today and in 7 days ([limits-page.md](limits-page.md)).
-
-The command `engine.project.account` with `{ "name": "shop", "value": "neatsoft", "expected":
-"personal" }` sets it, with an idempotency key, the administrator role and the second factor,
-like the lead limit. The answers, in order:
-
-| Answer | Code                    | When                                                                     |
-| ------ | ----------------------- | ------------------------------------------------------------------------ |
-| 400    | `ACCOUNT_INVALID`       | The payload is not an object.                                            |
-| 404    |                         | `name` is no project name, no project with a page has it, or its group is not one of the writer's. |
-| 400    | `ACCOUNT_INVALID`       | Besides `name`, the payload is not exactly `{ value, expected }` with `value` an account name. |
-| 400    | `PROJECT_NO_GROUP`      | The project has no account, so no group, or its group is deleted: move it with `engine.project.group`. |
-| 200    |                         | `value` is the account now: `previous` equals `account`, nothing written. |
-| 409    | `ACCOUNT_CHANGED`       | The account now is not `expected`; `details.current` holds it.           |
-| 400    | `ACCOUNT_NOT_SIGNED_IN` | The host has no sign-in for `value`.                                     |
-| 400    | `ACCOUNT_OTHER_GROUP`   | `value` is not an account of the project's group.                        |
-| 200    |                         | `{ name, account, previous }`.                                           |
-
-A change writes the `project_accounts` row, an `audit_events` row of kind `project.account_set`
-with `{ project, old, new }`, and an engine change notification, in one transaction. A project
-whose `project_accounts` row is removed while the command runs answers 404 and writes none of
-them. Runs going
-now keep the account they started on (`runs.account`); the next one signs in as the new one.
+Add project asks for an account, picks it for you only when the host has one, and says so with Try
+again when the accounts could not be read; once they arrive after Try again, focus goes to the
+checked chip or the first one. Its refusal for the account goes as soon as a chip is picked.
+Projects shows each project's group and account status. The project page shows the project's group
+and lets an administrator move it to any permitted live group, including an empty one.
+`engine.project.account` has been removed; projects and accounts move independently between groups.
+Limits lists the projects in each account's group and shows each account's usage, and its runs,
+merged PRs and spend today and in 7 days ([limits-page.md](limits-page.md)).
 
 ## Groups
 
@@ -180,19 +149,20 @@ accounts (spy4x/ringmaster#375). An account belongs to at most one group, in
 `account_groups`; the dispatcher never writes there, so an account it finds with no row belongs to
 no group, is offered to no project, and shows "No group" on Limits with an "Assign to group" menu.
 There is no default group. A project belongs to a group: its `project_accounts` row
-holds the group and may name an account of it. The database ties that pair to `account_groups`,
-so no write can put a project on another group's account, and runs take the group's accounts
-whether or not one is named. So an account of a live group cannot change
-group from the app while a project runs on it. The supervisor places a run only on an account of the
+holds the group (`project_accounts.group_id`). The paired foreign key
+`project_accounts_account_group_fkey` has been dropped so projects and accounts move independently
+between live groups (including empty live groups). The nullable legacy `account` column is kept
+until Add project stops writing it, and no runtime path reads it. Runs take the group's accounts.
+The supervisor places a run only on an account of the
 project's group ([engine-runs.md](engine-runs.md#accounts)). A project with no row, and one whose
 group has no account that can take a run, runs nothing, and its page says why; the other projects
 keep running. When a group is deleted, runs in progress finish. Each project's new runs, merges and
 queued releases wait until the group is restored or an administrator moves the project to an active
 group. A release whose tag was already pushed continues. The project counts as one of no group, so
 only an administrator sees it, and its page names the deleted group and offers to move it to a live
-one. Its account cannot change until it moves (`PROJECT_NO_GROUP`); restoring the group runs it
-again as it was. An account of a deleted group shows "No group" on Limits too, and when an
-administrator assigns it to a live group there, every project on it moves with it. A group's hard
+one; restoring the group runs it again as it was. An account of a deleted group shows "No group" on
+Limits too, and when an administrator assigns it to a live group there, only the account moves;
+projects stay in their group until moved separately. A group's hard
 delete takes its accounts and its projects' rows with it, so those projects then run nothing.
 
 A person sees and changes only the accounts and projects of their own groups (`group_members`);
@@ -242,29 +212,26 @@ new runs over its accounts ([group pools](engine-providers.md#group-pools)).
 
 Two commands move them, each with an idempotency key, the administrator role and the second
 factor, like the lead limit. Limits uses the first to assign an account of no group, or of a
-deleted one, then focuses
-the account's new "Group: X" line. The project page uses the second to put a project of no group,
-or of a deleted group, on an account: the chips only pick, and "Put in <group>" applies the pick,
-so an arrow key moves
-nothing on its own; focus then goes to the checked chip. Once the project has a group, a chip
-applies at once, as before. Moving an assigned account or project to another group has no screen:
-send the command. On the host, `engine:settings group move-account` moves an account together with
-every project on it ([Groups](homelab-engine-jobs.md#groups)).
+deleted one, then focuses the account's new "Group: X" line. The project page uses the second to
+move a project to any permitted live group (including an empty one): the chips only pick, and the
+confirm button ("Move to <group>") applies the pick, so arrow keys alone save nothing; focus then
+returns to the checked chip. On the host, `engine:settings group move-account` moves only the
+account and `engine:settings group move-project` moves only the project
+([Groups](homelab-engine-jobs.md#groups)).
 
 `engine.account.group` with `{ "account": "client", "group": "<id>", "expected": null }` assigns
-an account to a group, or moves it. `expected` is its group now, `null` for none. It writes the
-`account_groups` row, an `audit_events` row of kind `account.group_set` with `{ account, old, new }`
-and an engine change notification, in one transaction, and answers `{ account, group, previous }`.
-An account of a deleted group takes `"expected": null` from an administrator, and every project on
-it moves in the same transaction, keeping its account, each with its own `project.group_set` audit
-row as below. `old` and `previous` keep the deleted group's id.
+an account to a group, or moves it, even when projects previously referenced it. `expected` is its
+group now, `null` for none. It writes the `account_groups` row, an `audit_events` row of kind
+`account.group_set` with `{ account, old, new }` and an engine change notification, in one
+transaction, and answers `{ account, group, previous }`. An account of a deleted group takes
+`"expected": null` from an administrator; `old` and `previous` keep the deleted group's id.
 
-`engine.project.group` with `{ "name": "shop", "group": "<id>", "account": "client",
-"expected": "<id>" }` moves a project to a group, on one of that group's accounts. It writes the
-`project_accounts` row, an `audit_events` row of kind `project.group_set` with `{ project, old,
-new, oldAccount, newAccount }` and a change notification, and answers `{ name, group, account,
-previous, previousAccount }`. A project of a deleted group takes `"expected": null`, while `old`
-and `previous` keep the deleted group's id, so its history shows where it came from.
+`engine.project.group` with `{ "name": "shop", "group": "<id>", "expected": "<id>" }` moves a
+project to a live group without an account. Any extra key (including a legacy `account`) is refused
+with `GROUP_INVALID`. It writes the `project_accounts` row, an `audit_events` row of kind
+`project.group_set` with `{ project, old, new }` and a change notification, and answers `{ name,
+group, previous }`. A project of a deleted group takes `"expected": null`, while `old` and
+`previous` keep the deleted group's id, so its history shows where it came from.
 
 | Answer | Code                    | When                                                                       |
 | ------ | ----------------------- | -------------------------------------------------------------------------- |
@@ -273,9 +240,6 @@ and `previous` keep the deleted group's id, so its history shows where it came f
 | 404    | `GROUP_NOT_FOUND`       | The group is not live or not one of the writer's; for an account, also when the host does not know it or its group now is not the writer's. |
 | 200    |                         | It is there already: nothing written.                                      |
 | 409    | `GROUP_CHANGED`         | Its group now is not `expected`; `details.current` holds it, `null` for none or a deleted one. |
-| 409    | `ACCOUNT_IN_USE`        | `engine.account.group` only: a project runs on the account, whose group is live. Move that project first. |
-| 400    | `ACCOUNT_OTHER_GROUP`   | `engine.project.group` only: `account` is not one of the group's.          |
-| 400    | `ACCOUNT_NOT_SIGNED_IN` | `engine.project.group` only: the host has no sign-in for `account`.        |
 
 Add project offers only the accounts of the writer's groups, and the new project joins its
 account's group; an account of no group answers `ACCOUNT_NO_GROUP` (400).

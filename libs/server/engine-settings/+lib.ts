@@ -43,13 +43,7 @@ export {
   setGroupPause,
   type SetGroupPauseOutcome,
 } from "./group-pause.ts"
-export {
-  readAccountProvider,
-  readOfferedAccounts,
-  saveOfferedAccounts,
-  type SetAccountOutcome,
-  setProjectAccount,
-} from "./account.ts"
+export { readAccountProvider, readOfferedAccounts, saveOfferedAccounts } from "./account.ts"
 export { addProject, type AddProjectOutcome } from "./add-project.ts"
 export { readCeiling, setCeiling, type SetCeilingOutcome } from "./ceiling.ts"
 export { projectDirections } from "./directions.ts"
@@ -108,7 +102,13 @@ export {
 export { readProjectCloud, setProjectCloud, type SetProjectCloudOutcome } from "./cloud.ts"
 export { setLeadLimit, type SetLeadLimitOutcome } from "./lead-limit.ts"
 export { setProjectLive, type SetProjectLiveOutcome } from "./live.ts"
-export { setWorkstationCpu, type SetWorkstationCpuOutcome } from "./workstation-cpu.ts"
+export {
+  readWorkstationCpuReadback,
+  retryWorkstationCpu,
+  type RetryWorkstationCpuOutcome,
+  setWorkstationCpu,
+  type SetWorkstationCpuOutcome,
+} from "./workstation-cpu.ts"
 export { readLoadLimits, setLoadLimits, type SetLoadLimitsOutcome } from "./load-limits.ts"
 export { setPause, type SetPauseOutcome } from "./pause.ts"
 export { readPriorities, setPriorities, type SetPrioritiesOutcome } from "./priorities.ts"

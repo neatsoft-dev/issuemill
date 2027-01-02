@@ -62,6 +62,7 @@ const page = (over: Partial<WeeklyMessagePage> = {}): WeeklyMessagePage => ({
     },
     { project: `shop`, features: [], otherCount: 1 },
   ],
+  checkTimes: [],
   ideas: [idea()],
   previousId: id(3),
   previousWeekStart: `2026-12-14`,
@@ -383,6 +384,112 @@ describe(`a weekly message's page`, () => {
     await press(`[`, `BracketLeft`)
     await press(`]`, `BracketRight`)
     expect(opened).toEqual([`/weekly/${id(3)}`, `/weekly/${id(1)}`])
+  })
+
+  it(`omits the Check times section when a legacy message has no check times`, async () => {
+    await draw(<WeeklyScreen {...pageProps({ message: page({ checkTimes: [] }) })} />)
+    expect(all(`weekly-check-times`)).toHaveLength(0)
+  })
+
+  it(`orders check times with slower and unmeasured rows first, formats durations, and escapes untrusted text`, async () => {
+    const xss = `<img src=x onerror=alert(1)>`
+    await draw(
+      <WeeklyScreen
+        {...pageProps({
+          message: page({
+            checkTimes: [
+              {
+                project: `zebra`,
+                status: `no_runs`,
+                runCount: 0,
+                medianMs: null,
+                p90Ms: null,
+                waitMs: null,
+                baselineMedianMs: null,
+                deltaMs: null,
+                deltaPct: null,
+                slower: false,
+                grewMost: null,
+              },
+              {
+                project: `alpha`,
+                status: `ok`,
+                runCount: 6,
+                medianMs: 480_000,
+                p90Ms: 600_000,
+                waitMs: 1_500,
+                baselineMedianMs: null,
+                deltaMs: null,
+                deltaPct: null,
+                slower: false,
+                grewMost: null,
+              },
+              {
+                project: `beta`,
+                status: `ok`,
+                runCount: 8,
+                medianMs: 540_000,
+                p90Ms: 720_000,
+                waitMs: 0,
+                baselineMedianMs: 360_000,
+                deltaMs: 180_000,
+                deltaPct: 50,
+                slower: true,
+                grewMost: { job: xss, deltaMs: 90_000 },
+              },
+              {
+                project: `gamma`,
+                status: `ok`,
+                runCount: 8,
+                medianMs: 600_000,
+                p90Ms: 780_000,
+                waitMs: 30_000,
+                baselineMedianMs: 360_000,
+                deltaMs: 240_000,
+                deltaPct: 67,
+                slower: true,
+                grewMost: { job: `unit`, deltaMs: 4_000 },
+              },
+              {
+                project: `broken`,
+                status: `not_measured`,
+                runCount: 0,
+                medianMs: null,
+                p90Ms: null,
+                waitMs: null,
+                baselineMedianMs: null,
+                deltaMs: null,
+                deltaPct: null,
+                slower: false,
+                grewMost: null,
+                error: xss,
+              },
+            ],
+          }),
+        })}
+      />,
+    )
+
+    const sections = document.querySelectorAll(
+      `[data-e2e="weekly-ideas"],[data-e2e="weekly-check-times"],[data-e2e="weekly-shipped"]`,
+    )
+    expect([...sections].map((node) => node.getAttribute(`data-e2e`))).toEqual([
+      `weekly-ideas`,
+      `weekly-check-times`,
+      `weekly-shipped`,
+    ])
+    expect(text(`weekly-check-project`)).toEqual([`gamma`, `beta`, `broken`, `alpha`, `zebra`])
+    expect(text(`weekly-check-median`)).toEqual([`10.0\u00a0min`, `9.0\u00a0min`, `8.0\u00a0min`])
+    expect(text(`weekly-check-wait`)).toEqual([`0.5\u00a0min`, `0.0\u00a0min`, `<0.1\u00a0min`])
+    expect(text(`weekly-check-change`)).toEqual([
+      `+4.0\u00a0min (+67%)`,
+      `+3.0\u00a0min (+50%)`,
+      `No baseline`,
+    ])
+    // beta has >= 0.1 min growth (escaped text); gamma has < 0.1 min so omitted.
+    expect(text(`weekly-check-job`)).toEqual([xss])
+    expect(one(`weekly-check-reason`)?.textContent).toBe(`Reason: ${xss}`)
+    expect(document.querySelectorAll(`img`)).toHaveLength(0)
   })
 
   it(`shows its loading, error, not-found and saved-copy states`, async () => {

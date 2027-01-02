@@ -187,17 +187,23 @@ disappears or changes login during the read, the dispatcher discards the reply.
   `engine_usage` rows. A removed or remapped alias reads under its own identity at once; the old
   timeline stays until it expires. An account that is not offered saves usage without history.
 - **Rows and gaps.** A row is one stretch of equal readings: `first_at` when first seen, `last_at`
-  its freshness. Equal readings more than 15 minutes apart start a new row, so the gap stays
-  visible. Each accepted refill starts a row marked `refill`, even at the same percent and reset.
-  Later equal readings extend that row without moving the confirmation time. Older rows that
+  its freshness. When an equal reading within 15 minutes crosses into a later 15-minute UTC bucket,
+  `quarter_ends` appends the previous `last_at`, keeping the exact last accepted observation time of
+  each completed earlier bucket without losing the compact stretch row. Pre-migration rows have
+  `quarter_ends = NULL`: their `first_at` and `last_at` remain exact observations, interior hours
+  are not recoverable and are never invented, and a later equal reading crossing a 15-minute
+  boundary starts a new row. Equal readings more than 15 minutes apart start a new row, so the gap
+  stays visible. Each accepted refill starts a row marked `refill`, even at the same percent and
+  reset. Later equal readings extend that row without moving the confirmation time. Older rows that
   combined a refill with earlier readings cannot recover the exact confirmation time.
 - **Ordering.** History ignores observations older than `last_at`, earlier resets and unconfirmed
-  drops within a known window. Unverified lower weekly readings from run streams or host files are
-  ignored. Fresh provider reads (`Ping`, Codex `PlanRead`) confirm a lower weekly reading at the
-  same future reset as one refill when no active hold blocks the subscription and no newer reading
-  arrived; unexpired sessions stay intact and missing sessions stay unknown. Codex also requires
-  `ordinaryUsageAllowed === true` with no limit or spend control reached. A refill must be newer
-  than the latest observation. A marked row
+  drops within a known window. Undated replays of the latest reading (same percent and same or
+  missing reset) are ignored and never extend `last_at` or add a row. Unverified lower weekly
+  readings from run streams or host files are ignored. Fresh provider reads (`Ping`, Codex
+  `PlanRead`) confirm a lower weekly reading at the same future reset as one refill when no active
+  hold blocks the subscription and no newer reading arrived; unexpired sessions stay intact and
+  missing sessions stay unknown. Codex also requires `ordinaryUsageAllowed === true` with no limit
+  or spend control reached. A refill must be newer than the latest observation. A marked row
   ignores replays at the same instant and readings that omit its known reset. Distinct ordinary
   readings in the same millisecond keep their write order. When history rejects a reading, the
   account keeps its previous usage and any hold stays in place.
@@ -228,9 +234,13 @@ operator gets 404. No screen reads it yet.
   confirmed refill and the week's promotions. Pass it to `compareWeek` with a later time to update
   the row without another read. A promotion appears once it has started, so that takes a new read.
 - **History.** `history` lists seven days of stretches, oldest first, each with `firstAt`, `lastAt`,
-  the exact percent, the expected reset and whether the provider confirmed a refill at `firstAt`. A
-  passed deadline is not a refill. Times between two stretches had no reading. A stretch does not
-  say when the equal readings inside it were made.
+  the exact percent, the expected reset, whether the provider confirmed a refill at `firstAt` and
+  optional `quarterEnds` (omitted when empty or from a pre-migration row). A passed deadline is not
+  a refill. Times between two stretches had no reading. `recoverLocalHourObservations`
+  (`libs/domain/engine/quota-hours.ts`) projects stretches onto distinct local hours (including
+  fractional timezone offsets and DST fall-back repeated hours) using only `quarterEnds` and
+  `lastAt`; for pre-migration rows without `quarterEnds` spanning multiple buckets, only `firstAt`
+  and `lastAt` are exact and intervening hours are never invented.
 
 The read only queries the database. It asks no provider, starts no run and changes no account.
 

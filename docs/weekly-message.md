@@ -8,9 +8,17 @@ approve". It links to the message's page, `/weekly/<id>` ([the pages](#the-pages
 The message covers the previous week, Monday to Sunday in the engine's time zone
 (`ENGINE_TIME_ZONE`, `UTC` when empty).
 
+- **Check times**, per enabled project: the week's median and p90 duration of finished pull-request
+  runs, median time waiting for a runner machine, change against the lowest weekly median of the
+  preceding four weeks, and the job that grew most (when at least 0.1 min slower). Cancelled,
+  skipped, stale, in-progress, and empty PR runs are excluded. If GitHub fails for one project, it
+  is recorded as **Not measured** with a short reason and the rest of the message still goes out.
 - **What shipped**, per project: each merged issue with a `feat` pull request by title and link,
   then one count for every other merged issue.
 - **Up to ten ideas**: the title, the project, the first sentences of the issue and a link.
+
+The weekly push mentions check times only when at least one project slowed down by **more than
+25% and more than 1 minute** compared with its lowest weekly median of the previous four weeks.
 
 ## Which ideas appear
 
@@ -51,10 +59,11 @@ any label that approval may have added.
 - `/weekly` lists the stored messages, newest week first, 30 at a time with "Show more". Each row
   shows the week's days, how many issues shipped and how many ideas wait for an answer. `j`/`k` move
   through the rows and Enter opens one.
-- `/weekly/:id` shows the week's ideas first, because they wait for an answer, then what shipped. `[`
-  opens the older week and `]` the newer. Each idea says where its answer stands with GitHub. When
-  GitHub refused an approval or an Undo, the page says why, and a refused Undo offers "Try undo
-  again". A week with no ideas, or with nothing shipped, says so.
+- `/weekly/:id` shows the week's ideas first, because they wait for an answer, then check times
+  (when recorded for that week), then what shipped. `[` opens the older week and `]` the newer. Each
+  idea says where its answer stands with GitHub. When GitHub refused an approval or an Undo, the
+  page says why, and a refused Undo offers "Try undo again". A week with no ideas, or with nothing
+  shipped, says so.
 
 Now's "Today" strip links to `/weekly` beside "Daily digests", and the palette has "Go to weekly
 messages". The rail has no entry ([ui-layout rule 12](design/ui-layout.md)).
@@ -65,8 +74,8 @@ made from the issue's own reference (`issueUrl`), never to a stored address.
 - `GET /api/engine/weekly?before=<id>` answers `{ messages, next }`: rows of `{ id, weekStart,
   weekEnd, shippedCount, ideaCount, openCount }`. `next` is the id to pass as `before`, `null` on
   the last page. A `before` that is no UUID or names no message is 400.
-- `GET /api/engine/weekly/:id` answers the row's fields, `shipped`, `ideas` and the neighbours. An
-  id that is no UUID or names no message is 404.
+- `GET /api/engine/weekly/:id` answers the row's fields, `shipped`, `checkTimes`, `ideas` and the
+  neighbours. An id that is no UUID or names no message is 404.
 
 ## Who may read and answer
 

@@ -1,124 +1,117 @@
-/** A project's account on its page, against fake API answers. */
+/** A project's group move on its page, against fake API answers. */
 import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { RealtimeRequestError } from "@spy4x/realtime"
-import type { ProjectAccountChange } from "@domain/engine"
-import { createProjectAccount, type ProjectAccountDependencies } from "./project-account.ts"
+import type { ProjectGroupChange } from "@domain/engine"
+import { createProjectGroup, type ProjectGroupDependencies } from "./project-account.ts"
 
-type Put = { value: string; expected: string }
+type Put = { group: string; expected: string | null }
 
 const SERVER_FAILED = `The server couldn't save this change. Try again in a minute.`
+const GROUP_A = `01a1cc62-8ac8-75b4-ba95-0229c4530fa1`
+const GROUP_B = `01a1cc62-8ac8-75b4-ba95-0229c4530fa2`
 
-/** A fake API that keeps every call and answers each from `answer`, and records what was applied. */
-function fake(answer: (put: Put) => Promise<ProjectAccountChange>) {
+/** A fake API that keeps every call and answers each from `answer`, recording applied/refreshes. */
+function fake(answer: (put: Put) => Promise<ProjectGroupChange>) {
   const puts: Put[] = []
-  const applied: string[] = []
-  const dependencies: ProjectAccountDependencies = {
-    setAccount: (_project, body) => {
+  const applied: (string | null)[] = []
+  let refreshes = 0
+  const dependencies: ProjectGroupDependencies = {
+    setGroup: (_project, body) => {
       puts.push(body)
       return answer(body)
     },
-    setGroup: () => Promise.reject(new Error(`not called here`)),
-    applied: (_project, account) => applied.push(account),
+    applied: (_project, groupId) => applied.push(groupId),
+    refresh: () => {
+      refreshes++
+    },
   }
-  return { puts, applied, account: createProjectAccount(`shop`, dependencies, `failed`) }
+  return {
+    puts,
+    applied,
+    get refreshes() {
+      return refreshes
+    },
+    group: createProjectGroup(`shop`, dependencies, `failed`),
+  }
 }
 
-const landed = (put: Put): ProjectAccountChange => ({
+const landed = (put: Put): ProjectGroupChange => ({
   name: `shop`,
-  account: put.value,
+  group: put.group,
   previous: put.expected,
 })
 
-describe(`The project's account`, () => {
-  it(`saves a pick with the account it replaces and reports what landed`, async () => {
-    const { puts, applied, account } = fake((put) => Promise.resolve(landed(put)))
-    const outcome = await account.set(`neatsoft`, `personal`)
-    expect(puts).toEqual([{ value: `neatsoft`, expected: `personal` }])
-    expect(applied).toEqual([`neatsoft`])
-    expect(outcome).toEqual({ from: `personal`, to: `neatsoft`, already: false })
-    expect(account.value.value).toBeNull()
-  })
-
-  it(`sends nothing for the account it has`, async () => {
-    const { puts, account } = fake((put) => Promise.resolve(landed(put)))
-    expect(await account.set(`personal`, `personal`)).toBeNull()
-    expect(puts).toEqual([])
-  })
-
-  it(`refuses a second pick while the first is saved`, async () => {
-    let answer!: (change: ProjectAccountChange) => void
-    const { puts, account } = fake(() => new Promise((done) => (answer = done)))
-    const first = account.set(`neatsoft`, `personal`)
-    expect(account.value.value).toBe(`neatsoft`)
-    expect(await account.set(`client`, `personal`)).toBeNull()
-    answer(landed({ value: `neatsoft`, expected: `personal` }))
-    await first
-    expect(puts).toEqual([{ value: `neatsoft`, expected: `personal` }])
-  })
-
-  it(`says it was set elsewhere already when the API changed nothing`, async () => {
-    const { account } = fake(() =>
-      Promise.resolve({ name: `shop`, account: `neatsoft`, previous: `neatsoft` })
-    )
-    expect(await account.set(`neatsoft`, `personal`)).toEqual({
-      from: `personal`,
-      to: `neatsoft`,
-      already: true,
+describe(`The project's group`, () => {
+  it(`moves a project with expected group, applies optimistically, and refreshes`, async () => {
+    const f = fake((put) => Promise.resolve(landed(put)))
+    const outcome = await f.group.set(GROUP_B, GROUP_A)
+    expect(f.puts).toEqual([{ group: GROUP_B, expected: GROUP_A }])
+    expect(f.applied).toEqual([GROUP_B])
+    expect(f.refreshes).toBe(1)
+    expect(outcome).toEqual({
+      change: { name: `shop`, group: GROUP_B, previous: GROUP_A },
+      conflict: false,
     })
+    expect(f.group.value.value).toBeNull()
   })
 
-  it(`shows the account now and the API's words on a conflict`, async () => {
-    const words =
-      `The account changed since you opened this page. It's now client. Nothing was saved.`
-    const { applied, account } = fake(() =>
+  it(`moves an ungrouped project with expected null`, async () => {
+    const f = fake((put) => Promise.resolve(landed(put)))
+    const outcome = await f.group.set(GROUP_A, null)
+    expect(f.puts).toEqual([{ group: GROUP_A, expected: null }])
+    expect(outcome.change?.previous).toBeNull()
+  })
+
+  it(`ignores a second move while the first is in flight`, async () => {
+    let answer!: (change: ProjectGroupChange) => void
+    const f = fake(() => new Promise((done) => (answer = done)))
+    const first = f.group.set(GROUP_B, GROUP_A)
+    expect(f.group.value.value).toBe(GROUP_B)
+    expect(await f.group.set(GROUP_A, GROUP_B)).toEqual({ change: null, conflict: false })
+    answer(landed({ group: GROUP_B, expected: GROUP_A }))
+    await first
+    expect(f.puts).toEqual([{ group: GROUP_B, expected: GROUP_A }])
+  })
+
+  it(`refreshes and signals conflict on 409 GROUP_CHANGED`, async () => {
+    const words = `The group changed since you opened this page. Nothing was saved.`
+    const f = fake(() =>
       Promise.reject(
-        new RealtimeRequestError(`conflict`, words, { current: `client` }, {
-          reason: `ACCOUNT_CHANGED`,
+        new RealtimeRequestError(`conflict`, words, { current: GROUP_B }, {
+          reason: `GROUP_CHANGED`,
         }),
       )
     )
-    expect(await account.set(`neatsoft`, `personal`)).toBeNull()
-    expect(applied).toEqual([`client`])
-    expect(account.message.value).toBe(words)
-    expect(account.value.value).toBeNull()
+    expect(await f.group.set(GROUP_B, GROUP_A)).toEqual({ change: null, conflict: true })
+    expect(f.applied).toEqual([])
+    expect(f.refreshes).toBe(1)
+    expect(f.group.message.value).toBe(words)
+    expect(f.group.value.value).toBeNull()
   })
 
   it(`falls back to its own words when the request never answered`, async () => {
-    const { applied, account } = fake(() => Promise.reject(new Error(`network`)))
-    expect(await account.set(`neatsoft`, `personal`)).toBeNull()
-    expect(applied).toEqual([])
-    expect(account.message.value).toBe(`failed`)
+    const f = fake(() => Promise.reject(new Error(`network`)))
+    expect(await f.group.set(GROUP_B, GROUP_A)).toEqual({ change: null, conflict: false })
+    expect(f.applied).toEqual([])
+    expect(f.refreshes).toBe(0)
+    expect(f.group.message.value).toBe(`failed`)
   })
 
-  it(`words a server fault on a pick as every setting does`, async () => {
+  it(`words a server fault as every setting does`, async () => {
     for (const code of [`internal`, `timeout`] as const) {
-      const { account } = fake(() =>
-        Promise.reject(new RealtimeRequestError(code, `internal error`))
-      )
-      expect(await account.set(`neatsoft`, `personal`)).toBeNull()
-      expect(account.message.value).toBe(SERVER_FAILED)
-    }
-  })
-
-  it(`words a server fault on joining a group as every setting does`, async () => {
-    for (const code of [`internal`, `timeout`] as const) {
-      const account = createProjectAccount(`shop`, {
-        setAccount: () => Promise.reject(new Error(`not called here`)),
-        setGroup: () => Promise.reject(new RealtimeRequestError(code, `internal error`)),
-        applied: () => {},
-      }, `failed`)
-      expect(await account.assign(`01a1cc62-8ac8-75b4-ba95-0229c4530fa1`, `work`)).toBeNull()
-      expect(account.message.value).toBe(SERVER_FAILED)
+      const f = fake(() => Promise.reject(new RealtimeRequestError(code, `internal error`)))
+      expect(await f.group.set(GROUP_B, GROUP_A)).toEqual({ change: null, conflict: false })
+      expect(f.group.message.value).toBe(SERVER_FAILED)
     }
   })
 
   it(`reports nothing once the page closed`, async () => {
-    let answer!: (change: ProjectAccountChange) => void
-    const { account } = fake(() => new Promise((done) => (answer = done)))
-    const saving = account.set(`neatsoft`, `personal`)
-    account.dispose()
-    answer(landed({ value: `neatsoft`, expected: `personal` }))
-    expect(await saving).toBeNull()
+    let answer!: (change: ProjectGroupChange) => void
+    const f = fake(() => new Promise((done) => (answer = done)))
+    const saving = f.group.set(GROUP_B, GROUP_A)
+    f.group.dispose()
+    answer(landed({ group: GROUP_B, expected: GROUP_A }))
+    expect(await saving).toEqual({ change: null, conflict: false })
   })
 })
