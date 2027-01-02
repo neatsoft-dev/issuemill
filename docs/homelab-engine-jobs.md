@@ -942,7 +942,8 @@ Each pass, `deno task engine:update`:
    for the next pass or is still running after the deadline. Rechecks the rollback hold and commit
    checks before deploying.
    The push must pass unless GitHub reports exactly one `ci/woodpecker/push/ci` with `ERROR`
-   and `Pipeline was canceled`. That exception requires every other check to pass and the
+   and `Pipeline was canceled` or, for a push cancelled before it started,
+   `Pipeline was skipped`. That exception requires every other check to pass and the
    same manual suite to have built the API, SPA, admin and MPA images successfully, or to have
    left an image out because the changes since a proven commit do not reach it. The
    updater saves image evidence by SHA in `hourly-suite.json`. Older records without it

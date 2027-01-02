@@ -2174,13 +2174,13 @@ const verified = { ...passed, workflows: [workflow, built, shard, secondShard] }
 const suiteFile = `${dirname(UPDATE_HOLD)}/hourly-suite.json`
 
 /** Run the suite while the push is pending, then answer exact lookups after cancellation. */
-async function afterCancellation(result = verified) {
+async function afterCancellation(result = verified, push = cancelled) {
   const fake = candidate(result, result)
   const { deps, commits } = fake
   commits[0] = main([NEW, `PENDING`])[0]
   await updatePass(deps)
   commits[0] = main([NEW, `ERROR`])[0]
-  const contexts = { totalCount: 1, nodes: [cancelled] as object[] }
+  const contexts = { totalCount: 1, nodes: [push] as object[] }
   const object = { oid: NEW, statusCheckRollup: { contexts } }
   const lookups: string[][] = []
   const original = deps.run
@@ -2205,6 +2205,13 @@ for (const where of [`at the same tip`, `outside history`]) {
     for (const argv of lookups) expect(argv.join(` `)).toContain(NEW)
   })
 }
+
+Deno.test(`a push cancelled before it started deploys next pass`, async () => {
+  const skipped = { ...cancelled, description: `Pipeline was skipped` }
+  const { deps, ran } = await afterCancellation(verified, skipped)
+  expect(await updatePass(deps)).toEqual({ success: true, output: `deployed ${NEW.slice(0, 7)}` })
+  expect(ran.slice(-3)).toEqual(DEPLOY_STEPS)
+})
 
 Deno.test(`#3079 a green push outside history needs no image proof with 100 passing checks`, async () => {
   const { deps, commits, contexts, ran } = await afterCancellation(passed)

@@ -214,6 +214,9 @@ const ExactChecks = type({
   "errors?": `never`,
 })
 
+/** What Woodpecker reports for a push cancelled while it ran, and for one cancelled before it. */
+const CANCELLED_PUSH = [`Pipeline was canceled`, `Pipeline was skipped`]
+
 /** History omits old commits and the description distinguishing cancellation from other errors. */
 async function releaseChecks(
   deps: UpdateDeps,
@@ -255,7 +258,7 @@ async function releaseChecks(
     if (node.context !== PUSH_CONTEXT) return node.state === MAIN_GREEN
     pushes++
     return node.state === MAIN_GREEN ||
-      (images && node.state === `ERROR` && node.description === `Pipeline was canceled`)
+      (images && node.state === `ERROR` && CANCELLED_PUSH.includes(node.description ?? ``))
   })
   return { state: passed && pushes === 1 ? MAIN_GREEN : `FAILURE` }
 }
