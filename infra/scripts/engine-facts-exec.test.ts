@@ -183,6 +183,61 @@ Deno.test(`passing integration facts keep exit 0 with or without the ready line`
   }
 })
 
+Deno.test(`clean bun run test:integration swaps to throwaway with id and slot flag`, async () => {
+  const cwd = await Deno.makeTempDir({ dir: `/tmp` })
+  const bin = `${cwd}/bin`
+  const path = Deno.env.get(`PATH`)!
+  try {
+    await Deno.mkdir(bin)
+    await Deno.writeTextFile(
+      `${bin}/bun`,
+      `#!/bin/sh
+echo "bun:$*"
+echo "id:$FACT_INTEGRATION_ID"
+echo "slot:\${SUITE_IN_SLOT:-no}"
+if [ -n "$READY_MSG" ]; then echo "ready $FACT_INTEGRATION_ID" >&2; fi
+exit "\${EXIT_CODE:-0}"
+`,
+      { mode: 0o755 },
+    )
+    Deno.env.set(`PATH`, `${bin}:${path}`)
+    const signal = AbortSignal.timeout(PATIENCE_MS)
+    const options = { signal, cwd, slow: true, clean: true as const }
+    const slot = { seconds: 10, prefix: [`env`] }
+    const out = await factExec([`bun`, `run`, `test:integration`, `a.test.ts`], {
+      ...options,
+      slot,
+    })
+    expect(out.stdout).toContain(`bun:run test:integration:throwaway a.test.ts\n`)
+    expect(out.stdout).toMatch(/id:[0-9a-f-]{36}\n/)
+    expect(out.stdout).toContain(`slot:1\n`)
+
+    // Non-clean leaves it alone
+    const plain = await factExec([`bun`, `run`, `test:integration`], { signal, cwd })
+    expect(plain.stdout).toContain(`bun:run test:integration\n`)
+
+    // Other script name leaves it alone
+    const other = await factExec([`bun`, `run`, `test:integration:other`], options)
+    expect(other.stdout).toContain(`bun:run test:integration:other\n`)
+
+    // Non-zero without ready line becomes exit 125
+    await Deno.writeTextFile(
+      `${bin}/bun`,
+      `#!/bin/sh\necho "boom" >&2\nexit 2\n`,
+      { mode: 0o755 },
+    )
+    const failed = await factExec([`bun`, `run`, `test:integration`], options)
+    expect(failed.success).toBe(false)
+    expect(failed.code).toBe(125)
+    expect(failed.stderr).toMatch(
+      /engine:facts set exit 125: throwaway integration task exited 2 without printing "ready [^"]+" on stderr\.\n$/,
+    )
+  } finally {
+    Deno.env.set(`PATH`, path)
+    await Deno.remove(cwd, { recursive: true })
+  }
+})
+
 /** Longer than every wait together, so only a signal ends the sleep while the test watches it. */
 const SLEEP_S = 120
 

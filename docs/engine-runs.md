@@ -594,9 +594,9 @@ files. The full unit suite reads the docs, so it and guards always run again on 
 
 The command runs each needed fact in the worktree (`--worktree`, else the folder it was called
 from), one
-at a time. Most commands get three minutes. `deno task guards`, `deno task test:integration` and
-heavy tasks such as `deno task check` get 50 minutes. `deno task guards` and heavy tasks can wait
-up to 30 minutes for a slot before their time starts. Progress lines (`fact <name>: start`,
+at a time. Most commands get three minutes. `deno task` and `bun run` `guards`,
+`test:integration` and heavy tasks such as `check` get 50 minutes. `guards` and heavy tasks can
+wait up to 30 minutes for a slot before their time starts. Progress lines (`fact <name>: start`,
 `waiting for slot`, `<status>`, `reused` and `stopped`) go to stderr; stdout stays the single
 final outcome line. Each passing proof is saved incrementally so a `SIGTERM` or `SIGINT` stops
 the in-flight fact, keeps earlier passed proofs on disk and exits 143 listing them. A timeout stops
@@ -606,9 +606,10 @@ process groups in the same Linux session. These tasks reserve exit codes 124–1
 129–192 for timeouts, launch failures and possible signals. Slot commands also reserve
 75 for an expired wait. None of these statuses can prove an expected failure marked with `!`.
 
-The exact command `deno task test:integration`, including after `infra/scripts/heavy.sh`, runs
-`test:integration:throwaway` with the same arguments and sets `FACT_INTEGRATION_ID` to a fresh UUID
-for the call. It needs Docker. Each call gets fresh Postgres and Valkey containers. A passing run
+The exact command `deno task test:integration` or `bun run test:integration`, including after
+`infra/scripts/heavy.sh`, runs `test:integration:throwaway` with the same arguments and sets
+`FACT_INTEGRATION_ID` to a fresh UUID for the call. It needs Docker. Each call gets fresh Postgres
+and Valkey containers. A passing run
 (exit 0) is accepted without a `ready` line. A non-zero exit without `ready $FACT_INTEGRATION_ID`
 on stderr becomes exit 125 with that reason and the original exit code appended to stderr, so a
 missing throwaway task or failed setup cannot prove `!`. A repository needs to print
@@ -652,9 +653,9 @@ prove nothing adds one line per problem):
   `scrubCommand` from `@spy4x/platform` first, then each fact passes `gitleaks`, as a push does.
 - **A fact proves nothing.** A command without `!` exited non-zero, or exited 0 and printed nothing
   (whitespace and terminal colours are nothing). The exceptions are a `tsc --noEmit`,
-  `tsc -b --noEmit` or `deno check` that counts as a direct check (see below): they may print
-  nothing on success, so a silent exit 0 is proof (a silent passing `deno check` records
-  `exit 0, no output`). A
+  `tsc -b --noEmit`, `deno check`, `oxlint` or `dprint check` that counts as a direct check (see
+  below): they may print nothing on success, so a silent exit 0 is proof (a silent passing
+  `deno check` records `exit 0, no output`). A
   command with `!` exited 0 and printed something. Either kind timed out, was killed or did not
   start: it never finished, so `!` does not accept it. Every fact is checked first; the reason then
   names each bad one with its status, never its output. The secret scan's refusal comes before this
@@ -675,15 +676,26 @@ Name a fact that runs the check directly, such as
 `infra/scripts/heavy.sh`:
 
 - `deno test`, `deno lint`, `deno check`, `deno fmt --check` and the repository's check tasks
-  through `deno task`;
+  through `deno task` or `bun run` (no flags between `run` and the script name);
+- `bun test` (refuses `--pass-with-no-tests`, `--changed`, `-u`, `--update-snapshots`,
+  `--version`, `-v`, `-V` and bundled short flags such as `-tu`); `bun test --parallel` needs a
+  number, such as `--parallel=4`: it takes every core by default and `DENO_JOBS` does not limit it;
 - `go test`, `go vet`, `cargo test`, `cargo check`, `cargo clippy` and `npm test`;
-- `pytest`, `ruff check`, `ruff format --check`, `tsc --noEmit` (not `--noEmit false` or `null`) and
-  `vitest run`. These four programs may be called by a path, such as `.venv/bin/pytest`. An argument
-  that only prints information or passes without checking is refused: `--version`, `pytest
-  --collect-only`, `ruff check --exit-zero`, `ruff check --diff`, `ruff check --add-ignore`,
-  `tsc --noCheck`, `tsc -b --noEmit --clean` (also `--dry` and `-d`), `vitest run
-  --passWithNoTests`, `vitest run --changed` and the like. Write Ruff's short flags separately
-  (`-q -e`, not `-qe`): a bundle is refused, because it can hide `-e` or `-h`.
+- `pytest`, `ruff check`, `ruff format --check`, `tsc --noEmit` (not `--noEmit false` or `null`),
+  `vitest run`, `oxlint` and `dprint check`. These programs may be called by a path, such as
+  `.venv/bin/pytest` or `node_modules/.bin/oxlint`. An argument that only prints information or
+  passes without checking is refused: `--version`, `pytest --collect-only`, `ruff check
+  --exit-zero`, `ruff check --diff`, `ruff check --add-ignore`, `tsc --noCheck`, `tsc -b --noEmit
+  --clean` (also `--dry` and `-d`), `vitest run --passWithNoTests`, `vitest run --changed`,
+  `oxlint --silent`, `oxlint --no-error-on-unmatched-pattern`, any `oxlint --fix*`, `oxlint --init`,
+  `oxlint --rules`, `oxlint --print-config`, `oxlint --lsp`, `oxlint -f files` / `--format files` /
+  `-ffiles`, `dprint check --allow-no-files`, `dprint check --staged`, `dprint check --dirty` and
+  the like. Write Ruff's short flags separately (`-q -e`, not `-qe`): a bundle is refused, because
+  it can hide `-e` or `-h`.
+
+When a worktree's `package.json` sets `"packageManager": "bun@<version>"` (with or without a
+`+<hash>` suffix), `engine:facts` runs `bun --version` before any fact and refuses on a missing
+binary or version mismatch, naming both versions.
 
 A project whose root `tsconfig.json` has `"files": []` and only `references` must use
 `tsc -b --noEmit`: plain `tsc --noEmit` checks nothing there and exits 0 silently, and

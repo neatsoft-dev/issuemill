@@ -27,14 +27,16 @@ builds the SPA's image.
 - Each bullet under "Checks" names one fact and ends with `(fact: <name>) (at <short head>)`.
   `(fact: none)` is allowed only under "What changed".
 - Each "Checks" fact runs one direct check command: `deno test`, `deno lint`, `deno check`,
-  `deno fmt --check`, an accepted `deno task`, `go test`, `go vet`, `cargo test`, `cargo check`,
-  `cargo clippy`, `npm test`, `pytest`, `ruff check`, `ruff format --check`, `tsc --noEmit`, or
-  `vitest run` (optional `infra/scripts/heavy.sh` prefix only; no `bash -c`, `timeout`, `!` or
-  saved-log command). See [Claims in the body](engine-runs.md#claims-in-the-body) for disallowed
-  flags and full details.
-- Ordinary facts time out at 180 seconds (`FACT_TIMEOUT_MS`); slot tasks (`check`, `guards`,
-  `e2e`, `e2e:local`, `screens`, `lighthouse`) and `test:integration` get 50 minutes. Keep
-  ordinary facts under 3 minutes (for example, one test file per fact).
+  `deno fmt --check`, an accepted `deno task` or `bun run`, `bun test`, `go test`, `go vet`,
+  `cargo test`, `cargo check`, `cargo clippy`, `npm test`, `pytest`, `ruff check`,
+  `ruff format --check`, `tsc --noEmit`, `vitest run`, `oxlint`, or `dprint check` (optional
+  `infra/scripts/heavy.sh` prefix only; no `bash -c`, `timeout`, `!` or saved-log command).
+  `bun test --parallel` needs a number, such as `--parallel=4`: it takes every core by default and
+  `DENO_JOBS` does not limit it. See [Claims in the body](engine-runs.md#claims-in-the-body) for
+  disallowed flags and full details.
+- Ordinary facts time out at 180 seconds (`FACT_TIMEOUT_MS`); `deno task` and `bun run` slot tasks
+  (`check`, `guards`, `e2e`, `e2e:local`, `screens`, `lighthouse`) and `test:integration` get
+  50 minutes. Keep ordinary facts under 3 minutes (for example, one test file per fact).
 - Put skipped checks, browser runs or CI notes in prose or a separate section outside "Checks",
   not as bullets under "Checks".
 - Run `deno task guards` once through `engine-facts` at the pushed head instead of running it
@@ -353,7 +355,7 @@ as described above.
 - **`watch`.** The tick reads each entry every tick. Its `after` holds what to do once the
   pipeline passes: check what it published, deploy, close the issue.
 - **An `after-merge` task in `after`.** The close-out runs only `git merge --ff-only` in the
-  main checkout, never a repository's `after-merge` task, so a task that must run goes in
-  `after`.
+  main checkout, never a repository's `after-merge` task in `deno.json(c)` or `package.json`, so a
+  task that must run goes in `after`.
 - **`summary` without PR numbers or review status.** The owner reads the daily digest on a
   phone, where a PR number or a review state says nothing about what changed.
