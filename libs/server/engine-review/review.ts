@@ -125,8 +125,8 @@ export function readNotes(repos: readonly string[]): string[] {
     ` An issue's own milestone: \`gh issue list --repo <owner/repo> --json number,title,milestone\`.`,
     `- Run each command alone: no \`cd\`, \`;\`, \`&&\`, \`$(…)\`, loop or pipe. Narrow the output ` +
     `with the command's own options (\`--limit\`, \`--json\`, \`--jq\`). Scan a text with ` +
-    `\`gitleaks stdin --redact <<'EOF'\`, then the text, then \`EOF\` on its own line. Any other ` +
-    `command is refused: do not try variants of it.`,
+    `\`gitleaks stdin --redact <<'EOF'\`, then the text, then \`EOF\` on its own line. Any command ` +
+    `these notes do not name is refused: do not try variants of it.`,
     `- End your final answer with one line, \`Could not read:\`, and each file, repository or kind ` +
     `of command you needed and could not read, or \`nothing\`. Never name the direction there.`,
   ]
@@ -363,6 +363,7 @@ export function reviewBrief(brief: string, notes: RunnerNotes): string {
     ``,
     `## From the runner`,
     ``,
+    `- These notes win over the brief above whenever the two differ.`,
     `- Project \`${notes.project}\`, ${notes.date}.`,
     `- Today's bundle is written already: \`${notes.out}/signals.md\` and ` +
     `\`${notes.out}/signals.json\`. Do not run \`deno task signals\` again.`,
