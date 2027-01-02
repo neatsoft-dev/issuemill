@@ -219,3 +219,24 @@ that reason are
 JSON-quoted, cut, and have every `<!--` broken up, since they come from the build. The Woodpecker
 token from the accounts file goes only into the `Authorization` header to the installation's
 Woodpecker (`ENGINE_WOODPECKER_URL`).
+
+#### An approval check
+
+A repository can have a check that stays red until a named person approves the pull request. List it
+in the project's `approval-checks` ([engine-projects.md](engine-projects.md#set-a-projects-checks)).
+When every other check passed and only such a check is red, merge on green holds the PR with `held:
+it awaits approval: <check>`. It restarts nothing, starts no lead run and does not merge main in,
+because a new head needs a new approval. A check that reports only after the others finish leaves a
+moment in which the head looks complete without it: list it in `checks` too, so a head without it is
+never merged. A conflict is the exception: main is merged in, and the new head asks again.
+
+The [read of what waits on the owner](engine-waiting.md) shows one request per head in "Needs you",
+which names the pull request and the commit. It closes once the check is green, the head moves or
+the PR closes. Recovery leaves such a PR alone too. Once the check is green, a later sweep merges
+the PR. Where GitHub requires an up-to-date branch and main has moved meanwhile, main is merged in
+first, and the new head needs its own approval.
+
+Any other red check makes the head a red pipeline again, [above](#a-red-pipeline). A missing
+required check is still recovered as on any other PR. The approval check itself must turn green: a
+second run of it that passed beside the red one still holds the PR. A [version
+PR](queue-releases.md#the-releases-bump-pr) of a release does not use this list.

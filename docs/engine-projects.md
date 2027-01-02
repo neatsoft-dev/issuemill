@@ -333,6 +333,12 @@ fix issue, use `deno task engine:settings set restart-main on --project <name>`.
 default and appears as `checks.restartMain` in `deno task engine:settings` only when enabled. Use
 `off` to disable it. Other edits preserve this choice.
 
+Some repositories have a check that stays red until a named person approves the pull request. Name
+it with `deno task engine:settings set approval-checks <names> --project <name>`, comma-separated,
+so the engine [waits for the approval](queue-red.md#an-approval-check) instead of repairing a
+pipeline that is not broken. It appears as `checks.approvals` in `deno task engine:settings` only
+when set. Use `off` to clear the list. Other edits preserve it.
+
 Merge on green merges a PR only when its head's checks pass the project's rule
 ([queue-checks.md](queue-checks.md#required-checks)): the checks that must be green by name, and
 whether a head with no checks at all may merge because the project has no CI. It also holds the

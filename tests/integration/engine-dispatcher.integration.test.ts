@@ -8315,3 +8315,23 @@ Deno.test(`a dropped waiting repo job calls oweSweeps for that repository only`,
     expect(row.owed).toEqual([SHOP_REPO])
   })
 })
+
+Deno.test(`#3271 recovery starts nothing on a PR that only waits for its approval check`, async () => {
+  const checks = (...red: string[]) => ({
+    statusCheckRollup: [
+      { name: `ci`, conclusion: `SUCCESS` },
+      ...red.map((name) => ({ name, conclusion: `FAILURE` })),
+    ],
+  })
+  for (
+    const [red, runs] of [[[`change-approval`], 0], [[`change-approval`, `lint`], 1]] as const
+  ) {
+    await withSchema(async (sql) => {
+      await liveShop(sql)
+      await sql`UPDATE queue_projects SET approval_checks = ARRAY['change-approval']
+        WHERE project = 'shop'`
+      await waitingClaimPr(sql)
+      expect((await sweepClaimPr(sql, NOW, checks(...red))).length).toBe(runs)
+    })
+  }
+})

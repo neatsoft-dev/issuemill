@@ -176,7 +176,8 @@ const Time = type(`string`).narrow((at) => !Number.isNaN(Date.parse(at)))
 export const WAITING_ISSUE_FIELDS = `number,title,url,author,labels,body,createdAt,updatedAt`
 /** The fields the "Waiting on you" read takes of a pull request (`WaitingPull`). */
 export const WAITING_PR_FIELDS =
-  `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments,headRefOid,state`
+  `number,title,url,author,createdAt,updatedAt,statusCheckRollup,comments,headRefOid,state,` +
+  `isDraft,mergeable`
 
 /** An open issue as the "Waiting on you" read takes it, with its URL and body. */
 export const WaitingIssue = type({
@@ -201,6 +202,8 @@ export const WaitingPull = type({
   updatedAt: Time,
   "headRefOid?": `string`,
   "state?": `"OPEN" | "CLOSED" | "MERGED"`,
+  "isDraft?": `boolean`,
+  "mergeable?": `string`,
   /** Check runs carry a `conclusion`, commit statuses a `state`. */
   statusCheckRollup: type({
     "conclusion?": `string | null`,
@@ -208,6 +211,9 @@ export const WaitingPull = type({
     "status?": `string | null`,
     "name?": `string | null`,
     "context?": `string | null`,
+    "detailsUrl?": `string | null`,
+    "targetUrl?": `string | null`,
+    "workflowName?": `string | null`,
   }).array()
     .or(`null`),
   comments: type({ author: Login, body: `string`, createdAt: Time }).array().or(`null`),

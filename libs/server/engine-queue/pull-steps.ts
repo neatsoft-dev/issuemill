@@ -38,6 +38,7 @@ import {
   RedAct,
   redChecks,
   snapshotRollup,
+  splitApprovals,
   WIP,
 } from "./merge-green.ts"
 import { install } from "@server/engine-settings/install.ts"
@@ -128,9 +129,12 @@ function checksOf(
   const rollup = errored && (!run || canceledWip(run, head))
     ? current.filter((check) => check !== errored)
     : current
-  if (redChecks(rollup)) return Checks.Red
+  const rest = splitApprovals(rollup, rule)
+  if (redChecks(rest.rollup)) return Checks.Red
   if (errored && !run) return null
-  return checksHold(rollup, rule) === null ? Checks.Green : Checks.Pending
+  const why = checksHold(rest.rollup, rest.rule)
+  if (rest.awaited.length > 0 && (why === null || why === NO_CI)) return Checks.Approval
+  return why === null ? Checks.Green : Checks.Pending
 }
 
 /** What main is to merge on green's hold, which this must agree with. */
