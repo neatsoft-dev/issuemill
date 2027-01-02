@@ -18,6 +18,7 @@ import {
   WEEKLY_ONLY_LINE,
   WEEKLY_RESETS_AT,
 } from "./testing/sample.ts"
+import { parseObservedAt } from "./usage.ts"
 
 const assistant = (content: unknown[]) =>
   JSON.stringify({ type: `assistant`, message: { content } })
@@ -106,6 +107,69 @@ Deno.test(`a rate_limit_event with no window or a bad one is no reading`, () => 
     `{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.1}}}}`,
   ])
   expect(facts.limits).toBeNull()
+})
+
+const datedRateLimit = (fraction: number, extra: Record<string, unknown>) =>
+  JSON.stringify({
+    ...extra,
+    type: `rate_limit_event`,
+    rate_limit_info: {
+      unifiedWindows: {
+        five_hour: { utilization: fraction, resetsAt: SESSION_RESETS_AT.getTime() / 1000 },
+      },
+    },
+  })
+
+Deno.test(`parseObservedAt accepts ISO-8601 with timezone and rejects invalid timestamps`, () => {
+  expect(parseObservedAt(`2026-12-06T16:13:07.773Z`))
+    .toEqual(new Date(`2026-12-06T16:13:07.773Z`))
+  expect(parseObservedAt(`2026-12-06T23:13:07+07:00`))
+    .toEqual(new Date(`2026-12-06T16:13:07.000Z`))
+  expect(parseObservedAt(`2024-02-29T00:00:00Z`))
+    .toEqual(new Date(`2024-02-29T00:00:00.000Z`))
+  for (
+    const bad of [
+      undefined,
+      null,
+      123456,
+      ``,
+      `2026-12-06`,
+      `2026-12-06T16:13:07`,
+      `2026-02-30T00:00:00Z`,
+      `2026-02-29T00:00:00Z`,
+      `2026-13-01T00:00:00Z`,
+      `2026-12-06T25:00:00Z`,
+      `2026-12-06T16:13:07+24:00`,
+      `garbage`,
+      `2026-12-06T16:13:07.` + `0`.repeat(100_000) + `Z`,
+    ]
+  ) {
+    expect(parseObservedAt(bad)).toBeNull()
+  }
+})
+
+Deno.test(`readEvents prefers timestamp over written_at and picks newest dated over undated`, () => {
+  const older = datedRateLimit(0.1, { timestamp: `2026-12-06T10:00:00Z` })
+  const newer = datedRateLimit(0.4, {
+    timestamp: `bad`,
+    written_at: `2026-12-06T12:00:00Z`,
+  })
+  const undated = datedRateLimit(0.9, {})
+  const both = datedRateLimit(0.55, {
+    timestamp: `2026-12-06T13:00:00Z`,
+    written_at: `2026-12-06T11:00:00Z`,
+  })
+  const delayedAfterNewer = readEvents([newer, older, undated])
+  expect(delayedAfterNewer.limits?.session?.percent).toBe(40)
+  expect(delayedAfterNewer.limitsAt).toEqual(new Date(`2026-12-06T12:00:00.000Z`))
+
+  const datedAfterUndated = readEvents([undated, both])
+  expect(datedAfterUndated.limits?.session?.percent).toBe(55)
+  expect(datedAfterUndated.limitsAt).toEqual(new Date(`2026-12-06T13:00:00.000Z`))
+
+  const bothUndated = readEvents([datedRateLimit(0.2, {}), undated])
+  expect(bothUndated.limits?.session?.percent).toBe(90)
+  expect(bothUndated.limitsAt).toBeNull()
 })
 
 /** One assistant line of an API call, its usage holding the stream's placeholder output. */

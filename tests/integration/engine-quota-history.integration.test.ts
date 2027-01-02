@@ -493,6 +493,147 @@ for (
 }
 
 for (
+  const [percent, reset] of [[31, RESET], [79, LATER]] as const
+) {
+  for (const source of [QuotaSource.RunStream, QuotaSource.HostFiles] as const) {
+    Deno.test(`delayed, undated, duplicate and partial ${percent}% ${source} samples cannot regress a refill (#3185)`, () =>
+      withSchema(async (sql) => {
+        await offer(sql, `agy`)
+        await saveUsage(sql, `agy`, weekly(percent), NOW, source)
+        expect(
+          await saveUsage(sql, `agy`, weekly(0, reset), minutes(2), QuotaSource.Ping, minutes(1)),
+        ).toBe(true)
+        // Delayed dated, tied duplicate, undated, and partial samples right after the refill are rejected.
+        expect(await saveUsage(sql, `agy`, weekly(percent, reset), minutes(1), source)).toBe(false)
+        expect(await saveUsage(sql, `agy`, weekly(percent, reset), minutes(2), source)).toBe(false)
+        expect(
+          await saveUsage(
+            sql,
+            `agy`,
+            weekly(percent, reset),
+            minutes(3),
+            source,
+            undefined,
+            undefined,
+            false,
+          ),
+        ).toBe(false)
+        expect(await saveUsage(sql, `agy`, weekly(percent, null), minutes(3), source)).toBe(false)
+        expect(
+          await saveUsage(
+            sql,
+            `agy`,
+            { session: { percent: 90, resetsAt: reset }, weekly: null },
+            minutes(1),
+            source,
+          ),
+        ).toBe(false)
+        expect(
+          await saveUsage(
+            sql,
+            `agy`,
+            { session: { percent: 90, resetsAt: reset }, weekly: null },
+            minutes(3),
+            source,
+            undefined,
+            undefined,
+            false,
+          ),
+        ).toBe(false)
+        // A newer complete sample advances both usage and history; missing session window stays unknown.
+        expect(await saveUsage(sql, `agy`, weekly(5, reset), minutes(3), source)).toBe(true)
+        // Duplicate at the same timestamp does not advance timestamps or regress.
+        expect(await saveUsage(sql, `agy`, weekly(5, reset), minutes(3), source)).toBe(true)
+        // Delayed dated session-only, undated weekly, undated session-only, and partial dated replays still cannot regress after latest.refill clears.
+        expect(
+          await saveUsage(
+            sql,
+            `agy`,
+            { session: { percent: 90, resetsAt: reset }, weekly: null },
+            minutes(2),
+            source,
+          ),
+        ).toBe(false)
+        expect(
+          await saveUsage(
+            sql,
+            `agy`,
+            weekly(percent, reset),
+            minutes(4),
+            source,
+            undefined,
+            undefined,
+            false,
+          ),
+        ).toBe(false)
+        expect(
+          await saveUsage(
+            sql,
+            `agy`,
+            { session: { percent: 90, resetsAt: reset }, weekly: null },
+            minutes(4),
+            source,
+            undefined,
+            undefined,
+            false,
+          ),
+        ).toBe(false)
+        expect(await saveUsage(sql, `agy`, weekly(percent, null), minutes(4), source)).toBe(false)
+        expect(
+          await sql`
+            SELECT session, session_resets_at, weekly, weekly_resets_at, weekly_read_at, read_at
+              FROM engine_usage`,
+        ).toEqual([{
+          session: 0,
+          session_resets_at: null,
+          weekly: 5,
+          weekly_resets_at: reset,
+          weekly_read_at: minutes(3),
+          read_at: minutes(3),
+        }])
+        expect(await rows(sql)).toEqual([
+          row(NOW, NOW, percent, RESET, source),
+          row(minutes(2), minutes(2), 0, reset, QuotaSource.Ping, true),
+          row(minutes(3), minutes(3), 5, reset, source, false),
+        ])
+      }))
+  }
+}
+
+Deno.test(`an undated RunStream reading still saves when no refill covers the timeline (#3185)`, () =>
+  withSchema(async (sql) => {
+    await offer(sql, `agy`)
+    expect(
+      await saveUsage(
+        sql,
+        `agy`,
+        weekly(18, RESET),
+        NOW,
+        QuotaSource.RunStream,
+        undefined,
+        undefined,
+        false,
+      ),
+    ).toBe(true)
+    expect(
+      await saveUsage(
+        sql,
+        `agy`,
+        weekly(22, RESET),
+        minutes(1),
+        QuotaSource.RunStream,
+        undefined,
+        undefined,
+        false,
+      ),
+    ).toBe(true)
+    expect(await rows(sql)).toEqual([
+      row(NOW, NOW, 18, RESET, QuotaSource.RunStream),
+      row(minutes(1), minutes(1), 22, RESET, QuotaSource.RunStream),
+    ])
+  }))
+
+for (
   const [name, reading, at] of [
     [`tied replay`, weekly(31, LATER), NOW],
     [`missing reset`, weekly(31, null), minutes(1)],
