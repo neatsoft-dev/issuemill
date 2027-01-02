@@ -47,7 +47,7 @@ import type { RunFilesPort } from "./files.ts"
 import { type LimitRefusal, readRefusal } from "./limit-refusal.ts"
 import type { Run } from "./run.ts"
 import { claudeToolInput, readEvents, type StreamFacts, type StreamState } from "./stream.ts"
-import type { UsageReading } from "./usage.ts"
+import type { ObservedUsage } from "./usage.ts"
 
 /** The run's files a command line names: its folder, the stop flag and the owner's messages. */
 export interface AgentPaths {
@@ -117,7 +117,7 @@ export interface Agent {
    * The account's usage as the CLI recorded it during the run, for an agent whose stream carries
    * none: `signIn` is what {@link readSignIn} gave, `events` the run's stream file.
    */
-  readLimits?(files: LimitFiles, signIn: string, events: string): Promise<UsageReading | null>
+  readLimits?(files: LimitFiles, signIn: string, events: string): Promise<ObservedUsage | null>
   /**
    * The cost in micros of the subagents the CLI spawned itself during `run`, which its stream does
    * not count, for an agent whose subagents write their own files on the host: `signIn` is what

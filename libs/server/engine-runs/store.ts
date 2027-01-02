@@ -257,8 +257,9 @@ export interface IngestStep {
   tools: string[]
   activity: string | null
   outcome: RunOutcome | null
-  /** The run's account's usage in the read's last `rate_limit_event`, saved as of `at`. */
+  /** The run's account's usage in the chosen `rate_limit_event`, and its event time if dated. */
   limits: UsageReading | null
+  limitsAt?: Date | null
   /** The reader's state after the read, for the next one. */
   stream: StreamState | null
   at: Date
@@ -288,7 +289,19 @@ export async function saveIngest(
     if (moved.count !== 1) return false
     await announceEngineChange(tx, moved.count)
     if (step.limits) {
-      await saveUsage(tx, moved[0].account, step.limits, step.at, QuotaSource.RunStream)
+      const limitsAt = step.limitsAt instanceof Date && Number.isFinite(step.limitsAt.getTime())
+        ? step.limitsAt
+        : null
+      await saveUsage(
+        tx,
+        moved[0].account,
+        step.limits,
+        limitsAt ?? step.at,
+        QuotaSource.RunStream,
+        undefined,
+        undefined,
+        limitsAt !== null,
+      )
     }
     if (step.outcome) {
       await tx`UPDATE runs SET cost_micros = ${step.outcome.costMicros},

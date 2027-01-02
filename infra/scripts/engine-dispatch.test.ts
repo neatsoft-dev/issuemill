@@ -217,30 +217,50 @@ Deno.test(`the dispatcher's overlap check asks git in the checkout, not gh`, asy
   expect(seen).toEqual([`git`, `git`, `git`])
 })
 
-Deno.test(`the dispatcher reports the GraphQL reset in milliseconds only after confirmation`, async () => {
-  using time = new FakeTime(1_799_999_999_000)
-  const release = Promise.withResolvers<void>()
+Deno.test(`the dispatcher reports the end of a GraphQL pause in milliseconds`, async () => {
+  using _ = new FakeTime(1_799_999_999_000)
   const encoder = new TextEncoder()
-  const { github, graphqlReset } = tickCommands(new Map(), (_, options) => ({
-    async output() {
-      const probe = options.args?.[1] === `rate_limit`
-      if (probe) await release.promise
-      return {
-        success: probe,
-        code: probe ? 0 : 1,
-        stdout: encoder.encode(
-          probe ? `{"resources":{"graphql":{"remaining":0,"reset":1800000000}}}` : `[]`,
-        ),
-        stderr: encoder.encode(probe ? `` : `GraphQL: API rate limit exceeded`),
-      }
-    },
+  const { github, graphqlReset } = tickCommands(new Map(), () => ({
+    output: () =>
+      Promise.resolve({
+        success: false,
+        code: 1,
+        stdout: encoder.encode(`[]`),
+        stderr: encoder.encode(`GraphQL: API rate limit exceeded`),
+      }),
   }))
-  const checks = github.pendingChecks(`acme/shop#7`)
-  await time.tickAsync(0)
   expect(graphqlReset()).toBe(0)
-  release.resolve()
-  await checks
-  expect(graphqlReset()).toBe(1_800_000_000_000)
+  await github.pendingChecks(`acme/shop#7`)
+  expect(graphqlReset()).toBe(1_800_000_059_000)
+})
+
+Deno.test(`few GraphQL points hold back the spare work, while a merge read still goes out`, async () => {
+  using _ = new FakeTime(1_799_999_999_000)
+  let asked = 0
+  let remaining = 1000
+  const answer = () => {
+    asked++
+    const headers = {
+      "x-ratelimit-remaining": `${remaining}`,
+      "x-ratelimit-reset": `1800000000`,
+      "x-ratelimit-resource": `graphql`,
+    }
+    return Promise.resolve(new Response(`{"data":{}}`, { headers }))
+  }
+  const env = new Map([[`GH_TOKEN`, `sample-login`]])
+  const { github, shortage } = tickCommands(env, undefined, answer)
+  const read = () => github.mergeView(`acme/shop#7`).catch(() => {})
+  await read()
+  expect(shortage()).toBeNull()
+  remaining = 999
+  await read()
+  expect(shortage()).toEqual({ reset: 1_800_000_000_000, usedUp: false })
+  await read()
+  expect(asked).toBe(3)
+  // Used-up points hold the same work, and are still not announced as used-up requests.
+  remaining = 0
+  await read()
+  expect(shortage()).toEqual({ reset: 1_800_000_000_000, usedUp: false })
 })
 
 Deno.test(`#3528 the dispatcher's client pauses REST at the reset in an HTTP answer's headers`, async () => {

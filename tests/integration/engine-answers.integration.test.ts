@@ -964,3 +964,33 @@ Deno.test(`Now hides a mirrored ask whose asks row of the same id is closed`, as
     expect(rows.map((row) => row.askId)).toEqual([])
   })
 })
+
+Deno.test(`readAnswers selects commentedAt and appliedAt, and readWaiting drops settled answered rows`, async () => {
+  await withSchema(async (sql, app) => {
+    const admin = await account(sql, UserRole.ADMIN)
+    await seedAsks(sql)
+    const commentedId = uuidV7()
+    const appliedId = uuidV7()
+    await sql`INSERT INTO ask_answers (id, ask_id, issue, blocked_since, kind, answered_by,
+        commented_at)
+      VALUES (${commentedId}, ${ACTION}, NULL, NULL, 'done', ${admin}, ${NOW})`
+    await sql`INSERT INTO ask_answers (id, ask_id, issue, blocked_since, kind, answered_by,
+        applied_at)
+      VALUES (${appliedId}, NULL, ${BLOCKED_ISSUE}, ${BLOCKED_SINCE}, 'done', ${admin}, ${NOW})`
+
+    const read = await readAnswers(
+      app,
+      [{ id: ACTION }],
+      [{ issue: BLOCKED_ISSUE, blockedAt: new Date(BLOCKED_SINCE), reason: null }],
+    )
+    const byId = new Map(read.map((row) => [row.id, row]))
+    expect(byId.get(commentedId)?.commentedAt?.toISOString()).toBe(NOW.toISOString())
+    expect(byId.get(commentedId)?.appliedAt).toBeNull()
+    expect(byId.get(appliedId)?.commentedAt).toBeNull()
+    expect(byId.get(appliedId)?.appliedAt?.toISOString()).toBe(NOW.toISOString())
+
+    expect(await nowRows(app)).toEqual([
+      [`decision`, `Ship v2?`, null],
+    ])
+  })
+})

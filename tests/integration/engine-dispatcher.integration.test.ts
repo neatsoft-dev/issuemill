@@ -101,7 +101,7 @@ import {
   WEEKLY_RESETS_AT,
 } from "@server/engine-runs/testing/sample.ts"
 import { type Push, type Pusher, PushKind } from "@server/engine-pushes/+lib.ts"
-import { type FakeGh, fakeGh } from "@server/engine-queue/testing/fake-gh.ts"
+import { type FakeGh, fakeGh, issueListRepo } from "@server/engine-queue/testing/fake-gh.ts"
 import { fakeCi, pipelineOf, pipelineUrl } from "@server/engine-queue/testing/fake-ci.ts"
 import { conditions, NO_FACTS, signals } from "@server/engine-queue/testing/inputs.ts"
 import { issue } from "@server/engine-queue/testing/sample.ts"
@@ -6701,7 +6701,7 @@ Deno.test(`a pass stopped during its tick reads no more, keeps no decision and s
     const lists: string[][] = []
     const exec: FakeGh[`exec`] = (argv, options) => {
       // The tick's first issue list: the stop comes while the tick runs.
-      if (argv[1] === `issue` && argv[2] === `list`) {
+      if (issueListRepo(argv) !== undefined) {
         lists.push(argv)
         stop.abort()
       }
@@ -6799,7 +6799,7 @@ Deno.test(`a pass GitHub refuses the focus read of reports a failed tick with Gi
     await project(sql, `acme/shop`, 1)
     const fake = shopGh()
     const github = ghCli((argv, options) =>
-      argv[1] === `issue` && argv[2] === `list`
+      issueListRepo(argv) !== undefined
         ? Promise.resolve({
           success: false,
           code: 1,
@@ -6837,7 +6837,7 @@ Deno.test(`a pass stopped during its tick reports neither a good nor a failed on
     const fake = shopGh()
     const stop = new AbortController()
     const github = ghCli((argv, options) => {
-      if (argv[1] === `issue` && argv[2] === `list`) stop.abort()
+      if (issueListRepo(argv) !== undefined) stop.abort()
       return fake.exec(argv, options)
     })
     const { told, outage } = outageLog()

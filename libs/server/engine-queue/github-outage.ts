@@ -12,6 +12,7 @@ import { failureCategory } from "./failure.ts"
 import {
   GITHUB_REST_KEY,
   type KeptShortage,
+  PAUSE_MAX_MS,
   readGithubShortage,
   type RestShortage,
 } from "./github-rest.ts"
@@ -26,8 +27,8 @@ const RETRY_MS = 5 * 60_000
 /**
  * One poll's work, for the dispatcher to call on every poll: keeps the shortage `shortage` answers,
  * tells open pages when it changes or ends, and pushes once while the allowance is used up. A
- * restart goes on with the kept one. Fails open: an error is one line, and the next poll tries
- * again.
+ * guessed reset is never named, and is pushed only once the refusals last. A restart goes on with
+ * the kept one. Fails open: an error is one line, and the next poll tries again.
  */
 export function githubOutage(deps: {
   shortage(): RestShortage | null
@@ -57,23 +58,36 @@ export function githubOutage(deps: {
       await deps.announce()
     }
     const seen = deps.shortage()
-    if (seen && (!kept || seen.reset > kept.reset || (seen.usedUp && !kept.usedUp))) {
-      await save({
-        reset: Math.max(seen.reset, kept?.reset ?? 0),
-        usedUp: seen.usedUp || (kept?.usedUp ?? false),
-        pushed: kept?.pushed ?? false,
-      })
-      await deps.announce()
+    if (seen) {
+      // A guessed pause is kept past its end, so the next refusal finds what was already told.
+      const reset = seen.guessed ? seen.reset + PAUSE_MAX_MS : seen.reset
+      // Headers gave the reset of an outage only guessed so far.
+      const learned = kept?.guessed && seen.usedUp && !seen.guessed
+      // A used-up allowance ends at its own reset, not at a low mark's.
+      const own = learned || (seen.usedUp && !kept?.usedUp)
+      // A low mark must not stretch a guessed outage to its own reset.
+      const later = reset > (kept?.reset ?? 0) && (seen.usedUp || !kept?.guessed)
+      if (!kept || own || later) {
+        await save({
+          reset: own ? reset : Math.max(reset, kept?.reset ?? 0),
+          usedUp: seen.usedUp || (kept?.usedUp ?? false),
+          pushed: kept?.pushed ?? false,
+          guessed: seen.usedUp ? seen.guessed : kept?.guessed,
+          lasting: seen.lasting || kept?.lasting,
+        })
+        await deps.announce()
+      }
     }
-    if (!kept?.usedUp || kept.pushed || now.getTime() < quietUntil) return
+    if (!kept?.usedUp || kept.pushed || (kept.guessed && !kept.lasting)) return
+    if (now.getTime() < quietUntil) return
     quietUntil = now.getTime() + RETRY_MS
-    const until = localTime(new Date(kept.reset), now)
+    const until = kept.guessed ? null : localTime(new Date(kept.reset), now)
     const outcome = await deps.push({
       kind: PushKind.Notice,
-      title: `Engine: GitHub requests used up until ${until}`,
+      title: `Engine: GitHub requests used up${until ? ` until ${until}` : ``}`,
       body: [
         `This GitHub account has used its requests for the hour, so no pull request merges ` +
-        `until ${until}.`,
+        `until ${until ?? `GitHub takes them again`}.`,
         `The engine goes on by itself then. This is sent once per outage.`,
       ].join(`\n`),
     }, null)

@@ -1,8 +1,8 @@
 /**
  * Projects (spy4x/ringmaster-prototype#237): every project with its runs going now against its lead limit,
- * the account it runs on, its queued items, what needs the owner and its spend over 7 days,
- * so a glance tells a busy project from an idle one. An account the host has no sign-in for says
- * so, since none of its runs start. A name opens the project's page; `j`/`k`/Enter move through the rows
+ * its group, its queued items, what needs the owner and its spend over 7 days,
+ * so a glance tells a busy project from an idle one. A project with no active group says
+ * so, since none of its new runs start. A name opens the project's page; `j`/`k`/Enter move through the rows
  * and open one. Add project is the one action, hidden after a refusal; the SPA binds `c` to it.
  *
  * @module
@@ -37,7 +37,7 @@ import {
 import { LIMITS_TEXT as T } from "./limits-text.ts"
 import type { LeadLimitState } from "./project-screen.tsx"
 import { LEAD_LIMIT_MAX } from "./project-text.ts"
-import { type AccountUsage, type ProjectListRow, type SettingChanges } from "@domain/engine"
+import { type ProjectListRow, type SettingChanges } from "@domain/engine"
 import { usdMicros } from "./engine-overview-text.ts"
 import { INLINE_ROW_LINK, OfflineCopy, OfflinePage, ReadFailure } from "./engine-parts.tsx"
 import { useWaited } from "./notes/notes-screen.tsx"
@@ -50,7 +50,7 @@ export const PROJECTS_TEXT = {
   subtitle: `Priorities determine how projects share run time.`,
   caption: `Projects`,
   project: `Project`,
-  account: `Account · group`,
+  group: `Group`,
   running: `Running`,
   queued: `Queued`,
   needsYou: `Needs you`,
@@ -66,11 +66,9 @@ export const PROJECTS_TEXT = {
     limitText === null ? `${runningText} running` : `${runningText} of ${limitText} running`,
   queuedCount: (n: string) => `${n} queued`,
   needsYouCount: (n: number, text: string) => `${text} need${n === 1 ? `s` : ``} you`,
-  noSignIn: `No sign-in on the host.`,
-  signIn: `Sign in on the host or open the project to switch accounts.`,
-  askAdmin: `Ask an admin to switch accounts.`,
   noGroup: `No active group. New runs can’t start.`,
   chooseGroup: `Open the project to choose a group.`,
+  askAdminGroup: `Ask an admin to choose a group.`,
 } as const
 
 /** On narrow screens, place controls below the project's identity and activity. */
@@ -92,8 +90,6 @@ export interface ProjectsScreenProps {
   failure: `refused` | `unreachable` | null
   /** Reads the projects again. */
   onRetry: () => void
-  /** Every account with whether the host has a sign-in for it; an account absent is not flagged. */
-  accounts?: readonly AccountUsage[]
   /** A project's page. */
   projectHref: (name: string) => string
   navigate?: Navigate
@@ -263,7 +259,7 @@ const shown = (n: number, format: Formatters): string | null => n === 0 ? null :
 
 /** The table over projects that exist. */
 function ProjectsTable(
-  { projects, accounts = [], projectHref, navigate, singleKeys = true, ...settings }:
+  { projects, projectHref, navigate, singleKeys = true, ...settings }:
     & ProjectsScreenProps
     & {
       projects: ProjectListRow[]
@@ -274,14 +270,8 @@ function ProjectsTable(
   const [dialog, onOpen] = useState<{ kind: `live`; name: string; live: boolean } | null>(null)
   const lock = !settings.online ? LIMITS_OFFLINE_ID : settings.readAt ? LIMITS_COPY_ID : null
   const editing = settings.canEdit && lock === null && !settings.failure
-  const signedOut = new Set(accounts.filter((a) => !a.signedIn).map((a) => a.name))
-  const account = (row: ProjectListRow) => (
-    <AccountName
-      name={row.account}
-      group={row.group?.name ?? null}
-      signedIn={row.account === null || !signedOut.has(row.account)}
-      canEdit={settings.canEdit}
-    />
+  const group = (row: ProjectListRow) => (
+    <GroupName group={row.group?.name ?? null} canEdit={settings.canEdit} />
   )
   const columns: DataTableColumn<ProjectListRow, `name`>[] = [
     {
@@ -302,11 +292,11 @@ function ProjectsTable(
             </Link>
 
             <span
-              class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-muted lg:hidden"
+              class="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 text-muted lg:hidden"
               data-e2e="projects-row-meta"
             >
-              <bdi class="rtl:text-right">{loadText(row, format)}</bdi>
-              {account(row)}
+              <bdi class="text-start">{loadText(row, format)}</bdi>
+              {group(row)}
               {queued ? <bdi class="shrink-0">{PROJECTS_TEXT.queuedCount(queued)}</bdi> : null}
               {needsYou
                 ? <bdi class="shrink-0">{PROJECTS_TEXT.needsYouCount(row.needsYou, needsYou)}</bdi>
@@ -320,9 +310,9 @@ function ProjectsTable(
       },
     },
     {
-      id: `account`,
-      header: PROJECTS_TEXT.account,
-      render: (row) => account(row),
+      id: `group`,
+      header: PROJECTS_TEXT.group,
+      render: (row) => <div class="lg:max-w-xs">{group(row)}</div>,
     },
     {
       id: `running`,
@@ -461,36 +451,32 @@ function ProjectsTable(
   )
 }
 
-/** Show what blocks new runs and how the viewer can resolve it. */
-function AccountName(
-  { name, group, signedIn, canEdit }: {
-    name: string | null
+/** Show the active group, or explain why new runs can't start without one. */
+function GroupName(
+  { group, canEdit }: {
     group: string | null
-    signedIn: boolean
     canEdit: boolean
   },
 ): JSX.Element {
-  const reason = name === null ? PROJECTS_TEXT.noGroup : signedIn ? null : PROJECTS_TEXT.noSignIn
+  if (group !== null) {
+    return (
+      <bdi
+        translate={false}
+        class="min-w-0 wrap-anywhere whitespace-normal text-start"
+        data-e2e="projects-row-group"
+      >
+        {group}
+      </bdi>
+    )
+  }
   return (
-    <bdi class="wrap-anywhere whitespace-normal" data-e2e="projects-row-account">
-      {name === null ? null : <bdi translate={false}>{name}</bdi>}
-      {group === null ? null : (
-        <span class="text-muted" data-e2e="projects-row-group">
-          {` · `}
-          <bdi translate={false}>{group}</bdi>
-        </span>
-      )}
-      {reason && (
-        <>
-          <span class="block text-danger">{name === null ? reason : ` ${reason}`}</span>
-          {` `}
-          {name === null
-            ? PROJECTS_TEXT.chooseGroup
-            : canEdit
-            ? PROJECTS_TEXT.signIn
-            : PROJECTS_TEXT.askAdmin}
-        </>
-      )}
+    <bdi
+      class="min-w-0 wrap-anywhere whitespace-normal text-start max-lg:basis-full max-lg:py-1"
+      data-e2e="projects-row-group"
+    >
+      <span class="block text-danger">{PROJECTS_TEXT.noGroup}</span>
+      {` `}
+      {canEdit ? PROJECTS_TEXT.chooseGroup : PROJECTS_TEXT.askAdminGroup}
     </bdi>
   )
 }
