@@ -119,6 +119,26 @@ export interface EngineReader {
   spend(since: string, until: string): Promise<RunSpend>
 }
 
+/** The longest an MCP database read may run, in milliseconds. */
+export const MCP_READ_TIMEOUT_MS = 10_000
+
+/**
+ * Runs `run` in a read-only transaction with a transaction-local `statement_timeout`, so a slow
+ * MCP read cannot hold a pool connection or change the timeout for other queries. Non-positive
+ * finite values are clamped to 1 ms because `0` disables `statement_timeout` in Postgres.
+ */
+async function withReadTimeout<T>(
+  sql: postgres.Sql,
+  timeoutMs: number,
+  run: (db: postgres.Sql) => Promise<T>,
+): Promise<T> {
+  const ms = Number.isFinite(timeoutMs) ? Math.max(1, Math.trunc(timeoutMs)) : MCP_READ_TIMEOUT_MS
+  return await sql.begin(`read only`, async (tx) => {
+    await tx`SELECT set_config('statement_timeout', ${String(ms)}, true)`
+    return await run(tx as unknown as postgres.Sql)
+  })
+}
+
 /**
  * The reader over the API's `sql` (camelCase columns) of what `scope` sees, with `now` for today.
  * The runs are those of the groups `scope` sees, as the Runs page reads them (`readRunScope`: a
@@ -135,19 +155,20 @@ function engineReader(
   scope: GroupScope,
   viewerId: number | undefined,
   now: () => Date,
+  readTimeoutMs: number = MCP_READ_TIMEOUT_MS,
 ): EngineReader {
-  const sees = async () => {
-    const aliases = await readProjectAliases(sql)
+  const sees = async (db: postgres.Sql) => {
+    const aliases = await readProjectAliases(db)
     return {
-      sees: projectScope(scope, await readProjectGroups(sql), aliases.ownerOf).sees,
+      sees: projectScope(scope, await readProjectGroups(db), aliases.ownerOf).sees,
       ownerOf: aliases.ownerOf,
     }
   }
   /** The projects `scope` sees, and what it sees of the issues from a row of project `own`. */
-  const viewer = async () => {
-    const aliases = await readProjectAliases(sql)
-    const groups = await readProjectGroups(sql)
-    const names = aliases.knownNames(await readProjectNames(sql, aliases))
+  const viewer = async (db: postgres.Sql) => {
+    const aliases = await readProjectAliases(db)
+    const groups = await readProjectGroups(db)
+    const names = aliases.knownNames(await readProjectNames(db, aliases))
     return {
       aliases,
       sees: projectScope(scope, groups, aliases.ownerOf).sees,
@@ -155,12 +176,12 @@ function engineReader(
     }
   }
   /** The sign-ins and held groups `scope` sees; with `project`, only its account's and group's. */
-  const stops = async (project: string | null) => {
+  const stops = async (db: postgres.Sql, project: string | null) => {
     const at = now()
-    const aliases = await readProjectAliases(sql)
-    const groups = await readProjectGroups(sql)
-    const signIns = await readSignIns(sql, at, scope, groups)
-    const heldGroups = (await readHeldGroups(sql, at)).filter((group) => inScope(scope, group.id))
+    const aliases = await readProjectAliases(db)
+    const groups = await readProjectGroups(db)
+    const signIns = await readSignIns(db, at, scope, groups)
+    const heldGroups = (await readHeldGroups(db, at)).filter((group) => inScope(scope, group.id))
     if (project === null) return { signIns, heldGroups }
     // A project's account is in its group, so the filters above already hide an unseen one.
     const own = groups.get(aliases.ownerOf(project))
@@ -170,49 +191,54 @@ function engineReader(
     }
   }
   return {
-    listRuns: async (filter) => {
-      const { aliases, from } = await viewer()
-      const runs = await listRuns(
-        sql,
-        filter,
-        await readRunScope(sql, scope, aliases.ownerOf),
-        aliases.ownerOf,
-      )
-      return runs.map((run) => cutRunRow(run, from(run.project)))
-    },
-    getRun: async (id) => {
-      const { aliases, from } = await viewer()
-      const run = await getRun(
-        sql,
-        id,
-        await readRunTextScope(sql, scope, viewerId, aliases.ownerOf),
-        aliases.ownerOf,
-      )
-      return run && cutRunDetail(run, from(run.project))
-    },
-    queue: async (project, limit) => {
-      const { aliases, sees, from } = await viewer()
-      const queue = await readQueue(sql, project, limit, sees, aliases)
-      return {
-        ...queue,
-        open: queue.open.map((item) =>
-          cutQueueItem(item, from(aliases.ownerOf(projectOf(item.issue, ``, ``))))
-        ),
-      }
-    },
-    waiting: async (project) => {
-      const { aliases, sees, from } = await viewer()
-      const waiting = await readWaiting(sql, project, sees, aliases)
-      return needsMe(
-        { ...waiting, rows: waiting.rows.map((row) => cutRow(row, from(row.project))) },
-        await stops(project),
-      )
-    },
-    today: () => localDayOf(sql, now()),
-    spend: async (since, until) => {
-      const { sees: canSee, ownerOf } = await sees()
-      return readRunSpend(sql, since, until, canSee, ownerOf)
-    },
+    listRuns: (filter) =>
+      withReadTimeout(sql, readTimeoutMs, async (db) => {
+        const { aliases, from } = await viewer(db)
+        const runs = await listRuns(
+          db,
+          filter,
+          await readRunScope(db, scope, aliases.ownerOf),
+          aliases.ownerOf,
+        )
+        return runs.map((run) => cutRunRow(run, from(run.project)))
+      }),
+    getRun: (id) =>
+      withReadTimeout(sql, readTimeoutMs, async (db) => {
+        const { aliases, from } = await viewer(db)
+        const run = await getRun(
+          db,
+          id,
+          await readRunTextScope(db, scope, viewerId, aliases.ownerOf),
+          aliases.ownerOf,
+        )
+        return run && cutRunDetail(run, from(run.project))
+      }),
+    queue: (project, limit) =>
+      withReadTimeout(sql, readTimeoutMs, async (db) => {
+        const { aliases, sees, from } = await viewer(db)
+        const queue = await readQueue(db, project, limit, sees, aliases)
+        return {
+          ...queue,
+          open: queue.open.map((item) =>
+            cutQueueItem(item, from(aliases.ownerOf(projectOf(item.issue, ``, ``))))
+          ),
+        }
+      }),
+    waiting: (project) =>
+      withReadTimeout(sql, readTimeoutMs, async (db) => {
+        const { aliases, sees, from } = await viewer(db)
+        const waiting = await readWaiting(db, project, sees, aliases)
+        return needsMe(
+          { ...waiting, rows: waiting.rows.map((row) => cutRow(row, from(row.project))) },
+          await stops(db, project),
+        )
+      }),
+    today: () => withReadTimeout(sql, readTimeoutMs, (db) => localDayOf(db, now())),
+    spend: (since, until) =>
+      withReadTimeout(sql, readTimeoutMs, async (db) => {
+        const { sees: canSee, ownerOf } = await sees(db)
+        return readRunSpend(db, since, until, canSee, ownerOf)
+      }),
   }
 }
 
@@ -226,9 +252,11 @@ export async function tokenReader(
   token: { userId: number; groupId: string | null },
   role: UserRole | null,
   now: () => Date = () => new Date(),
+  readTimeoutMs: number = MCP_READ_TIMEOUT_MS,
 ): Promise<EngineReader> {
   const viewerId = token.groupId === null ? token.userId : undefined
-  return engineReader(sql, await readTokenScope(sql, token, role), viewerId, now)
+  const scope = await withReadTimeout(sql, readTimeoutMs, (db) => readTokenScope(db, token, role))
+  return engineReader(sql, scope, viewerId, now, readTimeoutMs)
 }
 
 /** Arguments a tool refused, or a tool that does not exist: the caller's mistake, never a crash. */
