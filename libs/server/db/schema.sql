@@ -2957,10 +2957,10 @@ CREATE TABLE queue_projects (
     restart_main BOOLEAN NOT NULL DEFAULT FALSE,
     -- The checks that stay red until a named person approves a PR's head.
     approval_checks TEXT[] NOT NULL DEFAULT '{}',
-    -- Whether leads in this project may run in cloud sessions.
-    cloud_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     -- The deno task name for local trunk-based landings; NULL when disabled.
-    trunk_check TEXT
+    trunk_check TEXT,
+    -- Whether leads in this project may run in cloud sessions.
+    cloud_enabled BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- The mirror views that read the new engine's tables too (migrations
