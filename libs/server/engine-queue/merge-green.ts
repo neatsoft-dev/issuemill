@@ -23,6 +23,7 @@ import { isRepo } from "../../domain/engine/machine-names.ts"
 import { checkoutOf, install, issuemillRepo } from "@server/engine-settings/install.ts"
 import { pooledMap } from "@std/async"
 import {
+  canceledRun,
   canceledWip,
   type CiPipelines,
   judgeRed,
@@ -226,6 +227,8 @@ export interface CheckRule {
   manualOnly?: boolean
   /** Restart a failed push build on the default branch once on a known passing fault. */
   restartMain?: boolean
+  /** The checks that stay red until a named person approves the head ({@link splitApprovals}). */
+  approvals?: readonly string[]
 }
 
 /**
@@ -241,9 +244,9 @@ export const MANUAL_ONLY = `manual merge only`
 /** A gate-passed PR the dispatcher may merge. */
 export interface MergeCandidate extends GatePassed {
   /**
-   * Whether its item or one of its {@link GatePassed.closes} is the fix issue of its
-   * repository's red main, or that issue's row names it in its stored merge entries or waits on it
-   * or on its item.
+   * Whether its item or one of its {@link GatePassed.closes} or {@link GatePassed.refs} is the fix
+   * issue of its repository's red main, or that issue's row names it in its stored merge entries
+   * or waits on it or on its item.
    */
   fixesRedMain: boolean
   /** The fix issue of its repository's red main, `owner/repo#n`, or `null` when none is known. */
@@ -313,10 +316,11 @@ export function mergeCandidates(
       const redFix = own.find((main) => main.repo === repo)?.issue ?? null
       return {
         ...pr,
-        // Two items can name one PR; the fix issue's own entry lets it through, as does its wait
-        // on the PR or on the item the PR is built for: a fix issue that waits on the PR that
-        // fixes main would deadlock otherwise. One level only.
-        fixesRedMain: redFix === pr.item || (redFix !== null && pr.closes?.includes(redFix)) ||
+        // Two items can name one PR; the fix issue's own entry, a `Refs` or closing reference to
+        // it, or its wait on the PR or on the item the PR is built for lets it through: a fix
+        // issue that waits on the PR that fixes main would deadlock otherwise. One level only.
+        fixesRedMain: redFix === pr.item ||
+          (redFix !== null && Boolean(pr.closes?.includes(redFix) || pr.refs?.includes(redFix))) ||
           rows.some((row) => row.issue === redFix && (names(pr, row) || waitsOn(pr, row))),
         redFix,
         builtFor: builtFor(pr),
@@ -635,6 +639,37 @@ export function checksHold(rollup: Rollup, rule: CheckRule): string | null {
 }
 
 /**
+ * `rollup` and `rule` without the project's approval checks that are red, whose names are `awaited`:
+ * no restart, repair or merge of main turns one green, only a person does. Both stay as they are,
+ * and `awaited` is empty, when another check is red too, so the head is handled as a red pipeline.
+ */
+export function splitApprovals(rollup: Rollup, rule: CheckRule) {
+  const nameOf = (check: Rollup[number]) => check.name ?? check.context ?? ``
+  const red = rollup.filter((check) => RED_CHECK.includes(checkState(check)))
+  const awaited = [...new Set(red.map(nameOf))]
+  if (!awaited.every((name) => rule.approvals?.includes(name))) {
+    return { rollup, rule, awaited: [] }
+  }
+  return {
+    rollup: rollup.filter((check) => !red.includes(check)),
+    rule: { ...rule, required: rule.required.filter((name) => !awaited.includes(name)) },
+    awaited,
+  }
+}
+
+/** The approval checks `pr` waits for, every other check having passed; empty when it does not. */
+export function awaitedApprovals(
+  pr: Pick<MergeCandidate, `pr` | `checks`>,
+  checks: Rollup,
+): string[] {
+  const { rollup, rule, awaited } = splitApprovals(
+    activeChecks(pr, currentChecks(checks)),
+    pr.checks,
+  )
+  return [null, NO_CI].includes(checksHold(rollup, rule)) ? awaited : []
+}
+
+/**
  * Why the default branch holds the PR, or `null` when it allows the merge. Only checks of pushed
  * code count ({@link pushedCommits}). The newest commit whose checks finished decides
  * ({@link deciding} passes over a canceled or superseded one), so a newer one still running does
@@ -695,16 +730,23 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
     const title = view.title.slice(WIP.length).trim()
     return title ? { act: MergeAct.DropWip, title } : hold(`its title is only ${WIP}`)
   }
-  const rollup = activeChecks(pr, view.statusCheckRollup ?? [])
+  const { rollup, rule, awaited } = splitApprovals(
+    activeChecks(pr, view.statusCheckRollup ?? []),
+    pr.checks,
+  )
   const urls = rollup.every(isWip) ? null : redChecks(rollup)
   if (urls) return { act: MergeAct.Red, urls }
   // Unrelated checks can report even when Woodpecker never received the webhook.
   if (
     rollup.length > 0 &&
-    pr.checks.required.some((name) => name.startsWith(WOODPECKER_CONTEXT)) &&
+    rule.required.some((name) => name.startsWith(WOODPECKER_CONTEXT)) &&
     !rollup.some(({ name, context }) => (name ?? context)?.startsWith(WOODPECKER_CONTEXT))
   ) return { act: MergeAct.Hold, why: NO_WOODPECKER, checks: true }
-  const checks = checksHold(rollup, pr.checks)
+  const checks = checksHold(rollup, rule)
+  // Before the default branch's state: merging main in would discard an approval already given.
+  if (awaited.length > 0 && (checks === null || checks === NO_CI)) {
+    return hold(`it awaits approval: ${awaited.join(` and `)}`)
+  }
   if (checks === NO_CI) return hold(checks)
   if (checks) return { act: MergeAct.Hold, why: checks, checks: true }
   const why = mainHold(main, pr)
@@ -713,9 +755,6 @@ export function verdict(pr: MergeCandidate, view: MergeView, main: MainRead): Ve
 }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
-
-/** The head key of a record kept per PR instead of per head ({@link RedAct.MainMerged}). */
-const PER_PR = ``
 
 /** What merge on green did about a red head, once per head each (`ci_red_heads`). */
 export enum RedAct {
@@ -744,9 +783,9 @@ export enum RedAct {
    */
   Triggered = 10,
   /**
-   * The engine merged main into the PR for an untouched or `audit` red; recorded per PR, not per
-   * head, under the head key `''`, so a PR gets one such merge. A later untouched red takes the
-   * restart and lead path, and a later `audit` red goes to a lead run.
+   * The engine merged main into the PR for an untouched, `audit`, or recent-red-main failure;
+   * recorded per green main commit (`mainHead`), so the same main commit is not retried for this
+   * PR while a newer green main commit may be tried.
    */
   MainMerged = 11,
   // 12 is retired (spy4x/issuemill#1969) and must not be reused.
@@ -986,6 +1025,7 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
     merged?: boolean
     red?: RedKind
     redBase?: boolean
+    heldForMain?: boolean
     failedRead?: boolean
     staleTip?: boolean
     updating?: boolean
@@ -1010,7 +1050,7 @@ interface MergeSweep extends MergeDeps {
   commits: Map<string, MainCommit[]>
   /** Absent until refreshed, then the reason to hold all remaining merges or null if ready. */
   pushes: Map<string, string | null>
-  mainFailures: Map<MainCommit, Set<string>>
+  mainFailures: Map<string, Set<string>>
   pulls: Map<string, ClosingPull[]>
   /**
    * Run up to four batch cleanups across lanes. When full, queue in arrival order behind
@@ -1237,8 +1277,9 @@ async function triggerLost(
 }
 
 /**
- * The red steps of the Woodpecker pipelines at `urls`, as `<workflow>/<step>`, or `null` when a url
- * is no pipeline, one cannot be read, or one has no red step.
+ * The red steps of the Woodpecker pipelines at `urls`, as `<workflow>/<step>`, skipping canceled
+ * pipelines ({@link canceledRun}), or `null` when a url is no pipeline, one cannot be read, a
+ * non-canceled one has no red step, or all pipelines were canceled.
  */
 async function redStepsAt(ci: CiPipelines, urls: string[]): Promise<Set<string> | null> {
   const steps = new Set<string>()
@@ -1246,6 +1287,7 @@ async function redStepsAt(ci: CiPipelines, urls: string[]): Promise<Set<string> 
     const ref = pipelineRef(url)
     const pipeline = ref && await ci.pipeline(ref)
     if (!pipeline) return null
+    if (canceledRun(pipeline)) continue
     let red = false
     for (const workflow of pipeline.workflows ?? []) {
       for (const step of redSteps({ ...pipeline, workflows: [workflow] })) {
@@ -1256,6 +1298,37 @@ async function redStepsAt(ci: CiPipelines, urls: string[]): Promise<Set<string> 
     if (!red) return null
   }
   return steps.size > 0 ? steps : null
+}
+
+/**
+ * Whether every step in `mine` matches a step in `failed`. Main never runs the `wip` workflow, so
+ * a failed `wip/<step>` also matches when `failed` holds `<any>/<step>`.
+ */
+function matchesMainSteps(mine: ReadonlySet<string>, failed: ReadonlySet<string>): boolean {
+  return [...mine].every((step) =>
+    failed.has(step) || step.startsWith(`wip/`) &&
+      [...failed].some((other) => other.slice(other.indexOf(`/`)) === step.slice(`wip`.length))
+  )
+}
+
+/**
+ * The failed steps of a red main `commit`, cached in `mainFailures` by commit OID and red context
+ * URLs so wrapped `pushedCommits()` objects share cache entries within a sweep.
+ */
+async function failedOnCommit(
+  commit: MainCommit,
+  ci: CiPipelines,
+  mainFailures: Map<string, Set<string>>,
+): Promise<Set<string> | null> {
+  const mainUrls = commit.contexts
+    .filter(({ state }) => RED_CHECK.includes(state!))
+    .map(({ targetUrl }) => targetUrl ?? ``)
+  const key = `${commit.oid}\0${mainUrls.join(`\0`)}`
+  const cached = mainFailures.get(key)
+  if (cached) return cached
+  const failed = await redStepsAt(ci, mainUrls)
+  if (failed) mainFailures.set(key, failed)
+  return failed
 }
 
 /**
@@ -1276,40 +1349,54 @@ async function auditPassed(ci: CiPipelines, { contexts }: MainCommit): Promise<b
 }
 
 /**
- * The hold for a red `pr` whose every failed Woodpecker step, at `urls`, also failed on the
- * deciding red commit of main, or `null`: a restart or a lead run cannot help it, since the fix
- * must land on main first. Steps compare as `<workflow>/<step>`, except that main never runs the
- * `wip` workflow: beside a failed step of another workflow, a failed `wip` step counts when main
- * failed a step of that name in any workflow. Any doubt, such as an unread or non-Woodpecker
- * pipeline, a step main did not fail, or the fix PR itself, gives `null`.
+ * The hold for a red `pr` whose every failed Woodpecker step, at `urls`, also failed on a deciding
+ * red commit of main (either across all checks, covering nightly-only failures, or across push
+ * checks when a nightly failure sits above an older failed push), or `null`: a restart or a lead
+ * run cannot help it, since the fix must land on main first. Canceled pipelines are ignored. Steps
+ * compare as `<workflow>/<step>`, except that main never runs the `wip` workflow: a failed `wip`
+ * step matches when main failed a step of that name in any workflow. Any doubt, such as an unread
+ * or non-Woodpecker pipeline, all-canceled pipelines, a step main did not fail, or the fix PR
+ * itself, gives `null`.
  */
 async function heldForMain(
   pr: MergeCandidate,
   main: MainRead,
   urls: string[],
-  { ci, mainFailures }: MergeSweep,
+  { ci, mainFailures, observed }: MergeSweep,
 ): Promise<string | null> {
   if (!(`commits` in main) || pr.fixesRedMain) return null
-  const at = deciding(main.commits)
-  if (at === null || !RED.includes(main.commits[at].state!)) return null
-  const { oid, contexts } = main.commits[at]
-  const mainUrls = contexts.filter(({ state }) => RED_CHECK.includes(state!)).map(({ targetUrl }) =>
-    targetUrl ?? ``
-  )
-  const failed = mainFailures.get(main.commits[at]) ?? await redStepsAt(ci, mainUrls)
-  if (!failed) return null
-  mainFailures.set(main.commits[at], failed)
+  const allAt = deciding(main.commits)
+  const pushed = pushedCommits(main.commits)
+  const pushAt = deciding(pushed)
+  const candidates: MainCommit[] = []
+  if (allAt !== null && RED.includes(main.commits[allAt].state!)) {
+    candidates.push(main.commits[allAt])
+  }
+  if (
+    pushAt !== null && RED.includes(pushed[pushAt].state!) &&
+    (allAt === null || pushed[pushAt].oid !== main.commits[allAt].oid ||
+      pushed[pushAt].contexts.length !== main.commits[allAt].contexts.length)
+  ) {
+    candidates.push(pushed[pushAt])
+  }
+  const mainFailed: [MainCommit, Set<string>][] = []
+  for (const commit of candidates) {
+    const failed = await failedOnCommit(commit, ci, mainFailures)
+    if (failed) mainFailed.push([commit, failed])
+  }
+  if (mainFailed.length === 0) return null
   const mine = await redStepsAt(ci, urls)
   if (!mine) return null
-  // The `wip` workflow runs the full run's steps under its own name, and main never runs it.
-  const full = [...mine].some((step) => !step.startsWith(`wip/`))
-  const onMain = (step: string) =>
-    failed.has(step) || full && step.startsWith(`wip/`) &&
-      [...failed].some((other) => other.slice(other.indexOf(`/`)) === step.slice(`wip`.length))
-  if (![...mine].every(onMain)) return null
-  const names = [...mine].map((step) => quote(step, MAX_STEP_NAME)).join(`, `)
-  const fix = pr.redFix ? `fix issue ${pr.redFix}` : `no fix issue yet`
-  return `held: its failed steps ${names} also failed on main at ${oid.slice(0, 7)}; ${fix}`
+  for (const [commit, failed] of mainFailed) {
+    if (!matchesMainSteps(mine, failed)) continue
+    observed?.(pr.pr, { heldForMain: true })
+    const names = [...mine].map((step) => quote(step, MAX_STEP_NAME)).join(`, `)
+    const fix = pr.redFix ? `fix issue ${pr.redFix}` : `no fix issue yet`
+    return `held: its failed steps ${names} also failed on main at ${
+      commit.oid.slice(0, 7)
+    }; ${fix}`
+  }
+  return null
 }
 
 /**
@@ -1327,13 +1414,18 @@ async function heldForMain(
  * ({@link mergeBase}) instead of a restart: the fix is likely on main, and CI runs again on the
  * merge. Two rules limit it: the PR's base must be the repository's default branch, the one whose
  * state is read (a base that differs, or a default branch that cannot be read, restarts as
- * usual); and a PR gets one such merge, not one per head ({@link RedAct.MainMerged}), so a later
- * untouched red restarts and goes to a lead run. A merge that adds nothing or stopped restarts as
- * usual and gives that record back. A head red only on `audit` ({@link RedKind.Audit}) is never
- * restarted: it gets the same merge, under the same two rules, when main's deciding commit is green
- * with a passed `audit` step ({@link auditPassed}) and no lead run holds the head, a restart before
- * or not; else, or when that merge adds nothing or stopped, it goes to a lead run, and the record
- * of a merge that pushed nothing stays. With `deps.updates`, the merge and what follows it run off
+ * usual); and a PR gets one such merge per green main commit ({@link RedAct.MainMerged}), so a
+ * later untouched red on the same main commit restarts and goes to a lead run. A merge that adds
+ * nothing or stopped restarts as usual and gives that record back. A head red only on `audit`
+ * ({@link RedKind.Audit}) is never restarted: it gets the same merge, under the same two rules,
+ * when main's deciding commit is green with a passed `audit` step ({@link auditPassed}) and no lead
+ * run holds the head, a restart before or not; else, or when that merge adds nothing or stopped, it
+ * goes to a lead run, and the record for that main commit stays. A head headed to a lead run
+ * ({@link RedKind.Lead}) gets the same merge, under the same two rules, when main's newest push
+ * commit is green, no lead run holds the head, it does not fix a red main, and every failed step
+ * also failed on main's newest non-canceled red push commit before the green one; else, or when
+ * that merge adds nothing or stopped, it goes to a lead run, and the record for that main commit
+ * stays. With `deps.updates`, the merge and what follows it run off
  * the pass ({@link offPass}), and the pass gets a line saying so.
  * A PR reserves one CI slot for the merge or restart, including a fallback restart.
  * A red judged here, not a canceled one or an unread pipeline still under
@@ -1446,23 +1538,52 @@ async function settleRed(
     })
     return started?.line ?? tookHead(head)
   }
-  if (call.kind === RedKind.Unread || call.kind === RedKind.Lead) return await lead(call.reason)
-  const at = `commits` in main ? deciding(main.commits) : null
-  const green = `commits` in main && at !== null && main.commits[at].state === MAIN_GREEN
+  if (call.kind === RedKind.Unread) return await lead(call.reason)
+  const pushed = `commits` in main ? pushedCommits(main.commits) : null
+  const at = pushed ? deciding(pushed) : null
+  const green = `commits` in main && pushed !== null && at !== null &&
+    pushed[at].state === MAIN_GREEN
+  const mainHead = green ? pushed[at].oid : null
   const restarted = batch !== undefined
-  // An audit red may follow a restart, but not land under a lead run that may hold the branch.
-  const fits = call.kind === RedKind.Audit
-    ? green &&
+  let recentRed: MainCommit | null = null
+  let fits = false
+  if (call.kind === RedKind.Lead) {
+    if (
+      green && !pr.fixesRedMain &&
       [LeadState.None, LeadState.Ended].includes(
         await deps.redHeads.lead(pr.pr, pr.head, pr.item),
-      ) && await auditPassed(deps.ci, main.commits[at])
-    : call.kind === RedKind.Restart && call.faults.includes(`untouched`) && green && !restarted
+      )
+    ) {
+      const older = pushed.slice(at + 1).find(
+        (commit) => commit.state !== null && RED.includes(commit.state) && !canceled(commit),
+      )
+      if (older) {
+        const failed = await failedOnCommit(older, deps.ci, deps.mainFailures)
+        const mine = failed && await redStepsAt(deps.ci, urls)
+        if (failed && mine && matchesMainSteps(mine, failed)) {
+          recentRed = older
+          fits = true
+        }
+      }
+    }
+  } else if (call.kind === RedKind.Audit) {
+    // An audit red may follow a restart, but not land under a lead run that may hold the branch.
+    fits = green &&
+      [LeadState.None, LeadState.Ended].includes(
+        await deps.redHeads.lead(pr.pr, pr.head, pr.item),
+      ) && await auditPassed(deps.ci, `commits` in main ? main.commits[at] : pushed![at])
+  } else {
+    fits = call.kind === RedKind.Restart && call.faults.includes(`untouched`) && green && !restarted
+  }
   // Check the pass limit before reserving CI or recording a merge.
-  const update = fits && !await deps.redHeads.has(pr.pr, PER_PR, RedAct.MainMerged) &&
+  const update = fits && mainHead !== null &&
+    !await deps.redHeads.has(pr.pr, mainHead, RedAct.MainMerged) &&
     view.baseRefName === await deps.github.defaultBranch(repo).catch(() => null)
   deps.observed?.(pr.pr, { redBase: update })
-  // Never restarted: a restart prints the same advisory.
-  if (call.kind === RedKind.Audit && !update) return await lead(call.reason)
+  // Never restarted: an audit advisory repeats, and a lead red has no passing fault.
+  if ((call.kind === RedKind.Audit || call.kind === RedKind.Lead) && !update) {
+    return await lead(call.reason)
+  }
   if (update || !restarted) {
     const held = await deps.pace(pr.pr, pr.checks.required)
     if (held) return held
@@ -1472,8 +1593,8 @@ async function settleRed(
     const merge = async () => {
       const { merged, line } = await mergeBase(pr, view, because, deps)
       if (merged.kind === MainMerged.Stale) {
-        // The PR's one merge was not used up: a later pass tries again.
-        await deps.redHeads.release(pr.pr, PER_PR, RedAct.MainMerged)
+        // This main commit's merge was not used up: a later pass tries again.
+        await deps.redHeads.release(pr.pr, mainHead!, RedAct.MainMerged)
       }
       if (line !== null) return line
       return await unpushed(
@@ -1482,15 +1603,34 @@ async function settleRed(
     }
     return deps.updates ? offPass(pr, `origin/${view.baseRefName}`, deps, merge) : await merge()
   }
-  if (call.kind === RedKind.Audit) {
-    if (!await deps.redHeads.claim(pr.pr, PER_PR, RedAct.MainMerged, pr.item)) {
+  if (call.kind === RedKind.Lead) {
+    if (!await deps.redHeads.claim(pr.pr, mainHead!, RedAct.MainMerged, pr.item)) {
       return await lead(call.reason)
     }
     // The row stays after a merge that pushed nothing: the lead run may wait for room, and no
-    // later sweep may run the merge again meanwhile.
+    // later sweep may run the merge for this main commit again meanwhile.
+    return await mergeIn(
+      `its failed steps also failed on main at ${recentRed!.oid.slice(0, 7)} before ${
+        mainHead!.slice(0, 7)
+      } fixed it`,
+      (stopped) => {
+        deps.observed?.(pr.pr, { redBase: false })
+        return lead(`${call.reason}${stopped}`)
+      },
+    )
+  }
+  if (call.kind === RedKind.Audit) {
+    if (!await deps.redHeads.claim(pr.pr, mainHead!, RedAct.MainMerged, pr.item)) {
+      return await lead(call.reason)
+    }
+    // The row stays after a merge that pushed nothing: the lead run may wait for room, and no
+    // later sweep may run the merge for this main commit again meanwhile.
     return await mergeIn(
       `its checks failed only on \`audit\`, which passes on main, and the PR changes no lockfile`,
-      (stopped) => lead(`${call.reason}${stopped}`),
+      (stopped) => {
+        deps.observed?.(pr.pr, { redBase: false })
+        return lead(`${call.reason}${stopped}`)
+      },
     )
   }
   const woodpecker = call.kind === RedKind.Restart
@@ -1510,10 +1650,10 @@ async function settleRed(
     )
   }
   // Recorded first, like the other acts; a claim another sweep won falls through to a restart.
-  if (update && await deps.redHeads.claim(pr.pr, PER_PR, RedAct.MainMerged, pr.item)) {
+  if (update && await deps.redHeads.claim(pr.pr, mainHead!, RedAct.MainMerged, pr.item)) {
     const because = `its checks failed only in files the PR does not change while main is green`
     return await mergeIn(because, async (stopped) => {
-      await deps.redHeads.release(pr.pr, PER_PR, RedAct.MainMerged)
+      await deps.redHeads.release(pr.pr, mainHead!, RedAct.MainMerged)
       return await restart(stopped)
     })
   }

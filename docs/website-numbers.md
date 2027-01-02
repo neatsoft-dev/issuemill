@@ -20,7 +20,8 @@ page shows one.
    deno run --allow-read --allow-write --allow-run=git <dotfiles>/tools/env-key-copy.ts
    ```
 
-2. Decrypt the env files:
+2. Copy the encrypted production file in from the private repository
+   ([The env file](homelab.md#the-env-file)), then decrypt it:
 
    ```sh
    deno task env:decrypt

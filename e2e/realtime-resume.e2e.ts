@@ -157,6 +157,13 @@ test.describe("realtime when the app returns", () => {
   })
 
   test("says Reconnecting only when the reconnect takes longer than ten seconds", async ({ page, request }) => {
+    // Showing the page reconnects it at once when it already knows its socket closed. Refusing every
+    // new socket makes the reconnect slow whether the page learns that before or after it is shown.
+    let refuseSockets = false
+    await page.routeWebSocket(/\/api\/ws$/, (socket) => {
+      if (refuseSockets) socket.close()
+      else socket.connectToServer()
+    })
     const { cleanup, dropSockets } = await signedIn(
       { page, request },
       "e2e_resume_slow@example.com",
@@ -164,9 +171,10 @@ test.describe("realtime when the app returns", () => {
     )
     try {
       await setVisibility(page, "hidden")
+      refuseSockets = true
       await dropSockets()
 
-      // Shown again with the network still up and retry paused: quiet for 10 s, then honest.
+      // Shown again with the network still up and no new socket: quiet for 10 s, then honest.
       await setVisibility(page, "visible")
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online")
       await page.waitForTimeout(9_000)
@@ -175,6 +183,7 @@ test.describe("realtime when the app returns", () => {
         timeout: 3_000,
       })
 
+      refuseSockets = false
       await setVisibility(page, "hidden")
       await setVisibility(page, "visible")
       await expect(page.locator("[data-e2e=shell-ws-status]")).toHaveText("Online", {

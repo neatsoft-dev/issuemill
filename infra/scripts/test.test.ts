@@ -20,6 +20,7 @@ import {
   runPaths,
   runsAll,
   selectable,
+  skipNotes,
   splitArgs,
   testArgs,
   type TestGroup,
@@ -1020,6 +1021,18 @@ Deno.test("adds up the tests, steps and failures of every group's summary", () =
     ignored: 1,
     steps: 4745,
   })
+})
+
+Deno.test(`prints what a passing group skipped and how to run it`, () => {
+  const output = [
+    `Check a.test.ts`,
+    `\x1b[33mSkipped: the image tests. Install: apt-get install example\x1b[0m`,
+    `reads a page with the text Skipped: nothing ... ok (1ms)`,
+    `ok | 3 passed | 0 failed | 1 ignored (1s)`,
+  ].join(`\n`)
+  expect(skipNotes(output)).toEqual([
+    `Skipped: the image tests. Install: apt-get install example`,
+  ])
 })
 
 Deno.test("prints a failed test with its output, and drops the tests that passed", () => {

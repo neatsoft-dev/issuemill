@@ -167,8 +167,9 @@ The dispatcher also settles an ended run whose queue item is still claimed
 
 The transaction that closes a run also stores its asks, the hold of an account refused at its limit,
 the End event and the list of steps still due (`runs.closing_steps`): the run's own pushes, the
-sign-in notice, the over-$100 alert, the alert, injection and good-news pushes, the denied lessons
-and the failure hold. Asks that cannot be stored become a step of their own; a hold that cannot be
+sign-in notice, the over-$100 alert, the alert and good-news pushes, the denied lessons
+and the failure hold. (`InjectionPush` stays retired in the enum so later step numbers do not
+shift.) Asks that cannot be stored become a step of their own; a hold that cannot be
 stored is logged and not tried again. Each step is removed once carried out.
 
 Each dispatcher pass does the steps still due of runs that ended 870 seconds (`STOP_TIMEOUT_SEC`) or
@@ -338,7 +339,8 @@ it: put the rule in such a run's brief.
 To change one piece for an installation, copy `harness/` to a folder of your own, edit it (replace
 the reviewer, add an agent, rewrite a rules section) and set `ENGINE_HARNESS` to that folder's
 absolute path in `infra/envs/.env`. To keep your machine's own agents and skills only, set
-`ENGINE_HARNESS=machine`; the owner's instance does, in `infra/envs/.env.prod.age`.
+`ENGINE_HARNESS=machine`; the owner's instance does, in its
+[env file](homelab.md#the-env-file).
 
 The briefs name the installation's folder as `{{install}}`, filled when the brief is built with the
 checkout the engine runs from.
@@ -385,7 +387,8 @@ stops every engine command at its start. Only a name is taken: Postgres reads an
 The owner also owns every registered repository, `<owner>/<project>`. The gate sweep counts a
 review result only in a comment by `ENGINE_OWNER`: a bot that posts under another login is not
 trusted. The briefs name the login as `{{owner}}` and the memory repository as `{{memory}}`,
-filled next to `{{install}}`. The owner's own values are in `infra/envs/.env.prod.age`.
+filled next to `{{install}}`. The owner's own values are in the
+[env file](homelab.md#the-env-file).
 
 ## A refusal at the usage limit
 
@@ -523,7 +526,7 @@ deno task engine:agent-run note "Waiting on CI"
 `note` is refused outside a run: without a valid `ENGINE_RUN_ID`, or with an id that names no run.
 `done` is refused outside a run, for a bad reference, for blank evidence or evidence over 2000
 characters, for an issue with no blocked queue item (`<issue> is not blocked`), and for an item
-whose run has an open decision or injection report (`<issue> waits on the owner's answer`); it
+whose run has an open decision (`<issue> waits on the owner's answer`); it
 stores nothing then ([Recorded evidence](queue-review.md#recorded-evidence)).
 `push` checks its title and body as [`engine:push`](engine-pushes.md#enginepush) does and is
 refused outside a running run. It scans both with `gitleaks` before it saves them, since the run's
@@ -1076,12 +1079,13 @@ up among the owner's repositories. `finish` deletes it with all it holds; a run 
 pull request rebuilds its facts file from the Facts block in the body, and redoes
 any check whose log is gone.
 
-During daily lesson expiry, the retro removes folders of runs that ended more than 90 days ago.
-It only cleans the default `~/.local/state/issuemill/runs` it can write. It skips custom roots,
-redirected roots, symbolic links and folders without a matching run. It keeps parked, blocked and
-waiting runs, unfinished closing steps, runs with open asks on the run or its issue, chat context
-and all chat attempts, and both ends of a resumed session. Failures are logged and retried on a
-later pass. Database records and provider sessions stay in place.
+During daily lesson expiry, the retro removes folders and timeline events for runs that ended
+more than 90 days ago. It deletes only events older than 90 days, even when no folder exists.
+Folder cleanup skips custom roots, redirected roots, symbolic links and folders without a
+matching run under `~/.local/state/issuemill/runs`. Both steps keep parked, blocked and waiting
+runs, claimed queue items' runs, unfinished closing steps, runs with open asks on the run or its
+issue, chat context and all chat attempts, and both ends of a resumed session. Failures are logged
+and retried on a later pass. Run records, costs, messages and provider sessions stay in place.
 
 In Postgres it owns the tables `runs` and `run_events` (`2026_12_16_0006_engine_runs.sql`), and
 never the `engine_*` tables, which the [mirror](engine-mirror.md) and the

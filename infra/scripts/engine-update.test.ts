@@ -3277,10 +3277,22 @@ for (
   const [name, options, hotfix] of [
     [`no green commit`, { green: null }, false],
     [`a hotfix`, {}, true],
+    [`a hotfix of an engine page`, { files: () => [`libs/ui/limits-screen.tsx`] }, true],
     [
       `affected.ts changed since the deployed commit`,
       {
         git: (argv: string[]) => argv.includes(`--quiet`) && argv[1] === `diff` ? no(1) : undefined,
+      },
+      false,
+    ],
+    [
+      `the tier list changed since the deployed commit`,
+      {
+        files: () => [`apps/spa/src/views/LimitsView.tsx`],
+        git: (argv: string[]) =>
+          argv.includes(`--quiet`) && argv.includes(`infra/scripts/e2e-local-plan.ts`)
+            ? no(1)
+            : undefined,
       },
       false,
     ],
@@ -3392,6 +3404,45 @@ for (
     expect(bodies).toHaveLength(2)
   })
 }
+
+const LIMITS_FILES = [`apps/spa/src/views/LimitsView.tsx`, `libs/ui/limits-screen.tsx`]
+const tiersOf = (body: unknown) =>
+  (body as { variables?: { AFFECTED_TIERS?: string } }).variables?.AFFECTED_TIERS
+
+Deno.test(`#3409 an engine page change leaves out the hidden specs and keeps every step`, async () => {
+  const workflows = [readied, built, shard, secondShard] as typeof passed.workflows
+  const { deps, bodies, gate } = await scoped({
+    files: () => LIMITS_FILES,
+    result: { ...passed, workflows },
+  })
+  await updatePass(deps)
+  expect(bodies).toHaveLength(1)
+  expect(tiersOf(bodies[0])).toBe(`issuemill,core`)
+  expect(scopesOf(bodies[0])).toContain(`e2e-full`)
+  expect(await gate()).toMatchObject({ green: NEW, greenImages: NEW })
+})
+
+Deno.test(`#3409 the tiers of a started run are saved with it`, async () => {
+  const { deps, gate } = await scoped({ files: () => LIMITS_FILES, deployed: OLD })
+  await updatePass(deps)
+  expect(await gate()).toMatchObject({ pending: { tiers: [`issuemill`, `core`] } })
+})
+
+Deno.test(`#3409 a change that may reach a hidden page names no tiers`, async () => {
+  const { deps, bodies } = await scoped({ files: appSpa })
+  await updatePass(deps)
+  expect(scopesOf(bodies[0])).toContain(`e2e-full`)
+  expect(tiersOf(bodies[0])).toBeUndefined()
+})
+
+Deno.test(`#3409 a moved main that needs more tiers is cancelled for one whole run`, async () => {
+  const { bodies } = await replaced({
+    // The same steps for both commits: only the tiers differ.
+    files: (head) => head === NEWER ? [...LIMITS_FILES, `libs/ui/x.tsx`] : LIMITS_FILES,
+  })
+  expect(tiersOf(bodies[0])).toBe(`issuemill,core`)
+  expect(bodies.slice(1)).toEqual([FULL])
+})
 
 const appSpa = () => [`apps/spa/x.ts`]
 const readied = { ...workflow, children: [{ name: `ready`, state: `success` }, ...steps] }

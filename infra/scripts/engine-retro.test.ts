@@ -4,14 +4,15 @@ import { parse } from "@std/jsonc"
 import { PERMISSIONS } from "./engine-retro.ts"
 import {
   DEPLOYED_PLACE,
+  issueCli,
+  type IssueCliDeps,
+  LESSON_KINDS,
   RETRO_ALLOW,
   RETRO_COMMANDS,
   RETRO_TEMPLATE,
-} from "../../libs/server/engine-lessons/retro.ts"
+  retroBrief,
+} from "../../libs/server/engine-lessons/+lib.ts"
 import { fillInstall, SECRET_READS } from "../../libs/server/engine-runs/+lib.ts"
-import { retroBrief } from "../../libs/server/engine-lessons/brief.ts"
-import { type IssueCliDeps, main as issueCli } from "../../libs/server/engine-lessons/issue.ts"
-import { LESSON_KINDS } from "../../libs/server/engine-lessons/lessons.ts"
 import { KINDS } from "../../libs/server/engine-lessons/testing/facts.ts"
 
 Deno.test(`the engine:retro task reaches only Postgres, writes only the runs folder and runs only systemctl and systemd-run`, async () => {

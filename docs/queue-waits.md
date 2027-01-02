@@ -76,7 +76,7 @@ row, and of every queued item before it starts. A blocker holds while something 
 | What the blocker is                                                             | Holds | Shown as                |
 | ------------------------------------------------------------------------------- | ----- | ----------------------- |
 | A start date, a JSR version or a pipelines hold                                  | Until [its wake](#condition-wakes) | `not met yet` |
-| Closed or merged                                                                | No    |                         |
+| Closed or merged (unless an owner comment says `Superseded by`, `Replaced by`, `Duplicate of` or `Moved to` another issue, which is followed up to 5 hops) | No | |
 | On the owner's "Waiting on you" list, `blocked` in the queue, or labelled `manual` or `needs-decision` | Yes | `on your list` |
 | A run works on it, or it has a fresh `in-progress` claim in a registered project | Yes  | `running`               |
 | `queued` in a registered project                                                | Yes   | `queued`                |

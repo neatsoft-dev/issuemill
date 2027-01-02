@@ -113,13 +113,14 @@ was not restarted before, the engine merges `origin/<base>` in instead of restar
 fix is likely on main and the branch lacks it. Only a PR whose base is the repository's default
 branch gets it (a base that differs is held before this; a default branch that cannot be read at
 this step restarts as before),
-and a PR gets it once, not once per head: its `ci_red_heads` row (act 11, under the head `''`) is
-written before the merge and given back when the merge adds nothing or stops, so a later untouched
-red restarts and goes to a lead run. The comment says the checks failed only in files the
-PR does not change while main is green, and the rest is as above. A merge that adds nothing (main
-is in the head already) or stopped (a fork, a conflict, a refused push) restarts the pipelines as
-before, and its line says why it stopped; a head restarted before goes to a lead run. A red main is
-not touched by this: the red PR is restarted as before. A shadow PR only says it would merge.
+and a PR gets it once per green main commit: its `ci_red_heads` row (act 11, under the green main
+commit's OID) is written before the merge and given back when the merge adds nothing or stops, so a
+later untouched red restarts and goes to a lead run. The comment says the checks failed only in
+files the PR does not change while main is green, and the rest is as above. A merge that adds
+nothing (main is in the head already) or stopped (a fork, a conflict, a refused push) restarts the
+pipelines as before, and its line says why it stopped; a head restarted before goes to a lead run. A
+red main is not touched by this: the red PR is restarted as before. A shadow PR only says it would
+merge.
 
 A PR red only on `audit` gets this merge too, because a new advisory is fixed in main's lockfile and
 the log names no file. Every failed step must be named `audit` with its log read, at least one log
@@ -128,9 +129,17 @@ the next advisory red can still merge), and the PR's changed files, read in full
 lockfile (`deno.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`,
 `bun.lock` or `bun.lockb`, in any folder). The newest finished commit of main must be green and have
 a pipeline whose `audit` step succeeded, the default branch must be readable, no lead run may hold
-the head, and the PR must not have had main merged in before. Otherwise it goes to a lead run and is
-never restarted. A merge that adds nothing or stopped goes to a lead run too, and keeps its act 11
-row, so no later sweep merges again while that run waits for room.
+the head, and the PR must not have had this main commit merged in before. Otherwise it goes to a
+lead run and is never restarted. A merge that adds nothing or stopped goes to a lead run too, and
+keeps its act 11 row for that main commit, so no later sweep retries the same commit while that run
+waits for room; once main advances to a newer green commit, it is tried again.
+
+A PR headed to a lead run gets this merge too when its newest finished push commit on main is green,
+no lead run holds the head, the default branch is readable, it does not fix a red main, and every
+failed Woodpecker step (ignoring canceled pipelines, with `wip/<step>` matching `<any>/<step>`) also
+failed on main's newest non-canceled red push commit before that green one. The act 11 row is kept
+per green main commit, so if the merge adds nothing, stops, or leaves the head red at the same main
+commit, it starts a lead run without retrying that commit.
 
 The lead run starts as a red head's does, with the same room, and its own `ci_red_heads` row (act
 5) once per head: a head a lead run took is not merged again, and a lead run that did not start

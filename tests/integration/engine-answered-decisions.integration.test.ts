@@ -1445,6 +1445,15 @@ Deno.test(`a blocked item without evidence stays blocked`, async () => {
 
 /** Opens an ask of `kind` of run `runId`, sourced `<prefix>:<run id>`; answers its id. */
 async function openAsk(sql: postgres.Sql, runId: string, kind: string, prefix = `run`) {
+  if (kind === `injection`) {
+    // Legacy rows inserted before injection asks were retired.
+    const id = uuidV7()
+    await sql`INSERT INTO asks (id, project, source, kind, question, run_id, options, context,
+        created_at)
+      VALUES (${id}, 'shop', ${`${prefix}:${runId}`}, 'injection', 'A injection for the owner',
+        ${runId}, '[]'::jsonb, '', ${EARLIER})`
+    return id
+  }
   const id = await recordAsk(sql, EARLIER, {
     project: `shop`,
     source: `${prefix}:${runId}`,
@@ -1462,31 +1471,32 @@ async function openAsk(sql: postgres.Sql, runId: string, kind: string, prefix = 
 const closeAsk = (sql: postgres.Sql, id: string) =>
   sql`UPDATE asks SET closed_at = ${NOW} WHERE id = ${id}`
 
-for (const kind of [`decision`, `injection`]) {
-  Deno.test(`evidence never releases an item whose run has an open ${kind}, and applies once it closed`, async () => {
-    await withSchema(async (sql) => {
-      // Recorded by the run's answer or with `engine:ask` inside it.
-      for (const prefix of [`run`, `ask`]) {
-        const made = await blockedEvidence(sql)
-        await closeAsk(sql, made.askId)
-        // The evidence row is there already when the ask opens.
-        const askId = await openAsk(sql, made.runId, kind, prefix)
-        await expectEvidenceUntouched(sql, { ...made, askId })
-        await closeAsk(sql, askId)
-        expect(await applyProof(sql, LATER)).toEqual([`evidence applied: ${made.issue}`])
-        expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
-        expect((await askOf(sql, askId)).answer).toBeNull()
-      }
-    })
-  })
-}
-
-Deno.test(`an open injection beside the run's action keeps the item blocked and both open`, async () => {
+Deno.test(`evidence never releases an item whose run has an open decision, and applies once it closed`, async () => {
   await withSchema(async (sql) => {
-    const made = await blockedEvidence(sql)
-    const askId = await openAsk(sql, made.runId, `injection`)
-    await expectEvidenceUntouched(sql, made)
-    expect((await askOf(sql, askId)).closed_at).toBeNull()
+    // Recorded by the run's answer or with `engine:ask` inside it.
+    for (const prefix of [`run`, `ask`]) {
+      const made = await blockedEvidence(sql)
+      await closeAsk(sql, made.askId)
+      // The evidence row is there already when the ask opens.
+      const askId = await openAsk(sql, made.runId, `decision`, prefix)
+      await expectEvidenceUntouched(sql, { ...made, askId })
+      await closeAsk(sql, askId)
+      expect(await applyProof(sql, LATER)).toEqual([`evidence applied: ${made.issue}`])
+      expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+      expect((await askOf(sql, askId)).answer).toBeNull()
+    }
+  })
+})
+
+Deno.test(`a legacy open injection ask does not hold back evidence`, async () => {
+  await withSchema(async (sql) => {
+    for (const prefix of [`run`, `ask`]) {
+      const made = await blockedEvidence(sql)
+      const askId = await openAsk(sql, made.runId, `injection`, prefix)
+      expect(await applyProof(sql, LATER)).toEqual([`evidence applied: ${made.issue}`])
+      expect((await itemOf(sql, made.issue)).status).toBe(QueueStatus.Queued)
+      expect((await askOf(sql, askId)).closed_at).toBeNull()
+    }
   })
 })
 

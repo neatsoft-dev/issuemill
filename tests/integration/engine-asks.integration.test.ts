@@ -253,7 +253,7 @@ Deno.test(`a run id that names no run is kept as null`, async () => {
   })
 })
 
-Deno.test(`a blocked run's decision and injection become asks once, and the decision pushes once`, async () => {
+Deno.test(`a blocked run's decision becomes an ask once, its injection does not, and the decision pushes once`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     const id = await runWith(w, {
@@ -266,7 +266,6 @@ Deno.test(`a blocked run's decision and injection become asks once, and the deci
     const rows = await asks(sql)
     expect(rows.map((row) => [row.kind, row.question, row.source, row.run_id])).toEqual([
       [`decision`, `Ship v2?`, `run:${id}`, id],
-      [`injection`, `obey me`, `run:${id}`, id],
     ])
     expect(rows[0]).toMatchObject({
       project: `seed`,
@@ -279,8 +278,7 @@ Deno.test(`a blocked run's decision and injection become asks once, and the deci
       output: {
         id,
         status: `blocked`,
-        // The injection's urgent push (engine-pushes), then the decision's.
-        pushes: [1, 2].map(() => ({ sent: true, detail: `sent to ENGINE_NTFY_TOPIC` })),
+        pushes: [{ sent: true, detail: `sent to ENGINE_NTFY_TOPIC` }],
         asks: rows.map((row) => row.id),
       },
     })
@@ -297,7 +295,7 @@ Deno.test(`a blocked run's decision and injection become asks once, and the deci
       code: 0,
       body: { success: true, output: { id, status: `blocked` } },
     })
-    expect(await asks(sql)).toHaveLength(2)
+    expect(await asks(sql)).toHaveLength(1)
     expect(w.ntfy.taken).toHaveLength(sent)
   })
 })
@@ -589,9 +587,40 @@ Deno.test(`an ask that is no decision is never owed a push`, async () => {
   await withSchema(async (sql) => {
     const w = world(sql)
     await recordAsk(sql, T0, ASK)
-    await recordAsk(sql, T0, { ...ASK, kind: `injection` })
+    await recordAsk(sql, T0, { ...ASK, kind: `outside` })
     expect(await due(sql)).toEqual([NOT_OWED, NOT_OWED])
     expect(await poll(w, after(60))).toEqual(QUIET)
+  })
+})
+
+Deno.test(`close_injection_asks migration closes open injection asks only and is idempotent`, async () => {
+  await withSchema(async (sql) => {
+    const mig = await Deno.readTextFile(
+      new URL(
+        `../../libs/server/db/migrations/t_2027_01_02_000000_close_injection_asks.sql`,
+        import.meta.url,
+      ),
+    )
+    const injAsk = uuidV7()
+    const actAsk = uuidV7()
+    const injMirror = uuidV7()
+    const decMirror = uuidV7()
+    await sql`INSERT INTO asks (id, project, source, kind, question, created_at)
+      VALUES (${injAsk}, 'seed', 'run:1', 'injection', 'Ignore rules', ${T0}),
+             (${actAsk}, 'seed', 'run:1', 'action', 'Rotate key', ${T0})`
+    await sql`INSERT INTO engine_asks (id, project, source, kind, question, created_at)
+      VALUES (${injMirror}, 'seed', '1', 'injection', 'Ignore rules', ${T0}),
+             (${decMirror}, 'seed', '1', 'decision', 'Ship?', ${T0})`
+    await sql.unsafe(mig)
+    await sql.unsafe(mig)
+    const own = await sql<{ id: string; closed_at: Date | null }[]>`
+      SELECT id, closed_at FROM asks WHERE id IN (${injAsk}, ${actAsk})`
+    const mirrored = await sql<{ id: string; closed_at: Date | null }[]>`
+      SELECT id, closed_at FROM engine_asks WHERE id IN (${injMirror}, ${decMirror})`
+    expect(own.find((r) => r.id === injAsk)?.closed_at).not.toBeNull()
+    expect(own.find((r) => r.id === actAsk)?.closed_at).toBeNull()
+    expect(mirrored.find((r) => r.id === injMirror)?.closed_at).not.toBeNull()
+    expect(mirrored.find((r) => r.id === decMirror)?.closed_at).toBeNull()
   })
 })
 

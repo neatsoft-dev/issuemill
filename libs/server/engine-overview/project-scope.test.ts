@@ -3,6 +3,7 @@ import { expect } from "@std/expect"
 import { describe, it } from "@std/testing/bdd"
 import { LABEL_MAX, type WaitingRow } from "@domain/engine"
 import type { GroupScope } from "@server/engine-settings/+lib.ts"
+import { buildProjectAliases } from "./project-aliases.ts"
 import { cutRow, HIDDEN_ISSUE as CUT, issueScope } from "./project-scope.ts"
 
 const G1 = `01900000-0000-7000-8000-000000000001`
@@ -277,5 +278,78 @@ describe(`issueScope`, () => {
     const shown = (option: string) => cutRow(row(option), own).answer!.option
     expect([shown(`site#2`), shown(`site#9`)]).toEqual([`${CUT} (2)`, CUT])
     expect(cutRow(row(``), own).issue).toBeNull()
+  })
+
+  it(`hides short-form references under an alias of another group's project`, () => {
+    const ownerOf = (name: string) => name.toLowerCase() === `issuemill` ? `site` : name
+    const aliased = issueScope(
+      operator,
+      GROUPS,
+      [`shop`, `site`],
+      null,
+      ownerOf,
+    )
+    expect(aliased.cutText(`See issuemill#42 and shop#1`)).toBe(`See ${CUT} and shop#1`)
+  })
+
+  it(`redacts mixed-case refs when an unfolded alias case-collides with another group's project`, () => {
+    const aliases = buildProjectAliases([
+      { project: `site`, shadow: false, repoId: `10`, repoName: `acme/site` },
+      { project: `site-old`, shadow: true, repoId: `10`, repoName: `acme/site` },
+      { project: `SITE-OLD`, shadow: false, repoId: `20`, repoName: `acme/SITE-OLD` },
+    ])
+    const groups = new Map([
+      [`site`, { group: { id: G2 } }],
+      [`SITE-OLD`, { group: { id: G1 } }],
+    ])
+    const scoped = issueScope(
+      operator,
+      groups,
+      aliases.knownNames([`site`, `SITE-OLD`]),
+      `SITE-OLD`,
+      aliases.ownerOf,
+    )
+    expect(scoped.cutText(`Site-Old#42, site-old#42, SITE-OLD#42`))
+      .toBe(`${CUT}, ${CUT}, SITE-OLD#42`)
+  })
+
+  it(`redacts a colliding repo_name short name in another group when exact-case name matches own project`, () => {
+    const aliases = buildProjectAliases([
+      { project: `taken`, shadow: false, repoId: `400`, repoName: null },
+      { project: `old`, shadow: false, repoId: `300`, repoName: `acme/Taken` },
+    ])
+    const groups = new Map([
+      [`taken`, { group: { id: G1 } }],
+      [`old`, { group: { id: G2 } }],
+    ])
+    const scoped = issueScope(
+      operator,
+      groups,
+      aliases.knownNames([`taken`, `old`]),
+      `taken`,
+      aliases.ownerOf,
+    )
+    expect(scoped.cutText(`acme/Taken#42 and Taken#42 and taken#42`))
+      .toBe(`${CUT} and ${CUT} and taken#42`)
+  })
+
+  it(`redacts shadow alias references when the alias retains a stale group row`, () => {
+    const aliases = buildProjectAliases([
+      { project: `site`, shadow: false, repoId: `10`, repoName: `acme/site` },
+      { project: `site-old`, shadow: true, repoId: `10`, repoName: `acme/site` },
+    ])
+    const groups = new Map([
+      [`site`, { group: { id: G2 } }],
+      [`site-old`, { group: { id: G1 } }],
+    ])
+    const scoped = issueScope(
+      operator,
+      groups,
+      aliases.knownNames([`site`, `site-old`]),
+      null,
+      aliases.ownerOf,
+    )
+    expect(scoped.cutText(`site-old#42, Site-Old#42, acme/site-old#42`))
+      .toBe(`${CUT}, ${CUT}, ${CUT}`)
   })
 })

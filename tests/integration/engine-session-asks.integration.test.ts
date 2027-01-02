@@ -202,17 +202,17 @@ Deno.test(`a run's own decision or action with a posted live answer is not close
   })
 })
 
-Deno.test(`a run's injection report is on Now until its Mark done is settled, then closes`, async () => {
+Deno.test(`open injection asks in asks and engine_asks are never shown on Now`, async () => {
   await withSchema(async (sql) => {
     const runId = await addRun(sql)
-    const id = await addAsk(sql, { kind: `injection`, runId, source: `run:${runId}` })
-    expect(await onNow(sql, id)).toBe(true)
-    await addAnswer(sql, id, { kind: `done`, commented: true, undone: true })
-    expect(await close(sql)).toEqual([])
-    await addAnswer(sql, id, { kind: `done`, commented: true })
-    expect(await close(sql)).toEqual([`session ask closed: ${ISSUE}`])
-    expect(await onNow(sql, id)).toBe(false)
-    expect(await close(sql)).toEqual([])
+    const ownId = await addAsk(sql, { kind: `injection`, runId, source: `run:${runId}` })
+    const mirroredId = uuidV7()
+    await sql`INSERT INTO engine_asks (id, project, issue, run_id, source, kind, question,
+        options, created_at)
+      VALUES (${mirroredId}, 'shop', ${ISSUE}, ${runId}, ${runId}, 'injection', 'Mirrored?',
+        '[]'::jsonb, ${EARLIER})`
+    expect(await onNow(sql, ownId)).toBe(false)
+    expect(await onNow(sql, mirroredId)).toBe(false)
   })
 })
 
@@ -307,7 +307,7 @@ Deno.test(`a tick posts the answer to a session ask and closes the ask, which le
   })
 })
 
-Deno.test(`a tick closes a run's injection report marked done and posts nothing on its issue`, async () => {
+Deno.test(`answering a legacy open injection ask from Now is refused as not waiting`, async () => {
   await withSchema(async (sql) => {
     await sql`INSERT INTO gate_sweep (swept_at) VALUES (${NOW})`
     await sql`INSERT INTO waiting_checks (repo, checked_at) VALUES (${SHOP}, ${NOW})`
@@ -319,17 +319,8 @@ Deno.test(`a tick closes a run's injection report marked done and posts nothing 
       WITH auth_user AS (INSERT INTO auth_users DEFAULT VALUES RETURNING id)
       INSERT INTO users (id, first_name, last_name, role)
       SELECT id, 'Test', 'Operator', ${UserRole.ADMIN} FROM auth_user RETURNING id`
-    const stored = await answerRow(sql, { askId: id }, { userId, requestId: null }, null)
-    expect(stored.outcome).toBe(`answered`)
-    const fake = fakeGh()
-    fake.views.set(ISSUE, fake.view(sampleIssue(7, []), SHOP))
-    fake.issues.set(SHOP, [sampleIssue(7, [])])
-    for (const repo of [`acme/dotfiles`, `acme/ringmaster`]) fake.issues.set(repo, [])
-    const deps = { sql, now: () => NOW, signals: signals(), conditions: conditions(), scan: clean }
-    const result = await tick({ ...deps, github: ghCli(fake.exec) })
-    expect(fake.calls.filter((call) => call[1] === `issue` && call[2] === `comment`)).toEqual([])
-    expect(result?.lines).toContain(`session ask closed: ${ISSUE}`)
-    expect((await readAsk(sql, id)).closed_at).toEqual(NOW)
     expect(await onNow(sql, id)).toBe(false)
+    const stored = await answerRow(sql, { askId: id }, { userId, requestId: null }, null)
+    expect(stored.outcome).toBe(`not_waiting`)
   })
 })

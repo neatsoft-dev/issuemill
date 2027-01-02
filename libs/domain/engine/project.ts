@@ -188,6 +188,8 @@ export interface ProjectChecks {
   manualOnly?: boolean
   /** Restart a failed push build on the default branch once on a known passing fault. */
   restartMain?: boolean
+  /** The checks that stay red until a person approves the head; only present when it has some. */
+  approvals?: string[]
 }
 
 /** What a checks set answers: the project's rule now, and the one before. */
@@ -241,13 +243,20 @@ export function projectNames(
   registered: readonly string[],
   root: string,
   projects?: ReadonlyMap<string, string>,
+  resolve: (name: string) => string = (name) => name,
 ): string[] {
   const counts = new Map<string, number>()
   for (const run of runs) {
-    const name = projectOf(run.issue, run.cwd, root, projects)
+    const raw = projectOf(run.issue, run.cwd, root, projects)
+    const name = raw === WORKSPACE || raw === OTHER ? raw : resolve(raw)
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
-  for (const name of [...queueIssues.map((issue) => projectOf(issue, ``, ``)), ...registered]) {
+  for (
+    const name of [
+      ...queueIssues.map((issue) => resolve(projectOf(issue, ``, ``))),
+      ...registered.map((name) => resolve(name)),
+    ]
+  ) {
     counts.set(name, counts.get(name) ?? 0)
   }
   counts.delete(WORKSPACE)

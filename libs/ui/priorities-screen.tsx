@@ -25,7 +25,6 @@ import {
   MAX_WEIGHT,
   type PlanOrder,
   type Priorities,
-  projectLabel,
 } from "@domain/engine"
 import { LINK, OfflineCopy, OfflinePage, ReadFailure, useWhen } from "./engine-parts.tsx"
 import { useAppText } from "./shell/i18n.ts"
@@ -79,6 +78,8 @@ export interface PrioritiesScreenProps {
   onWait: (hours: number) => void
   onDiscard: () => void
   onSave: () => void
+  /** The current name of each renamed project, by the name its weight is saved under. */
+  displayNames?: ReadonlyMap<string, string>
   /** Each repository's newest planning order; left out (an older server) shows no section. */
   plans?: PlanOrder[]
   navigate?: Navigate
@@ -195,7 +196,7 @@ function PrioritiesForm(
           <Card class="overflow-hidden" data-e2e="priorities-list">
             <ul class="divide-y divide-subtle">
               {items.map((name) => {
-                const label = projectLabel(name)
+                const label = props.displayNames?.get(name) ?? name
                 const was = savedWeight(saved, draft, name)
                 const weight = weightOf(draft.weights, name)
                 const spareId = weight === 0 ? `spare-${weightId(name)}` : undefined

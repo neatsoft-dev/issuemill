@@ -13,6 +13,7 @@ AccountDelete.title	21d5294717e25f75
 AnswerPanel.ago	6401900b6f334416
 AnswerPanel.alreadyHandled	30955d7ce9d7245f
 AnswerPanel.answerFailed	6c538a0b7a7a93d6
+AnswerPanel.answerLabel	0d3a4c3b928b0341
 AnswerPanel.answerSaved	1933ab77fd5be37a
 AnswerPanel.answered	c7c25336fad1c969
 AnswerPanel.answeredDone	11a6767d5674c7e4
@@ -23,6 +24,10 @@ AnswerPanel.effectFile	1115e535611b68ee
 AnswerPanel.effectLocal	d7c69c61f793f50b
 AnswerPanel.itsRun	ca8a35df04c16170
 AnswerPanel.markedDone	003a78f77384be06
+AnswerPanel.noteIncluded	70fc4146a54d5451
+AnswerPanel.noteLabel	a3ec99a606eaaab9
+AnswerPanel.noteOrAnswerLabel	b2d28c2bc69b0328
+AnswerPanel.noteTooLong	9b42b1e81a491122
 AnswerPanel.openOnGitHub	03f69885814b5b7a
 AnswerPanel.outsideNotice	a89c927b15182191
 AnswerPanel.runOn	47dfe1878eb7630e
@@ -1528,6 +1533,7 @@ Now.errorToday	06806dd2fcdd5026
 Now.failedBudget	848fcc8c5621fde5
 Now.failedTimeout	d9df57b2d1534a27
 Now.failedTurns	81ffd5546007b962
+Now.githubUsedUp	81646b43cd87a381
 Now.groupHeld	f98a43df594cb06e
 Now.groupHeldBody	2a16cdd16a35a472
 Now.liveAgain	deba92543f1c8038

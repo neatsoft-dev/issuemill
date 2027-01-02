@@ -18,7 +18,7 @@
 | `red_main_streaks` | One row per red streak, kept after it ends (`repo`, its first red `pipeline`, fix `issue`, `started_at`, and `ended_at`, empty while main is still red); at most one open streak per repository |
 | `tick_release_steps` | Historical stages of mirrored releases (`release_id`, `stage`). The tick no longer writes here.|
 | `queue_releases` | One row per merged PR of a live project that asked for a release with a valid recipe ([merges that landed](queue-releases.md#merges-that-landed)): `source`, `repo`, `issue`, `level`, `recipe`, `stage`, `after` (the first item's step, kept as history: the tick reads `queue_items.releases`); the release steps fill `version`, `pr`, `head`, `bump`, `merge_commit`, `tag`, `pipeline`, `since` and `error` ([the release's build and publish](queue-releases.md#the-releases-build-and-publish)) |
-| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](queue-pushes.md#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `stale_handoff:<issue>`, `no_tick`), [milestone pushes](queue-pushes.md#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `wait_cycle_pushed:<members>`, `milestone_done:<repo>:<title>`) |
+| `tick_push_marks` | One row per trouble or milestone push sent (`key`, `value`): [trouble pushes](queue-pushes.md#trouble-pushes) (`gh_failed:<site>`, `dry_pushed`, `stale_handoff:<issue>`, `no_tick`), the current GitHub REST [shortage](queue-dispatch.md#when-githubs-requests-run-out) (`github_rest`), [milestone pushes](queue-pushes.md#milestone-pushes) (`stuck_pushed:<repo>:<milestone>:<blocker>`, `wait_cycle_pushed:<members>`, `milestone_done:<repo>:<title>`) |
 
 A queued item of a project set to `shadow = false` gets `start`, and its parked runs get
 `continue`, and its planning runs get `plan` ([below](#planning-runs-on-a-live-project)).
@@ -133,7 +133,8 @@ pass, `dispatcher.ts` decides when, `starter.ts` starts the decided runs, `close
 holds a run after a merge while `main` is not green, and `merge-green.ts`
 merges the gate-passed PRs, merging main into a conflicting one through `merge-main.ts`, and
 `live-red-main.ts` reads main of each live project, `seed-sync.ts` files an app's Seed sync,
-`library-upgrade.ts` its library upgrades, `library-unlink.ts` its return from a linked library, and `trouble-pushes.ts` sends the trouble pushes,
+`library-upgrade.ts` its library upgrades, `library-unlink.ts` its return from a linked library,
+and `trouble-pushes.ts` sends the trouble pushes,
 `tick-outage.ts` the one when no tick commits, and `standstill.ts` the standstill pushes.
 `next-step.ts` answers the one next step of a PR, and `pull-steps.ts` records it beside what merge
 on green did. A release in code moves through `release-bump.ts`, `release-tag.ts` and

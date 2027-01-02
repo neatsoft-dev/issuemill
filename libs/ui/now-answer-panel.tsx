@@ -6,18 +6,26 @@
  * @module
  */
 import { type ComponentChildren, Fragment, type JSX, type RefObject } from "preact"
-import { useRef } from "preact/hooks"
+import { useRef, useState } from "preact/hooks"
 import type { Translator } from "@spy4x/platform/universal/i18n"
 import { isolate } from "@spy4x/preact-ui/bdi"
 import { Button } from "@spy4x/preact-ui/button"
 import { DecisionCard, type DecisionCardOption } from "@spy4x/preact-ui/decision-card"
+import { useFormat } from "@spy4x/preact-ui/format"
 import { ariaKeyShortcutList, useApplePlatform } from "@spy4x/preact-ui/hotkeys"
 import { keyFaces } from "@spy4x/preact-ui/kbd"
 import { Link } from "@spy4x/preact-ui/link"
 import { Notice } from "@spy4x/preact-ui/notice"
 import { Tooltip } from "@spy4x/preact-ui/tooltip"
 import { TOUCH_HEIGHT, TOUCH_TARGET } from "@spy4x/preact-ui/touch-target"
-import { githubHref, issueUrl, waitingKey, type WaitingRow } from "@domain/engine"
+import {
+  githubHref,
+  issueUrl,
+  MAX_NOTE_CHARS,
+  noteText,
+  waitingKey,
+  type WaitingRow,
+} from "@domain/engine"
 import { issueNumber, waitingBadge } from "./engine-overview-text.ts"
 import { useAppText } from "./shell/i18n.ts"
 import { age } from "./now-text.ts"
@@ -221,14 +229,22 @@ function effectLine(row: WaitingRow, note: string, t: Translator<string>): strin
   return t.t(`AnswerPanel.effectFile`, { project: isolate(row.project) })
 }
 
-/** The row as a `DecisionCard`, its actions picked by its kind. */
+/**
+ * The row as a `DecisionCard`, its actions picked by its kind. The line under the actions says
+ * that a typed note goes with the answer, since the card can fold the note away, or that it is too
+ * long, which disables every action.
+ */
 function AnswerCard(
   { row, position, total, now, pending, singleKeys, runHref, navigate, onAnswer, ...rest }:
     AnswerBodyProps,
 ): JSX.Element {
   const t = useAppText()
+  const format = useFormat()
   const send = (note: string) => onAnswer(note === `` ? {} : { note })
   const key = waitingKey(row)
+  const [note, setNote] = useState(() => noteText(rest.notes?.get(key) ?? ``))
+  const tooLong = note.length > MAX_NOTE_CHARS
+  const max = format.number(MAX_NOTE_CHARS)
   // A GitHub question offers the options its issue body names, as a decision does.
   const decision = (row.kind === `decision` || row.kind === `question`) && row.options.length > 0
   const options: DecisionCardOption[] = decision
@@ -240,6 +256,8 @@ function AnswerCard(
       recommended: index === 0,
     }))
     : []
+  // Without options the text is the answer itself, in a field that is always open.
+  const open = !decision && (row.kind === `question` || row.kind === `decision`)
   const answers = decision
     ? {
       options,
@@ -247,13 +265,21 @@ function AnswerCard(
         onAnswer({ option: Number(option.id), ...(note === `` ? {} : { note }) }),
       onSend: send,
     }
-    : row.kind === `question` || row.kind === `decision`
+    : open
     ? { onSend: send }
     : { onDone: send }
   return (
     <DecisionCard
       defaultNote={rest.notes?.get(key)}
-      onNote={(text) => rest.notes?.set(key, text)}
+      onNote={(text) => {
+        setNote(noteText(text))
+        rest.notes?.set(key, text)
+      }}
+      labels={{
+        note: t.t(`AnswerPanel.noteLabel`, { max }),
+        noteOrAnswer: t.t(`AnswerPanel.noteOrAnswerLabel`, { max }),
+        answer: t.t(`AnswerPanel.answerLabel`, { max }),
+      }}
       title={row.title}
       kind={waitingBadge(row.kind, t).text}
       position={position !== undefined && total !== undefined
@@ -269,8 +295,29 @@ function AnswerCard(
         />
       }
       context={row.kind === `decision` ? row.context : row.reason}
-      notice={(note: string) => effectLine(row, note, t)}
-      pending={pending}
+      notice={tooLong
+        ? (
+          <>
+            <span role="alert" class="font-medium text-danger">
+              {t.t(`AnswerPanel.noteTooLong`, { max })}
+            </span>{" "}
+            <span class="whitespace-nowrap tabular-nums">
+              {t.t(`TextComposer.count`, { count: format.number(note.length), max })}
+            </span>
+          </>
+        )
+        : (
+          <>
+            {note !== `` && !open && (
+              <>
+                <span class="font-medium text-foreground">{t.t(`AnswerPanel.noteIncluded`)}</span>
+                {" "}
+              </>
+            )}
+            {effectLine(row, note, t)}
+          </>
+        )}
+      pending={pending || tooLong}
       headingLevel={rest.headingLevel ?? 2}
       autoFocus={rest.autoFocus ?? false}
       hotkeys={singleKeys}

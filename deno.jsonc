@@ -338,11 +338,15 @@
     },
     "website:numbers-issue": {
       "command": "deno run --no-prompt --env-file=$(test -f infra/envs/.env && echo infra/envs/.env || echo infra/envs/.env.prod) -E -W --allow-run=gh ./infra/scripts/website-numbers-issue.ts",
-      "description": "Opens this week's issue to refresh the website's numbers in spy4x/issuemill, or updates the open one (docs/website-numbers.md)"
+      "description": "Opens this week's issue to refresh the website's numbers, or updates the open one (docs/website-numbers.md)"
     },
     "db:reset": {
       "command": "deno run -N -E -R=./infra/envs --allow-run=deno ./infra/scripts/db-reset.ts",
       "description": "Drops, migrates and seeds a development database (ENV=dev only)"
+    },
+    "db:schema": {
+      "command": "deno run --no-prompt -N -E -R -W --allow-run=git,deno,docker,podman ./infra/scripts/db-schema.ts",
+      "description": "Prints the database schema, or one table, view or function of it, without a database; --live renders one (docs/aggregates.md)"
     },
     "db:seed": {
       "command": "deno run -N=$DB_HOST:$DB_PORT -E -R=./libs/server/blog/seed-posts ./infra/scripts/seed-data.ts",
@@ -584,7 +588,7 @@
       "description": "Preview unit tests that import changed source files locally, without type-checking"
     },
     "affected": {
-      "command": "deno run --no-prompt --allow-run=git --allow-env=AFFECTED_BASE,AFFECTED_SCOPES ./infra/scripts/affected.ts",
+      "command": "deno run --no-prompt --allow-run=git --allow-env=AFFECTED_BASE,AFFECTED_SCOPES,AFFECTED_TIERS ./infra/scripts/affected.ts",
       "description": "Prints which deployed parts a change since --base <commit> touches"
     },
     "test:runtime": {

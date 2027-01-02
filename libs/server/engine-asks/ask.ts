@@ -19,20 +19,20 @@ import { ClosingStep } from "@server/engine-runs/run.ts"
 const log = createLogger({ fields: { service: `asks` } })
 
 /** What a run or a session may ask; only a `decision` carries options. */
-export const ASK_KINDS = [`decision`, `action`, `injection`, `outside`, `info`] as const
+export const ASK_KINDS = [`decision`, `action`, `outside`, `info`] as const
 
 /** One of {@link ASK_KINDS}. */
 export type AskKind = typeof ASK_KINDS[number]
 
 /**
  * Evidence must wait until the run of queue item `q` has stored its asks and the owner has
- * answered any open decision or injection report. False when the item names no run.
+ * answered any open decision. False when the item names no run.
  */
 export const waitsOnOwner = (sql: postgres.Sql | postgres.TransactionSql) =>
   sql`(EXISTS (SELECT 1 FROM runs r WHERE r.id = q.run_id
       AND ${ClosingStep.Asks} = ANY(r.closing_steps))
     OR EXISTS (SELECT 1 FROM asks a WHERE a.run_id = q.run_id AND a.closed_at IS NULL
-      AND a.kind IN ('decision', 'injection')))`
+      AND a.kind = 'decision'))`
 
 /**
  * The longest question, in UTF-16 units. The question is part of the unique key, whose index entry
