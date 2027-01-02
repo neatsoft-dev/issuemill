@@ -58,7 +58,11 @@ export function PrioritiesView() {
   const hiddenChanges = !!(saved && draft &&
     draft.order.some((name) => !included(name) && savedWeight(saved, draft, name) !== null))
   // As in issueScope, accept a different spelling only if every possible project is visible.
-  const unambiguous = new Set([...visible].map((name) => name.toLowerCase()))
+  // A renamed project's plans may be recorded under its current name.
+  const unambiguous = new Set(
+    projectsStore.projects.value?.flatMap((row) => [row.name, row.displayName ?? row.name])
+      .map((name) => name.toLowerCase()),
+  )
   for (const name of read?.order ?? []) {
     if (!included(name)) unambiguous.delete(name.toLowerCase())
   }
@@ -88,6 +92,9 @@ export function PrioritiesView() {
         onWait={page.setWait}
         onDiscard={page.discard}
         onSave={() => void page.save()}
+        displayNames={new Map(
+          projectsStore.projects.value?.map((row) => [row.name, row.displayName ?? row.name]),
+        )}
         plans={engine?.plans?.filter((plan) => seesIssue(`${plan.repo}#0`)).map((plan) => ({
           ...plan,
           order: plan.order.filter(seesIssue),

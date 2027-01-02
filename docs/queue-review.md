@@ -119,9 +119,9 @@ changes nothing; an item without a row stays blocked. Two records of one block b
 the first (a unique index).
 
 Evidence never replaces the owner's answer. If the item's run failed to store its asks, evidence
-waits until the retry succeeds. While that write is pending or a decision or injection report is
+waits until the retry succeeds. While that write is pending or a decision is
 open, `done` is refused and stores nothing. Earlier evidence can apply on a later pass if the
-block is still the same and no decision or injection report remains open.
+block is still the same and no decision remains open.
 
 The tick treats a matching item as a Mark done does ([Marked done](#marked-done)): it removes
 `needs-decision`, and `in-progress` when the item names no run; when GitHub fails it logs
@@ -148,8 +148,8 @@ Check that it holds and take the next step; never repeat the action.
 ### Answered session asks
 
 An ask raised by `engine:ask` (source `ask:session:<ask id>` outside a run, older rows
-`ask:session`; `ask:<run id>` inside one) and a
-run's injection report (source `run:<run id>`, kind `injection`) queue no run again, so the owner's
+`ask:session`; `ask:<run id>` inside one) and any legacy
+run injection report (source `run:<run id>`, kind `injection`) queue no run again, so the owner's
 live answer to one, an option or note on a decision or Mark done on any other kind, only needs to be
 settled on GitHub before the ask leaves Now. In the pass's start writes, after the answers above,
 each such open ask with a live answer is closed when `ask_answers.commented_at` is set (the answer

@@ -617,9 +617,10 @@ the failure.
 
 ## What I suggest
 
-Read the failed steps' logs, fix the cause in a pull request for this issue, and merge it. A fix
-for a nightly check is proved only by the next nightly run, so that pull request says \`Refs\`, not
-\`Closes\`. If a failed check no longer exists, close this issue.
+Read the failed steps' logs, fix the cause in a pull request for this issue, and merge it. A pull
+request that repairs the default branch for another issue adds \`Refs\` naming this issue so it can
+merge. A fix for a nightly check is proved only by the next nightly run, so that pull request says
+\`Refs\`, not \`Closes\`. If a failed check no longer exists, close this issue.
 
 ## Done when
 
@@ -647,8 +648,9 @@ These checks now also fail on the default branch of ${repo}:
 
 ${list}
 
-Fix these checks in the pull request for this issue. Only a red check of a push holds the other
-pull requests.`
+Fix these checks in the pull request for this issue; a pull request that repairs the default
+branch for another issue adds \`Refs\` naming this issue so it can merge. Only a red check of a push
+holds the other pull requests.`
 }
 
 /** What {@link fileFix} did: the fix issue, `null` for a fixing PR, and its log line. */

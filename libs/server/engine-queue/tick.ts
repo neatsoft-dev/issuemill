@@ -260,6 +260,8 @@ export interface TickDeps {
    * the start writes included. Without it, a pass always keeps what it decided.
    */
   signal?: AbortSignal
+  /** Whether few GitHub REST requests are left, so a full gate sweep waits. */
+  restLow?(): boolean
 }
 
 /**

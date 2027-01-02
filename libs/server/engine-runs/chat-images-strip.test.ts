@@ -5,7 +5,8 @@ import { stripChatImage } from "./chat-images.ts"
 
 /**
  * `stripChatImage` with a fake `processImage` (what it asks vips, what it keeps and how it answers
- * a refusal or a failure) and with real `vips`, required in CI and optional locally.
+ * a refusal or a failure) and with real `vips`, required in CI and optional locally. `vips` needs
+ * its AVIF encoder too, which Debian and Ubuntu ship as a package of its own.
  */
 
 const exists = (path: string) => Deno.stat(path).then(() => true, () => false)
@@ -76,13 +77,16 @@ Deno.test(`stripChatImage removes its folder when vips fails, and the error hold
   expect(await exists(dir)).toBe(false)
 })
 
-/** Whether the `vips` tool is installed. */
-async function hasVips(): Promise<boolean> {
+/** Whether `vips` is installed and can write an AVIF. */
+async function vipsWritesAvif(): Promise<boolean> {
+  const dir = await Deno.makeTempDir()
   try {
-    return (await new Deno.Command(`vips`, { args: [`--version`], stdout: `null` }).output())
-      .success
+    return (await new Deno.Command(`vips`, { args: [`black`, `${dir}/probe.avif`, `16`, `16`] })
+      .output()).success
   } catch {
     return false
+  } finally {
+    await Deno.remove(dir, { recursive: true })
   }
 }
 
@@ -119,7 +123,14 @@ async function jpegWithExif(width: number, height: number, marker: string): Prom
 
 const latin1 = (bytes: Uint8Array) => new TextDecoder(`latin1`).decode(bytes)
 const ci = Deno.env.get(`CI`)
-const skipVips = ci !== `true` && ci !== `woodpecker` && !await hasVips()
+const skipVips = ci !== `true` && ci !== `woodpecker` && !await vipsWritesAvif()
+// `deno task test` prints a line that starts so, also when every test passes.
+if (skipVips) {
+  console.log(
+    `Skipped: the real vips tests of chat images, because vips is missing or cannot write AVIF. ` +
+      `On Debian or Ubuntu: sudo apt-get install libvips-tools libheif-plugin-aomenc`,
+  )
+}
 
 Deno.test({
   name: `stripChatImage with real vips stores a WebP of at most 1568 px that carries no EXIF`,
