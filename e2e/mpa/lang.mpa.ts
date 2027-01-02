@@ -45,7 +45,12 @@ test.describe(`the website in every language, without JavaScript`, () => {
 
   test(`the footer's language picker opens the same page in another language`, async ({ page }) => {
     await page.goto(`/ar`)
-    await page.locator(`[data-e2e=site-languages] a[hreflang=de]`).click()
+    const german = page.locator(`[data-e2e=site-languages] a[hreflang=de]`)
+    // The browser draws the footer only once it is on screen (`content-visibility` in styles.css).
+    // A click in the same instant as the scroll misses the link, and no person is that fast.
+    await german.scrollIntoViewIfNeeded()
+    await expect(german).toBeInViewport()
+    await german.click()
 
     await expect(page).toHaveURL(/\/de$/)
     await expect(page.getByRole(`heading`, { level: 1 })).toHaveText(de[`Home.h1`])
