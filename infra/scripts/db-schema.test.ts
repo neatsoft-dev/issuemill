@@ -197,8 +197,9 @@ Deno.test(`the push step refuses an artifact that brings its own git settings`, 
   })
 })
 
-Deno.test(`the workflow runs on main's migrations only, and a newer run cancels an older one`, () => {
+Deno.test(`the workflow runs on main's migrations or manual dispatch, and a newer run cancels an older one`, () => {
   expect(workflow.on).toEqual({
+    workflow_dispatch: {},
     push: {
       branches: [`main`],
       paths: [

@@ -41,7 +41,7 @@ Issuemill takes [updates from Seed](products.md). The root `deno.jsonc` lists wo
 | `apps/worker` | Drains `outbox_events`, announces group changes, sweeps expired idempotency keys and runs delayed and repeating jobs. Compose runs it from the API image |
 | `libs/platform` | Interface languages and catalogs in `i18n.ts`, keyboard shortcuts in `shortcuts.ts` |
 | `libs/domain` | Aggregate policies, commands and queries, plus the API error body in `errors` |
-| `libs/server` | Postgres repositories, authentication, files, jobs and mail. Migrations and `schema.sql` live in `libs/server/db` |
+| `libs/server` | Postgres repositories, authentication, files, jobs and mail. Migrations live in `libs/server/db` |
 | `libs/ui` | Screens imported as `@ui/` by the SPA and admin app. The website shares the newsletter screens |
 
 Shared primitives come from `spy4x/ts-libs` and `spy4x/preact-components`.

@@ -37,7 +37,7 @@ import { team, withSchema } from "./group-team.ts"
 import { approveOAuthClient, OAUTH_CLIENT_ID } from "./oauth-approval.ts"
 
 /**
- * A person's data export against a real Postgres built from schema.sql: what the ZIP holds and
+ * A person's data export against a real Postgres built from the migrations: what the ZIP holds and
  * leaves out, one request a day, the build job and the file's expiry. Needs "DB_HOST", "DB_USER",
  * "DB_PASS" and "DB_NAME" (`test:integration:throwaway`); it fails when they are missing.
  */

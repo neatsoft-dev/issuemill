@@ -27,8 +27,8 @@ bash infra/scripts/without-slot.sh "$ENGINE" run --detach --name "$NAME-db" \
   -e POSTGRES_PASSWORD=backup-test "$POSTGRES_IMAGE" >/dev/null
 "$ENGINE" create --name "$NAME-run" --network "$NAME" --pids-limit=500 --memory=8g \
   -e PGHOST="$NAME-db" -e PGUSER=postgres -e PGPASSWORD=backup-test \
-  -e BACKUP_CMD=backup -e SCHEMA_FILE=/tmp/schema.sql \
+  -e BACKUP_CMD=backup -e MIGRATIONS_DIR=/tmp/migrations \
   --entrypoint bash "$NAME" /tmp/restore.test.sh >/dev/null
 "$ENGINE" cp infra/backup/restore.test.sh "$NAME-run:/tmp/restore.test.sh"
-"$ENGINE" cp libs/server/db/schema.sql "$NAME-run:/tmp/schema.sql"
+"$ENGINE" cp libs/server/db/migrations "$NAME-run:/tmp/migrations"
 "$ENGINE" start --attach "$NAME-run"

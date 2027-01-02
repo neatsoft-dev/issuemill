@@ -10,7 +10,7 @@ const BASE = [
   `-N`,
   `--allow-run=sh,deno`,
   `--allow-write=/tmp`,
-  `-R=./libs/server/db/migrations,./libs/server/db/schema.sql,./libs/server/blog/seed-posts`,
+  `-R=./libs/server/db/migrations,./libs/server/engine-lessons/retro-brief.md,./infra/backup/end-access.sql,./libs/server/blog/seed-posts`,
 ]
 const FILE = `tests/integration/notes.integration.test.ts`
 const RELATED = [`--related=libs/server/notes/note-changes.ts`]

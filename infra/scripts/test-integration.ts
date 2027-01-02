@@ -16,7 +16,8 @@ import { filesLine, filesRun, relatedFlags, runGroup, splitArgs, testFiles } fro
 /** What the tests read from disk; each is in `RUN_ALL`, so a change to it runs every test. */
 export const READS = [
   `libs/server/db/migrations`,
-  `libs/server/db/schema.sql`,
+  `libs/server/engine-lessons/retro-brief.md`,
+  `infra/backup/end-access.sql`,
   `libs/server/blog/seed-posts`,
 ]
 
