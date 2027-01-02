@@ -202,31 +202,36 @@ describe(`Projects' rows`, () => {
       [`reader`, `Ask an admin to choose a group.`],
     ] as const
   ) {
-    it(`explains a missing group to an ${role} without translate="no"`, async () => {
-      await mount({
-        canEdit: role === `admin`,
-        projects: [
-          row(`shop`, { group: PERSONAL }),
-          row(`orphan`, { group: null }),
-        ],
-      })
-      const expected = [
-        `Personal`,
-        `No active group. New runs can’t start. ${action}`,
-      ]
-      expect(cells().map((cell) => cell[0])).toEqual(expected)
-      expect(metas().map((meta) => meta[1])).toEqual(expected)
-      const orphanGroups = [...rows()[1].querySelectorAll(`[data-e2e="projects-row-group"]`)]
-      expect(orphanGroups).toHaveLength(2)
-      for (const node of orphanGroups) {
-        expect(node.tagName).toBe(`BDI`)
-        expect(node.getAttribute(`translate`)).toBeNull()
-        expect(node.querySelector(`.text-danger`)?.textContent).toBe(
-          `No active group. New runs can’t start.`,
-        )
-      }
-      expect(rows()[1].querySelectorAll(`[data-e2e="projects-row-group"] a`)).toHaveLength(0)
-    })
+    it(
+      `explains a missing group to ${
+        role === `admin` ? `an admin` : `a reader`
+      } without translate="no"`,
+      async () => {
+        await mount({
+          canEdit: role === `admin`,
+          projects: [
+            row(`shop`, { group: PERSONAL }),
+            row(`orphan`, { group: null }),
+          ],
+        })
+        const expected = [
+          `Personal`,
+          `No active group. New runs can’t start. ${action}`,
+        ]
+        expect(cells().map((cell) => cell[0])).toEqual(expected)
+        expect(metas().map((meta) => meta[1])).toEqual(expected)
+        const orphanGroups = [...rows()[1].querySelectorAll(`[data-e2e="projects-row-group"]`)]
+        expect(orphanGroups).toHaveLength(2)
+        for (const node of orphanGroups) {
+          expect(node.tagName).toBe(`BDI`)
+          expect(node.getAttribute(`translate`)).toBeNull()
+          expect(node.querySelector(`.text-danger`)?.textContent).toBe(
+            `No active group. New runs can’t start.`,
+          )
+        }
+        expect(rows()[1].querySelectorAll(`[data-e2e="projects-row-group"] a`)).toHaveLength(0)
+      },
+    )
   }
 
   it(`shows a renamed project's current name while its link and switch keep the saved one`, async () => {
