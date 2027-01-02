@@ -233,7 +233,7 @@ or `preact-components` type.
   `after` holds only what must happen after the merge that the close-out does not do: a release,
   the live-data check above, or what the repository's `AGENTS.md` says to apply after a merge beyond
   `git merge --ff-only` in the main checkout (a service restart, a unit link), even when
-  `deno.json(c) or package.json` has an `after-merge` task. Else omit `after`. A release of a
+  `deno.json(c)` or `package.json` has an `after-merge` task. Else omit `after`. A release of a
   library whose repository has `.ringmaster/release.json` goes in
   `"release": "major" | "minor" | "patch"` instead of `after`: the tick cuts it from that recipe.
   Else omit `merge`.

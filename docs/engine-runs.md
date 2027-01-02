@@ -682,9 +682,10 @@ Name a fact that runs the check directly, such as
 
 - `deno test`, `deno lint`, `deno check`, `deno fmt --check` and the repository's check tasks
   through `deno task` or `bun run` (no flags between `run` and the script name);
-- `bun test` (refuses `--pass-with-no-tests`, `--changed`, `-u`, `--update-snapshots`,
-  `--version`, `-v`, `-V` and bundled short flags such as `-tu`); `bun test --parallel` needs a
-  number, such as `--parallel=4`: it takes every core by default and `DENO_JOBS` does not limit it;
+- `bun test` (refuses `--pass-with-no-tests`, `--changed`, `--only`, `--shard`, `-u`,
+  `--update-snapshots`, `--version`, `-v`, `-V` and bundled short flags such as `-tu`); `bun test
+  --parallel` needs a number, such as `--parallel=4`: it takes every core by default and `DENO_JOBS`
+  does not limit it;
 - `go test`, `go vet`, `cargo test`, `cargo check`, `cargo clippy` and `npm test`;
 - `pytest`, `ruff check`, `ruff format --check`, `tsc --noEmit` (not `--noEmit false` or `null`),
   `vitest run`, `oxlint` and `dprint check`. These programs may be called by a path, such as
@@ -695,8 +696,8 @@ Name a fact that runs the check directly, such as
   `oxlint --silent`, `oxlint --no-error-on-unmatched-pattern`, any `oxlint --fix*`, `oxlint --init`,
   `oxlint --rules`, `oxlint --print-config`, `oxlint --lsp`, `oxlint -f files` / `--format files` /
   `-ffiles`, `dprint check --allow-no-files`, `dprint check --staged`, `dprint check --dirty` and
-  the like. Write Ruff's short flags separately (`-q -e`, not `-qe`): a bundle is refused, because
-  it can hide `-e` or `-h`.
+  the like. Write short flags separately (`-q -e`, not `-qe`): bundled short flags are refused for
+  Ruff, `oxlint` and `dprint check`, because a bundle can hide `-e`, `-V` or `-h`.
 
 When a worktree's `package.json` sets `"packageManager": "bun@<version>"` (with or without a
 `+<hash>` suffix), `engine:facts` runs `bun --version` before any fact and refuses on a missing

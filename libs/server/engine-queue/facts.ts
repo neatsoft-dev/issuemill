@@ -11,7 +11,7 @@
  * `bash -c '…'` itself. Every output is masked by `scrubCommand` and each fact's section passes the
  * engine's secret scan before anything reaches GitHub; a section the scan flags stops the write and
  * is named. So does a fact that proves nothing: a failed command or empty output (a passing
- * `tsc --noEmit` or `deno check` may be empty), or, for a command the facts file starts with `! `
+ * `tsc --noEmit`, `deno check`, `oxlint` or `dprint check` may be empty), or, for a command the facts file starts with `! `
  * to expect that, a success with output; and any command that timed out, was killed or did not
  * start.
  *
@@ -531,14 +531,17 @@ const TOOLS = new Map(
     oxlint: {
       checks: (_args: string[], raw: string[]) =>
         !raw.some((arg) =>
-          arg.startsWith(`--fix`) || arg === `-ffiles` || /^(-f|--format)=files$/.test(arg)
+          /^-[^-][^=]/.test(arg) || arg.startsWith(`--fix`) || /^(-f|--format)=files$/i.test(arg)
         ) &&
-        !raw.some((arg, i) => (arg === `-f` || arg === `--format`) && raw[i + 1] === `files`),
+        !raw.some((arg, i) =>
+          (arg === `-f` || arg === `--format`) && raw[i + 1]?.toLowerCase() === `files`
+        ),
       info: `--silent --no-error-on-unmatched-pattern --init --rules --print-config --lsp ` +
         `--version -V`,
     },
     dprint: {
-      checks: ([action]: string[], _raw: string[]) => action === `check`,
+      checks: ([action, ...args]: string[], _raw: string[]) =>
+        action === `check` && !args.some((arg) => /^-[^-][^=]/.test(arg)),
       info: `--allow-no-files --staged --dirty --version -v -V`,
     },
   }).map(([name, { info, ...tool }]) => [name, {
@@ -551,6 +554,8 @@ const TOOLS = new Map(
 const BUN_TEST_REFUSED = new Set([
   `--pass-with-no-tests`,
   `--changed`,
+  `--only`,
+  `--shard`,
   `-u`,
   `--update-snapshots`,
   `--version`,
@@ -667,8 +672,8 @@ export function checkClaims(body: string, facts: Fact[], head: string): string[]
 /**
  * Why the run `out` of `fact` proves nothing, or undefined when it does. A command that did not
  * finish (`timedOut`, killed, not started) never proves anything, marked or not. Empty output
- * proves nothing either, except from an accepted `tsc --noEmit` or `deno check`, which may print
- * nothing on success.
+ * proves nothing either, except from an accepted `tsc --noEmit`, `deno check`, `oxlint` or
+ * `dprint check`, which may print nothing on success.
  */
 function unproven(
   fact: Fact,

@@ -1815,6 +1815,7 @@ for (
     `oxlint`,
     `oxlint --type-aware .`,
     `oxlint -D correctness -f json .`,
+    `oxlint -f=json .`,
     `oxlint --format=json .`,
     `node_modules/.bin/oxlint .`,
     `/abs/node_modules/.bin/oxlint -f json .`,
@@ -1848,19 +1849,34 @@ for (
       .map((arg) => `bun test ${arg}`),
     ...[`--update-snapshots`, `--version`, `-v`, `-V`, `-tu`, `-bu`, `-ru`, `-vh`, `--help`, `-h`]
       .map((arg) => `bun test ${arg}`),
+    ...[`--only`, `--shard=1/2`, `--shard=2/2`, `--shard=99/100`]
+      .map((arg) => `bun test ${arg}`),
+    `bash infra/scripts/heavy.sh bun test --only`,
     `! bun test`,
     ...[`--silent`, `--no-error-on-unmatched-pattern`, `--fix`, `--fix-suggestions`]
       .map((arg) => `oxlint ${arg} .`),
     ...[`--fix-dangerously`, `--fix-dry-run`, `--init`, `--rules`, `--print-config`, `--lsp`]
       .map((arg) => `oxlint ${arg}`),
-    ...[`--version`, `-V`, `-f files`, `--format files`, `-f=files`, `--format=files`, `-ffiles`]
+    ...[
+      `--version`,
+      `-V`,
+      `-qV`,
+      `-qh`,
+      `-f files`,
+      `-f FILES`,
+      `--format files`,
+      `-f=files`,
+      `--format=files`,
+      `--format=FILES`,
+      `-ffiles`,
+    ]
       .map((arg) => `oxlint ${arg} .`),
     `oxlint --help`,
     `oxlint -h`,
     `! oxlint`,
     `dprint`,
     `dprint fmt`,
-    ...[`--allow-no-files`, `--staged`, `--dirty`, `--version`, `-v`, `-V`, `--help`]
+    ...[`--allow-no-files`, `--staged`, `--dirty`, `--version`, `-v`, `-V`, `-qV`, `-LV`, `--help`]
       .map((arg) => `dprint check ${arg}`),
     `! dprint check`,
   ]

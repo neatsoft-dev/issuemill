@@ -534,3 +534,72 @@ Deno.test(`outputStore refuses symlinked files, non-directory target, unsafe nam
     await Deno.remove(notes, { recursive: true })
   }
 })
+
+Deno.test(`engine-facts main wires readOptionalText and refuses before running facts on bun mismatch`, async () => {
+  const dir = await Deno.makeTempDir({ dir: `/tmp` })
+  const tree = `${dir}/worktree`
+  const bin = `${dir}/bin`
+  const factsFile = `${dir}/facts.txt`
+  const marker = `${dir}/fact-ran`
+  const head = `0123456789abcdef0123456789abcdef01234567`
+  const body = `## Checks\n- passed (at 0123456) (fact: unit)\n`
+  try {
+    await Deno.mkdir(tree, { recursive: true })
+    await Deno.mkdir(bin, { recursive: true })
+    await Deno.writeTextFile(
+      `${tree}/package.json`,
+      JSON.stringify({ packageManager: `bun@1.5.0` }),
+    )
+    await Deno.writeTextFile(factsFile, `unit: bun test\n`)
+    const writeExe = async (name: string, script: string) => {
+      const path = `${bin}/${name}`
+      await Deno.writeTextFile(path, script, { mode: 0o755 })
+      await Deno.chmod(path, 0o755)
+    }
+    await writeExe(
+      `bun`,
+      `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.4.4; exit 0; fi\necho ran > "${marker}"\necho "1 pass"\n`,
+    )
+    await writeExe(
+      `git`,
+      `#!/bin/sh\ncase "$*" in\n  *"ls-files"*) exit 1 ;;\n  *"rev-parse HEAD"*) echo ${head} ;;\n  *"status --porcelain"*) exit 0 ;;\n  *) exit 1 ;;\nesac\n`,
+    )
+    await writeExe(
+      `gh`,
+      `#!/bin/sh\ncase "$*" in\n  *".full_name"*) echo test-owner/test-repo ;;\n  *"pulls/1"*) printf '%s\\n' ${
+        JSON.stringify(JSON.stringify({ user: { login: `test-owner` }, head: { sha: head }, body }))
+      } ;;\n  *) exit 1 ;;\nesac\n`,
+    )
+    const out = await new Deno.Command(Deno.execPath(), {
+      args: [
+        `run`,
+        `--no-prompt`,
+        `-E`,
+        `-R`,
+        `-W`,
+        `--allow-run`,
+        `infra/scripts/engine-facts.ts`,
+        `1`,
+        factsFile,
+        `--worktree`,
+        tree,
+      ],
+      env: {
+        HOME: dir,
+        INIT_CWD: tree,
+        PATH: `${bin}:${Deno.env.get(`PATH`) ?? ``}`,
+        ENGINE_OWNER: `test-owner`,
+        ENGINE_CODE_ROOT: dir,
+        TMPDIR: dir,
+      },
+      stdout: `piped`,
+      stderr: `piped`,
+    }).output()
+    const stdout = new TextDecoder().decode(out.stdout).trim()
+    expect(out.code).toBe(1)
+    expect(stdout).toBe(`facts not written: package.json requires bun@1.5.0, host has bun 1.4.4`)
+    expect(await Deno.stat(marker).catch(() => null)).toBeNull()
+  } finally {
+    await Deno.remove(dir, { recursive: true })
+  }
+})

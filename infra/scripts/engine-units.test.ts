@@ -113,7 +113,10 @@ Deno.test(`every engine unit with ~/.local/bin on PATH also puts ~/.bun/bin afte
   expect(units.length).toBeGreaterThanOrEqual(9)
   for (const { name, text } of units) {
     const pathLine = text.match(/^Environment=PATH=(.*)$/m)?.[1] ?? ``
-    expect({ name, hasBunAfterDeno: pathLine.includes(`%h/.deno/bin:%h/.bun/bin`) }).toEqual({
+    expect({
+      name,
+      hasBunAfterDeno: /(?:^|:)%h\/\.deno\/bin:%h\/\.bun\/bin(?::|$)/.test(pathLine),
+    }).toEqual({
       name,
       hasBunAfterDeno: true,
     })
