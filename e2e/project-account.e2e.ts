@@ -1,6 +1,6 @@
-import type { APIRequestContext } from "@playwright/test"
+import type { APIRequestContext, Page } from "@playwright/test"
 import { expect, test } from "./fixtures/stack.ts"
-import { gotoApp, signIn } from "./fixtures/app.ts"
+import { callOperation, gotoApp, signIn } from "./fixtures/app.ts"
 import { uuidV7 } from "@jsr/spy4x__platform/universal/uuid"
 import { signUpAdmin } from "./fixtures/sign-up.ts"
 import { submitProject } from "./fixtures/add-project.ts"
@@ -21,11 +21,8 @@ async function cleanup(request: APIRequestContext, email: string): Promise<void>
   expect.soft(response.status(), await response.text()).toBe(200)
 }
 
-async function createGroup(request: APIRequestContext, name: string): Promise<string> {
-  const response = await request.post(`${appBase}/api/call/group.create`, {
-    headers: { "idempotency-key": uuidV7() },
-    data: { name },
-  })
+async function createGroup(page: Page, name: string): Promise<string> {
+  const response = await callOperation(page, appBase, "group.create", { name })
   expect(response.ok(), await response.text()).toBe(true)
   const body = await response.json() as { result: { id: string } }
   return body.result.id
@@ -72,7 +69,7 @@ test.describe("a project's group", () => {
       })
 
       await signIn(page, email, password)
-      const emptyId = await createGroup(page.request, emptyName)
+      const emptyId = await createGroup(page, emptyName)
       await gotoApp(page, `/projects/new`, page.locator("[data-e2e=project-add-name]"))
       await page.locator("[data-e2e=project-add-name]").fill(name)
       await page.locator(`[data-e2e=project-add-account-${account}]`).focus()
