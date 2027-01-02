@@ -45,6 +45,20 @@ export function integrationArgs(args: string[], related: string[] = []): string[
   ]
 }
 
+/** Return the last non-empty `--shard` value passed to `deno test`, if any. */
+function shardOf(flags: string[]): string | undefined {
+  let shard: string | undefined
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i]
+    if (flag.startsWith(`--shard=`)) {
+      shard = flag.slice(`--shard=`.length).trim() || undefined
+    } else if (flag === `--shard`) {
+      shard = i + 1 < flags.length ? flags[++i].trim() || undefined : undefined
+    }
+  }
+  return shard
+}
+
 /** Run the selected tests and return the task's exit code. */
 export async function runIntegration(
   args: string[],
@@ -52,7 +66,7 @@ export async function runIntegration(
   files = testFiles,
   run = runGroup,
 ) {
-  const { dryRun } = splitArgs(args)
+  const { flags, dryRun } = splitArgs(args)
   const inventory = async () => (await files()).filter((file) => file.startsWith(`${FOLDER}/`))
   // Only split plain full runs. Filters, reports and other flags can span the whole selection.
   if (!related.length && args.every((arg) => arg === `--parallel` || arg === `--no-check`)) {
@@ -81,7 +95,13 @@ export async function runIntegration(
   )
   if (related.length && !dryRun) {
     const total = (await inventory()).length
-    console.log(filesLine(`test:integration`, filesRun(output), total))
+    const ran = filesRun(output)
+    const shard = shardOf(flags)
+    console.log(
+      shard
+        ? `test:integration: ${ran} of ${total} test files ran (shard ${shard})`
+        : filesLine(`test:integration`, ran, total),
+    )
   }
   return code
 }

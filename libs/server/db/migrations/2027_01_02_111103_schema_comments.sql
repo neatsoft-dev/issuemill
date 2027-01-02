@@ -26,3 +26,9 @@ COMMENT ON COLUMN queue_projects.cloud_enabled IS
 
 COMMENT ON COLUMN auth_audits.identifier IS
     'Plain text with no foreign key, so a row outlives what it names.';
+
+COMMENT ON COLUMN queue_projects.reserve_files IS
+    'Whether leads reserve files they plan to change and see overlapping reservations.';
+
+COMMENT ON TABLE file_reservations IS
+    'Files running leads reserved before editing (and later landed unreserved rows).';

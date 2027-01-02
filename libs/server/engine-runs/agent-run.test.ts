@@ -235,3 +235,132 @@ Deno.test(`done refuses a bad ref, blank evidence and evidence over 2000 charact
     if (!outcome.body.success) expect(outcome.body.error).toContain(USAGE)
   }
 })
+
+Deno.test(`reserve outside a run is refused before the database is read`, async () => {
+  for (const runId of [null, ``, `not-a-uuid`]) {
+    const outcome = await main([`reserve`, `--branch`, `feat/a`, `src/a.ts`], untouched(runId))
+    expect(outcome).toEqual({
+      code: 1,
+      body: { success: false, error: `reserve works only inside a run (no ENGINE_RUN_ID)` },
+    })
+  }
+})
+
+Deno.test(`reserve refuses missing or bad --branch, unknown flags, and 0 or over 200 paths`, async () => {
+  const over200 = Array.from({ length: 201 }, (_, i) => `src/file-${i}.ts`)
+  const bad = [
+    [],
+    [`src/a.ts`],
+    [`--branch`],
+    [`--branch`, ``, `src/a.ts`],
+    [`--branch`, `feat a`, `src/a.ts`],
+    [`--branch`, `feat\na`, `src/a.ts`],
+    [`--branch`, `feat..a`, `src/a.ts`],
+    [`--branch`, `-feat`, `src/a.ts`],
+    [`--branch`, `a`.repeat(201), `src/a.ts`],
+    [`--branch`, `feat/a`, `--branch`, `feat/b`, `src/a.ts`],
+    [`--branch`, `feat/a`, `--unknown`, `src/a.ts`],
+    [`--branch`, `feat/a`],
+    [`--branch`, `feat/a`, `--`],
+    [`--branch`, `feat/a`, ...over200],
+  ]
+  for (const args of bad) {
+    const outcome = await main([`reserve`, ...args], untouched())
+    expect(outcome.code).toBe(1)
+    expect(outcome.body.success).toBe(false)
+    if (!outcome.body.success) expect(outcome.body.error).toContain(USAGE)
+  }
+})
+
+Deno.test(`reserve refuses globs, absolute paths, backslashes, trailing slashes, empty, dot and dot-dot segments`, async () => {
+  const bad = [
+    ``,
+    `/etc/passwd`,
+    `\\windows\\a`,
+    `C:/a.ts`,
+    `src\\a.ts`,
+    `src/`,
+    `src//a.ts`,
+    `.`,
+    `./a.ts`,
+    `src/./a.ts`,
+    `..`,
+    `../a.ts`,
+    `src/../a.ts`,
+    `src/..`,
+    `src/*.ts`,
+    `src/?.ts`,
+    `src/{a,b}.ts`,
+    `src/a\nb.ts`,
+    `src/${`a`.repeat(500)}.ts`,
+  ]
+  for (const path of bad) {
+    const outcome = await main([`reserve`, `--branch`, `feat/a`, `--`, path], untouched())
+    expect(outcome.code).toBe(1)
+    expect(outcome.body.success).toBe(false)
+    if (!outcome.body.success) expect(outcome.body.error).toContain(USAGE)
+  }
+})
+
+Deno.test(`reserve accepts bracketed route paths, deduplicates duplicates, and accepts 200 long paths`, async () => {
+  const queries: string[] = []
+  let inserted = 0
+  const tx = ((strings: TemplateStringsArray) => {
+    const query = strings.join(``)
+    queries.push(query)
+    if (query.includes(`SELECT id, status, issue, cwd FROM runs`)) {
+      return Promise.resolve([{
+        id: RUN_ID,
+        status: RunStatus.Running,
+        issue: `acme/shop#1`,
+        cwd: `/work/shop`,
+      }])
+    }
+    if (query.includes(`SELECT project, reserve_files FROM queue_projects`)) {
+      return Promise.resolve([{ project: `shop`, reserve_files: true }])
+    }
+    if (query.includes(`pg_advisory_xact_lock`)) return Promise.resolve([])
+    if (query.includes(`FROM file_reservations fr`)) return Promise.resolve([])
+    if (query.includes(`SELECT id, reserved_at, expires_at FROM file_reservations`)) {
+      return Promise.resolve([])
+    }
+    if (query.includes(`INSERT INTO file_reservations`)) {
+      inserted++
+      return Promise.resolve([])
+    }
+    throw new Error(`unexpected query: ${query}`)
+  }) as unknown as postgres.Sql
+  const sql = {
+    begin<T>(fn: (tx: postgres.Sql) => Promise<T>) {
+      return fn(tx)
+    },
+  } as unknown as postgres.Sql
+  const deps: AgentRunDeps = {
+    ...untouched(),
+    sql,
+  }
+  const dedup = await main(
+    [`reserve`, `--branch`, `feat/a`, `routes/[slug].tsx`, `routes/[slug].tsx`],
+    deps,
+  )
+  expect(dedup).toEqual({
+    code: 0,
+    body: {
+      success: true,
+      output: `reserved 1 file on feat/a until 2026-11-30T02:00:00.000Z`,
+    },
+  })
+  expect(inserted).toBe(1)
+
+  inserted = 0
+  const twoHundred = Array.from({ length: 200 }, (_, i) => `dir/${`x`.repeat(180)}-${i}.ts`)
+  const max = await main([`reserve`, `--branch`, `feat/a`, ...twoHundred], deps)
+  expect(max).toEqual({
+    code: 0,
+    body: {
+      success: true,
+      output: `reserved 200 files on feat/a until 2026-11-30T02:00:00.000Z`,
+    },
+  })
+  expect(inserted).toBe(200)
+})

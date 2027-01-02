@@ -238,7 +238,7 @@ Deno.test(`only the publish job may write, contents only, and it runs no reposit
 })
 
 Deno.test(`the workflow renders with the tools and the Postgres of ci.yml`, async () => {
-  const { integration } = (await readWorkflow(`.github/workflows/ci.yml`)).jobs
+  const { "integration-1": integration } = (await readWorkflow(`.github/workflows/ci.yml`)).jobs
   expect(render.container?.image).toBe(integration.container?.image)
   expect(render.services?.postgres).toEqual(integration.services?.postgres)
 })

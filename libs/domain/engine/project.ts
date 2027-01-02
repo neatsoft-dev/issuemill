@@ -218,6 +218,8 @@ export interface ProjectChecks {
   manualOnly?: boolean
   /** Restart a failed push build on the default branch once on a known passing fault. */
   restartMain?: boolean
+  /** Whether leads reserve files they plan to change and see overlapping reservations. */
+  reserveFiles?: boolean
   /** The checks that stay red until a person approves the head; only present when it has some. */
   approvals?: string[]
   /** The deno task name for trunk-based landings; only present when set. */
