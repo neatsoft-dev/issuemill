@@ -101,8 +101,13 @@ Deno.test(`a citation counts in a comment and not in a string`, () => {
   expect(citationsIn(`a.tsx`, `/**\n * A screen (#7).\n */\nconst a = <p>(#8)</p>`)).toEqual([
     `a.tsx:1: (#7)`,
   ])
-  expect(citationsIn(`schema.sql`, `select 1; -- a lock (#3)\nselect '(#4)';`)).toEqual([
-    `schema.sql:1: (#3)`,
+  expect(
+    citationsIn(
+      `libs/server/db/migrations/2027_01_02_000000_example.sql`,
+      `select 1; -- a lock (#3)\nselect '(#4)';`,
+    ),
+  ).toEqual([
+    `libs/server/db/migrations/2027_01_02_000000_example.sql:1: (#3)`,
   ])
   expect(citationsIn(`apps/api/dockerfile`, `# shows them (#429).\nRUN echo`)).toEqual([
     `apps/api/dockerfile:1: (#429)`,

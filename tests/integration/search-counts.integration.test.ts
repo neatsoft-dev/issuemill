@@ -6,7 +6,7 @@ import { purgeSearchCounts, recordSearch } from "@server/search-insights/search-
 import { withSchema } from "./group-team.ts"
 
 /**
- * The daily search counts against a real Postgres built from schema.sql: events of one day add up
+ * The daily search counts against a real Postgres built from the migrations: events of one day add up
  * in one row, each pick lands in its position's bucket, and the worker's cleanup deletes rows past
  * 90 days. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME" (`test:integration:throwaway`); it
  * fails when they are missing.

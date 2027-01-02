@@ -177,6 +177,7 @@ class Notes {
   red: RedKind | null = null
   room: boolean | null = null
   overdue: boolean | null = null
+  reposted?: boolean
   refused: boolean | null = null
   unread: boolean | null = null
   active = false

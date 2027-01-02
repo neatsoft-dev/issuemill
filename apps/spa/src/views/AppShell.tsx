@@ -6,6 +6,7 @@ import { canWrite } from "@domain/groups"
 import { canOpenAdmin } from "@domain/identity"
 import { ImportStatus } from "@domain/imports"
 import {
+  DAY_PATH,
   GROUP_PATHS,
   NOTE_PATHS,
   profilePath,
@@ -426,7 +427,9 @@ export function AppShell(
       connection={wsStatus}
       needsYou={operator ? needsYouCount(needsYouStore.overview.value) : 0}
       currentPath={routed ? location : undefined}
-      wide={review || location === RINGMASTER_PATHS.runs || location === RINGMASTER_PATHS.projects}
+      wide={review || location === RINGMASTER_PATHS.runs ||
+        location === RINGMASTER_PATHS.projects ||
+        Boolean(matchRoute(parser, DAY_PATH, location)[0])}
       navigate={navigate}
       onSignOut={onSignOut}
       language={languageChoice()}

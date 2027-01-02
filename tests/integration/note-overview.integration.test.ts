@@ -6,7 +6,7 @@ import { uuidV7 } from "@spy4x/platform/universal/uuid"
 import { team, withSchema } from "./group-team.ts"
 
 /**
- * The note widgets' numbers against Postgres, built from `schema.sql`. Notes are written through
+ * The note widgets' numbers against Postgres, built from the migrations. Notes are written through
  * the repository, then their creation and deletion times are set, so each day's total is known.
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (`test:integration:throwaway`); it fails when
  * they are missing.

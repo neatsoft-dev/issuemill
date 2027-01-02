@@ -98,6 +98,16 @@ const CASES: [string, Partial<PullFacts>, NextStep][] = [
   [`its checks never came`, { checks: Checks.None }, wait(WaitFor.Checks)],
   [`its checks could not be told`, { checks: null }, wait(WaitFor.Answer)],
   [`its checks run for too long`, { checks: Checks.Pending, overdue: true }, act(Step.Repair)],
+  [
+    `its checks run for too long and a stale status was reposted`,
+    { checks: Checks.Pending, overdue: true, reposted: true },
+    wait(WaitFor.Checks),
+  ],
+  [
+    `its checks run for too long and reposted is false`,
+    { checks: Checks.Pending, overdue: true, reposted: false },
+    act(Step.Repair),
+  ],
   [`its project has no checks at all`, { checks: Checks.NoCi }, act(Step.AskOwner)],
   [`main could not be read`, { main: Main.Unread }, wait(WaitFor.Main)],
   [`main is red`, { main: Main.Red }, wait(WaitFor.Main)],

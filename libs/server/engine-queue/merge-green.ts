@@ -1039,6 +1039,7 @@ export interface MergeDeps extends Pick<StarterDeps, `oldEngineState` | `deployR
     ciFull?: boolean
     needsBase?: boolean
     overdue?: boolean
+    reposted?: boolean
     issues?: Issues
   }): void
   /** The time, for how long a head has waited on its first check. */
@@ -2147,6 +2148,7 @@ async function holdChecks(
   const stale = waited >= STALE_STATUS_AFTER_MS
     ? await repostStale(pr, rollup, deps)
     : { reposted: false, queued: null, moving: null, notes: [] }
+  if (stale.reposted) deps.observed?.(pr.pr, { reposted: true })
   // A repost settles the head on the next sweep, green or red, so it needs no lead run now.
   if (!stale.reposted && stale.queued) {
     // A lead run cannot move a Woodpecker backlog: the wait counts from when the pipeline runs.

@@ -43,9 +43,9 @@ screens were redesigned against these rules in October 2026.
    spacing. Space siblings with their `gap` rather than margins. Any spacing class must be a step on
    the theme's scale, which `tests/spacing.test.ts` enforces.
 6. **One centred column.** Every signed-in page sits in one column of 48 rem, owned by `AppFrame`
-   through `Page` (`max-w-3xl py-6 sm:py-8`); 64 rem (`max-w-5xl`) only for a data table, through
-   `AppFrame`'s `wide`; signed-out pages 28 rem (`max-w-md`, `PublicFrame`). Screens never set
-   their own width. Inputs never stretch across a wide column.
+   through `Page` (`max-w-3xl py-6 sm:py-8`); 64 rem (`max-w-5xl`) only for a data table or
+   dashboard, through `AppFrame`'s `wide`; signed-out pages 28 rem (`max-w-md`, `PublicFrame`).
+   Screens never set their own width. Inputs never stretch across a wide column.
 7. **One page header on every signed-in page** (`PageHeader` from `@spy4x/preact-ui/page-header`):
    the page title (h1) on the left; the primary action and, if needed, one overflow `Dropdown`
    ("More actions", a three-dots icon button with that accessible name) on the right. On a phone the

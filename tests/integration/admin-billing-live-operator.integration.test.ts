@@ -35,7 +35,7 @@ import { operatorUser, planStamps, team, withSchema } from "./group-team.ts"
  * An operator's access that changed after the route read their session: the claim and the
  * gift writes re-read the operator's role, block, deletion and membership of the group in their own
  * transaction, and refuse without writing a claim, a gift, an audit row or a plan change. Against a
- * real Postgres built from schema.sql.
+ * real Postgres built from the migrations.
  *
  * Needs `DB_HOST`, `DB_USER`, `DB_PASS` and `DB_NAME` (`test:integration:throwaway`). It fails when
  * they are missing rather than skipping.

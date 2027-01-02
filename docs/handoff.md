@@ -41,7 +41,7 @@ Issuemill takes [updates from Seed](products.md). The root `deno.jsonc` lists wo
 | `apps/worker` | Drains `outbox_events`, announces group changes, sweeps expired idempotency keys and runs delayed and repeating jobs. Compose runs it from the API image |
 | `libs/platform` | Interface languages and catalogs in `i18n.ts`, keyboard shortcuts in `shortcuts.ts` |
 | `libs/domain` | Aggregate policies, commands and queries, plus the API error body in `errors` |
-| `libs/server` | Postgres repositories, authentication, files, jobs and mail. Migrations and `schema.sql` live in `libs/server/db` |
+| `libs/server` | Postgres repositories, authentication, files, jobs and mail. Migrations live in `libs/server/db` |
 | `libs/ui` | Screens imported as `@ui/` by the SPA and admin app. The website shares the newsletter screens |
 
 Shared primitives come from `spy4x/ts-libs` and `spy4x/preact-components`.
@@ -128,15 +128,15 @@ pointer. Do not edit accepted decisions in place.
 
 - `deno task engine:tick` records decisions. To inspect the queue without saving a pass, use
   `deno task engine:tick --dry-run`. Only the
-  [dispatcher](homelab-engine-jobs.md#the-engine-dispatcher)
-  starts the leads the tick selects, after the transaction commits.
+  [dispatcher](homelab-engine-jobs.md#the-engine-dispatcher) starts the leads the tick selects,
+  after the transaction commits.
 - A project defaults to shadow mode unless its `queue_projects` row sets `shadow = false`.
   A `would_start` decision therefore produces no run. Check the
   [project settings](engine-projects.md#set-a-project-live) before debugging the runner.
 - A merge can precede its migration. The [engine update](homelab-engine-jobs.md#the-engine-update)
   deploys green commits from its own clone. Check
-  [all pending migrations](homelab.md#after-a-merge-that-adds-a-migration)
-  before assuming the live database matches `main`.
+  [all pending migrations](homelab.md#after-a-merge-that-adds-a-migration) before assuming the live
+  database matches `main`.
 
 **Traps inherited from Seed**
 

@@ -49,8 +49,8 @@ tests and type checks run from the root (`deno task check`). Add it to the `COPY
 
 ### 2. Database: `libs/server/db/`
 
-Copy `CREATE TABLE notes` and its indexes from `schema.sql` into a new file in `migrations/`.
-Adapt them for the new aggregate and append the same table and indexes to `schema.sql`.
+Run `deno task db:schema notes` to read `CREATE TABLE notes` and its indexes, then copy them into
+a new file in `migrations/` and adapt them for the new aggregate.
 
 The table has `group_id`, the fields and `version`. It also has `change_sequence` (the group's
 sequence at the row's last write), the author, the last editor and `deleted_at`. Compose applies
@@ -275,8 +275,7 @@ A new column on notes, such as a colour, touches these files, in this order. To 
 existing field touches, run `git grep -c -w tagIds`; the group time zone (#785) is a recent
 example of a whole field change.
 
-1. **Migration.** A new file in `libs/server/db/migrations/` ("Naming a migration" above) and the
-   same column in `libs/server/db/schema.sql`.
+1. **Migration.** A new file in `libs/server/db/migrations/` ("Naming a migration" above).
 2. **Domain.** The field on `Note` and in the two payload schemas, all in
    `libs/domain/notes/+lib.ts`. The schemas are `noteCreatePayloadSchema` and
    `noteUpdatePayloadSchema`.

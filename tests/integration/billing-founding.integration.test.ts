@@ -31,7 +31,7 @@ import { createPublicBillingOffersRead } from "../../apps/api/routes/billing-off
 import { team, withSchema } from "./group-team.ts"
 
 /**
- * The founding rate against a real Postgres built from schema.sql: who gets a place, when it is
+ * The founding rate against a real Postgres built from the migrations: who gets a place, when it is
  * freed and when it is kept for good. Needs "DB_HOST", "DB_USER", "DB_PASS" and "DB_NAME"
  * (`test:integration:throwaway`).
  */

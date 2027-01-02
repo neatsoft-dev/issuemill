@@ -195,9 +195,10 @@ it(`keeps the last 100 engine copies together and leaves other lists readable of
       keys.engineRuns(`filtered`),
       keys.engineChats(null),
       keys.engineDigest(`today`),
+      keys.engineDay(`2026-12-16`, null),
       keys.engineWeekly(`week`),
       keys.engineSpend(`from`, `to`),
-      ...Array.from({ length: 94 }, (_, i) => keys.engineRun(String(i))),
+      ...Array.from({ length: 93 }, (_, i) => keys.engineRun(String(i))),
       keys.engineChat(`new`),
     ]
     for (const key of [...other, ...oldest, ...newest]) await reads.set(key, key)
