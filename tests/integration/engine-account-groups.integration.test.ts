@@ -475,7 +475,7 @@ Deno.test(`concurrent project moves and concurrent project+account moves seriali
 
     // Re-running the migration succeeds and keeps the cascading FK, index, nullable column and unique pair.
     const migration = await Deno.readTextFile(
-      `libs/server/db/migrations/2027_01_02_103940_drop_project_account_pair_fkey.sql`,
+      `libs/server/db/migrations/2027_01_02_111104_drop_project_account_pair_fkey.sql`,
     )
     await sql.unsafe(migration)
     const constraints = await sql<{ conname: string }[]>`
