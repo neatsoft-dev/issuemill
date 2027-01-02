@@ -718,8 +718,7 @@ Deno.test(`a project never runs on its stored account once that left its group, 
   await withFreshSchema(async (sql) => {
     const w = world(sql)
     await signedClientApp(sql)
-    // Only a lost constraint lets the pair drift; the supervisor still refuses it.
-    await sql`ALTER TABLE project_accounts DROP CONSTRAINT project_accounts_account_group_fkey`
+    // The paired FK is gone, so the pair can drift; the supervisor still refuses a stored account that left the group.
     const other = await engineGroup(sql)
     await sql`UPDATE account_groups SET group_id = ${other} WHERE account = 'neatsoft'`
     const outcome = await start(w.deps, NEATSOFT_INPUT)

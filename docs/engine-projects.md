@@ -52,7 +52,7 @@ The answers, in order:
 | ---------------------------------------- | --------------------- | -------------------------------------------------- |
 | 400                                      | `PROJECT_NAME_INVALID` | The payload is not exactly `{ name, account }` with such a name. |
 | 400                                      | `ACCOUNT_INVALID`      | The name is fine, but `account` is missing or no account name. |
-| 400                                      | `ACCOUNT_NOT_SIGNED_IN` | The host has no sign-in for `account` ([Set the account](#set-the-account)). |
+| 400                                      | `ACCOUNT_NOT_SIGNED_IN` | The host has no sign-in for `account` ([Set the group](#set-the-group)). |
 | 409                                      | `PROJECT_EXISTS`       | The old engine's registry or this one has it.      |
 | 400                                      | `PROJECT_NO_CHECKOUT`  | The mirror's last pass saw no checkout of it.      |
 | 200                                      |                        | Added.                                             |
