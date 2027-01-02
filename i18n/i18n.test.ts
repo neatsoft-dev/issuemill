@@ -1,12 +1,14 @@
 /**
- * Holds every catalog to its English source (#216): a missing, extra, empty, stale or malformed
- * translation fails with a message that ends in the command that fixes it, and an English key no
- * code names fails too. The failure list is the translator's work list (`TRANSLATING.md`).
+ * Holds every catalog to its English source (#216): broken translations (empty, malformed
+ * placeholders, tags or plurals) and unused English keys fail on pull requests and `main`. Pending
+ * translations (`missing`, `stale`, `extra`, `orphan`) are reported by `deno task i18n:pending`
+ * and enforced before a release tag publishes (`TRANSLATING.md`).
  */
 import { expect } from "@std/expect"
 import { checkCatalogs, findUnusedKeys } from "@spy4x/platform/universal/i18n"
 import { LANGUAGES } from "@domain/identity"
 import { sourceFiles } from "../tests/source-files.ts"
+import { blockingProblems } from "./pending.ts"
 import { importCatalog, NAMESPACES, readCatalogs } from "./stamp.ts"
 
 const root = new URL(`../`, import.meta.url)
@@ -27,13 +29,13 @@ async function sourceTexts(): Promise<string[]> {
 for (const namespace of NAMESPACES) {
   const dir = new URL(`${namespace}/`, import.meta.url)
 
-  Deno.test(`i18n ${namespace}: every language translates every English key, in step with its lock`, async () => {
+  Deno.test(`i18n ${namespace}: every translation has valid placeholders, tags, plurals and text`, async () => {
     const { source, languages } = await readCatalogs(dir)
     const locks: Record<string, string> = {}
     for (const language of Object.keys(languages)) {
       locks[language] = await Deno.readTextFile(new URL(`${language}.lock`, dir)).catch(() => ``)
     }
-    const problems = await checkCatalogs({ source, languages, locks })
+    const problems = blockingProblems(await checkCatalogs({ source, languages, locks }))
     expect(problems.map((problem) => problem.message)).toEqual([])
   })
 
@@ -107,9 +109,16 @@ Deno.test(`i18n: the admin says a trial in the product's own word`, async () => 
   const differing: string[] = []
   for (const language of LANGUAGES) {
     const word = app[language]?.[`GroupBillingPanel.statusTrial`]
-    if (!word) throw new Error(`i18n/app/${language}.ts has no GroupBillingPanel.statusTrial.`)
+    if (!word) {
+      if (language === `en`) {
+        throw new Error(`i18n/app/${language}.ts has no GroupBillingPanel.statusTrial.`)
+      }
+      continue
+    }
     for (const key of [`AdminGroup.statusTrialing`, `AdminBilling.trial`]) {
-      if (admin[language]?.[key] !== word) {
+      const value = admin[language]?.[key]
+      if (value === undefined && language !== `en`) continue
+      if (value !== word) {
         differing.push(`${language}: set ${key} to "${word}" in i18n/admin/${language}.ts`)
       }
     }
@@ -144,6 +153,7 @@ Deno.test(`i18n admin: every confirm-only dialog's title is a question`, async (
     const mark = marks[language] ?? `?`
     for (const key of CONFIRM_TITLES) {
       const title = admin[language]?.[key]
+      if (title === undefined && language !== `en`) continue
       if (typeof title !== `string` || !title.endsWith(mark)) {
         statements.push(`${language}: end ${key} with "${mark}" in i18n/admin/${language}.ts`)
       }
@@ -154,8 +164,11 @@ Deno.test(`i18n admin: every confirm-only dialog's title is a question`, async (
 
 Deno.test(`i18n: invitation Revoke and Cancel have distinct labels (#2719)`, async () => {
   for (const [language, catalog] of Object.entries(await allCatalogs(`app`))) {
-    const revoke = String(catalog[`GroupInvitations.revoke`]).trim()
-    const cancel = String(catalog[`GroupInvitations.cancel`]).trim()
+    const rawRevoke = catalog[`GroupInvitations.revoke`]
+    const rawCancel = catalog[`GroupInvitations.cancel`]
+    if ((rawRevoke === undefined || rawCancel === undefined) && language !== `en`) continue
+    const revoke = String(rawRevoke).trim()
+    const cancel = String(rawCancel).trim()
     expect({ language, revoke }).not.toEqual({ language, revoke: cancel })
   }
 })
@@ -164,8 +177,11 @@ Deno.test(`i18n: a token row's visible Revoke never reads like Cancel, nor start
   const { source, languages } = await readCatalogs(new URL(`app/`, import.meta.url))
   const shown = (text: string) => text.replace(/<name>.*<\/name>/, ``).trim()
   for (const [language, catalog] of [[`en`, source], ...Object.entries(languages)] as const) {
-    const revoke = shown(String(catalog[`ApiTokens.revokeNamed`]))
-    expect({ language, revoke }).not.toEqual({ language, revoke: catalog[`ApiTokens.cancel`] })
+    const rawRevoke = catalog[`ApiTokens.revokeNamed`]
+    const rawCancel = catalog[`ApiTokens.cancel`]
+    if ((rawRevoke === undefined || rawCancel === undefined) && language !== `en`) continue
+    const revoke = shown(String(rawRevoke))
+    expect({ language, revoke }).not.toEqual({ language, revoke: rawCancel })
     // Japanese ties a name to its verb with a particle, which stays behind when the name is hidden.
     expect({ language, particle: revoke.startsWith(`を`) }).toEqual({ language, particle: false })
   }
