@@ -344,6 +344,11 @@ so the engine [waits for the approval](queue-red.md#an-approval-check) instead o
 pipeline that is not broken. It appears as `checks.approvals` in `deno task engine:settings` only
 when set. Use `off` to clear the list. Other edits preserve it.
 
+To set a deno task name for local trunk-based landings, use
+`deno task engine:settings set trunk-check <task> --project <name>`. It is off by default and
+appears as `checks.trunkCheck` in `deno task engine:settings` only when set. Use `off` to clear it.
+Other edits preserve it.
+
 Merge on green merges a PR only when its head's checks pass the project's rule
 ([queue-checks.md](queue-checks.md#required-checks)): the checks that must be green by name, and
 whether a head with no checks at all may merge because the project has no CI. It also holds the

@@ -231,6 +231,8 @@ export interface CheckRule {
   reserveFiles?: boolean
   /** The checks that stay red until a named person approves the head ({@link splitApprovals}). */
   approvals?: readonly string[]
+  /** The deno task name for trunk-based landings; only present when set. */
+  trunkCheck?: string
 }
 
 /**

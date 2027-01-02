@@ -788,7 +788,7 @@ export async function checkRules(
     SELECT project, required_checks AS required, merge_without_ci AS "withoutCi",
            merge_on_green AS merging, merge_all AS "mergeAll", manual_only AS "manualOnly",
            restart_main AS "restartMain", reserve_files AS "reserveFiles",
-           approval_checks AS approvals
+           approval_checks AS approvals, trunk_check AS "trunkCheck"
       FROM queue_projects`
   return new Map(rows.map((row) => [row.project, {
     required: row.required,
@@ -799,6 +799,7 @@ export async function checkRules(
     ...(row.restartMain && { restartMain: true }),
     ...(row.reserveFiles && { reserveFiles: true }),
     ...(row.approvals?.length && { approvals: row.approvals }),
+    ...(row.trunkCheck && { trunkCheck: row.trunkCheck }),
   }]))
 }
 

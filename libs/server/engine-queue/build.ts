@@ -652,7 +652,10 @@ const neverQueued = (state: BlockerState) =>
 
 /**
  * Queues what waiting work in a focus repository (`focus`, `owner/repo`) waits on and nothing else
- * would start, so no issue waits on one the queue does not hold. Walks each waiting item's
+ * would start, so no issue waits on one the queue does not hold. `needsConsumer` holds canonical
+ * lower-case refs of `needs-consumer` proposals, which do not seed blocker promotion themselves
+ * (including when released from `unblock:*`), though a real waiting root still walks through them.
+ * Walks each waiting item's
  * `waitsOn`, each ref under its registered name (`canon`), and on through what those blockers wait
  * on. Held rows contribute their stored waits without being queued or changed.
  * A blocker of a project not in `registered` is not walked or queued, since no run can start
@@ -683,13 +686,18 @@ export async function queueBlockers(
   states: BlockerStates | null = null,
   unread: Set<string> = new Set(),
   heldBack: ReadonlyMap<string, QueueItem> = new Map(),
+  needsConsumer: ReadonlySet<string> = new Set(),
 ): Promise<string[]> {
   const { items, changed } = rows
+  const isNeedsConsumer = (ref: string) => needsConsumer.has(canon(ref).toLowerCase())
   const waits = (item: QueueItem) =>
     item.status === QueueStatus.Waiting ||
     (item.status === QueueStatus.Queued && item.waitsOn.length > 0)
   const work = [...items.values(), ...heldBack.values()]
-    .filter((item) => waits(item) && !isUnblock(item.source) && focus.includes(repoOf(item.issue)))
+    .filter((item) =>
+      waits(item) && !isUnblock(item.source) && !isNeedsConsumer(item.issue) &&
+      focus.includes(repoOf(item.issue))
+    )
     .sort((a, b) => a.rank - b.rank || a.issue.localeCompare(b.issue))
     .map((item) => ({ root: item.issue, waitsOn: item.waitsOn }))
   const seen = new Set(work.map(({ root }) => root))
@@ -754,7 +762,7 @@ export async function queueBlockers(
     lines.push(`released ${item.issue}: ${root} no longer waits on it`)
     seen.add(item.issue)
     // It waits for itself now, so what it waits on has to move too.
-    if (waits(item) && focus.includes(repoOf(item.issue))) {
+    if (waits(item) && !isNeedsConsumer(item.issue) && focus.includes(repoOf(item.issue))) {
       work.push({ root: item.issue, waitsOn: item.waitsOn })
     }
   }

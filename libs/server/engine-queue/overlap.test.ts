@@ -1,7 +1,7 @@
 import "@server/engine-settings/testing.ts"
 import { expect } from "@std/expect"
 import { FakeTime } from "@std/testing/time"
-import { dispatch, POLL_MS } from "./dispatcher.ts"
+import { dispatch } from "./dispatcher.ts"
 import { type Exec, ghCli } from "./github.ts"
 import { otherRunOverlap, unreadClosing } from "./overlap.ts"
 import { anotherRunWorks } from "./queue.ts"
@@ -27,16 +27,11 @@ function setup() {
 
 Deno.test(`GraphQL reset during a pass rechecks overlap once after it finishes`, async () => {
   using time = new FakeTime(1_800_000_000_000)
-  const reset = Date.now() + 3 * POLL_MS
+  // The first pause of a refusal without headers.
+  const reset = Date.now() + 60_000
   const { fake } = setup()
   let calls = 0
   const execute: Exec = (argv, options) => {
-    if (argv[2] === `rate_limit`) {
-      const stdout = JSON.stringify({
-        resources: { graphql: { remaining: 0, reset: reset / 1000 } },
-      })
-      return Promise.resolve({ success: true, code: 0, stdout, stderr: `` })
-    }
     if (++calls === 1) {
       const stderr = `GraphQL: API rate limit exceeded`
       return Promise.resolve({ success: false, code: 1, stderr, stdout: `` })

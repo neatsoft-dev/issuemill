@@ -2950,6 +2950,8 @@ CREATE TABLE queue_projects (
     restart_main BOOLEAN NOT NULL DEFAULT FALSE,
     -- The checks that stay red until a named person approves a PR's head.
     approval_checks TEXT[] NOT NULL DEFAULT '{}',
+    -- The deno task name for local trunk-based landings; NULL when disabled.
+    trunk_check TEXT,
     -- Whether leads reserve files they plan to change and see overlapping reservations.
     reserve_files BOOLEAN NOT NULL DEFAULT FALSE
 );
