@@ -18,7 +18,7 @@ import {
   discoverMigrations,
   fileMigrationReader,
   parseMigrationName,
-  type Sql,
+  renderPostgresSchema,
 } from "@spy4x/server/db"
 import {
   type EnvReader,
@@ -40,17 +40,6 @@ const FOLDER = `./libs/server/db/migrations`
 const INDEX = `INDEX.md`
 /** One line per applied migration, in order: its SHA-256 and its name, as `migrations` holds them. */
 const MIGRATIONS = `migrations.txt`
-
-/**
- * The file of `@spy4x/server` 1.181.0 that holds `renderPostgresSchema`, which the version this
- * repository pins lacks. A `jsr:` import of it would load a second, newer `@spy4x/platform` in the
- * apps, and Deno refuses to type-check a static import by URL. Import it from `@spy4x/server/db`
- * once that pin is 1.179.1 or newer (spy4x/issuemill#3053).
- */
-const RENDERER = `https://jsr.io/@spy4x/server/1.181.0/db/postgres-schema/render-postgres-schema.ts`
-interface Renderer {
-  renderPostgresSchema(sql: Sql, schema: string): Promise<Map<string, string>>
-}
 
 /** A rendered schema: the paths it has, and the text of one. */
 interface Schema {
@@ -105,7 +94,6 @@ async function render(env: EnvReader): Promise<Map<string, string>> {
     const place = ({ name }: { name: string }) => order.get(name) ?? order.size
     applied.sort((a, b) => place(a) - place(b) || (a.name < b.name ? -1 : 1))
     const list = applied.map(({ name, checksum }) => `${checksum ?? `unknown`} ${name}\n`).join(``)
-    const { renderPostgresSchema }: Renderer = await import(RENDERER)
     const schema = await renderPostgresSchema(sql, `public`)
     const about = [
       `Generated from the migrations by \`deno task db:schema\`. Do not edit.`,

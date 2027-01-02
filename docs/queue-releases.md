@@ -42,8 +42,8 @@ issue names, its own among them, do not hold it. Project limits still do. A clos
 with no steps is not kept that way: a closed issue or a new plan drops it.
 
 A recipe is valid when it is JSON of at most 65,536 characters that `recipe.ts` accepts
-(`bump`, `checks`, `tag`, `jsr` and optional `readiness` and [`batch`](#releases-in-batches),
-unknown keys refused). A recorded release
+(`bump`, `checks`, `tag`, `jsr` and optional `readiness`, [`batch`](#releases-in-batches) and
+`apps`, unknown keys refused). A recorded release
 is a `queue_releases` row with `stage = 'queued'`, the item as `issue`, the entry's `level`, its
 `after` and the recipe as read; `source` is the merged PR and unique, so recording it twice keeps
 one row. While the row is `queued` with no pushed `head`, it takes the highest requested level
