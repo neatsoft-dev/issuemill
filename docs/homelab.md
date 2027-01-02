@@ -21,14 +21,32 @@ On the owner's workstation (portable, `spy4x-mini-pc`), next to the old dashboar
 | Profiles           | `admin,files,mpa`                                                        |
 | Monitoring         | the host's shared stack ([Monitoring](#monitoring))                      |
 | Postgres, Valkey   | `127.0.0.1:5442`, `127.0.0.1:6390`                                       |
-| Env file           | `infra/envs/.env`, decrypted from `infra/envs/.env.prod.age`             |
+| Env file           | `infra/envs/.env`, copied by each deploy from `infra/envs/.env.prod`     |
 
-The age key that decrypts `.env.prod.age` lives in `.age/key.txt` of the main checkout and in the
-owner's password manager; the engine update copies it into its own clone when it changes
-([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)). When `ENGINE_ENV_REPO` and
-`ENGINE_ENV_FILE_IN_REPO` are set, the engine update reads `.env.prod.age` from that repository
-(cloned to `~/.local/share/issuemill/env-repo`) and decrypts it directly into
-`infra/envs/.env.prod` (mode `0600`) without copying any `.age` file into the app checkout.
+### The env file
+
+The encrypted production file, `.env.prod.age`, is not in this repository. It lives in the private
+repository that `ENGINE_ENV_REPO` names, at the path `ENGINE_ENV_FILE_IN_REPO`. At each deploy the
+engine update fetches it (cloned to `~/.local/share/issuemill/env-repo`) and decrypts it into
+`infra/envs/.env.prod` (mode `0600`) of its own clone, copying no `.age` file there. The age key
+that decrypts it lives in `.age/key.txt` of the main checkout and in the owner's password manager;
+the update copies it into its clone when it changes
+([homelab-engine-jobs.md](homelab-engine-jobs.md#the-engine-update)).
+
+To change a setting:
+
+1. In a fresh worktree that has the age key, copy the private repository's current file to
+   `infra/envs/.env.prod.age` and run `deno task env:decrypt`.
+2. Edit the plain `infra/envs/.env.prod`, then run `deno task env:encrypt`.
+3. Copy only `infra/envs/.env.prod.age` into the private repository and open a pull request there.
+   Never commit it here: `.gitignore` lets it through.
+
+The change goes live with the next Issuemill deploy.
+
+To go back to a local file, hold updates with the
+[`update-held` file](deploy-updates.md#roll-back) and remove the two `ENGINE_ENV_*` lines from the
+plain `infra/envs/.env.prod`. The update then no longer refreshes its clone's copy of that file, so
+put yours there before releasing the hold.
 
 ## How a person reaches it
 
@@ -203,7 +221,7 @@ server, and there is none. Instead the homelab's nightly backup on this machine 
 the file store (`.volumes/garage`) and the web push keys (`infra/configs/vapid.json`) into the
 restic repository `/home/spy4x/sync/backups/ringmaster-next`, which Syncthing copies to the other
 machines. It stops `ringmaster-db` and `ringmaster-garage` for about 20 seconds; the API and the
-worker reconnect. The env file is not in it: it is `infra/envs/.env.prod.age` in this repository.
+worker reconnect. The env file is not in it: it is kept [encrypted elsewhere](#the-env-file).
 
 Two things report trouble, both to the owner's ntfy topic for backups:
 
