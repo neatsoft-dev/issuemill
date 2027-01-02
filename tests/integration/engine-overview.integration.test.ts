@@ -124,6 +124,7 @@ Deno.test(`the overview of a mirrored fixture, read through the API's camelCase 
       todayMicros: 121_250_000,
       limitsUsd: 0,
       held: [],
+      runningCount: 1,
       runs: [
         {
           id: RUN_ID,

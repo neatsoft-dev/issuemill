@@ -1166,6 +1166,26 @@ The command returns `{ previous, settings }`. A repeat of the saved policy write
 A different edit with stale `expected` returns 409 `WORKSTATION_CPU_CHANGED` with
 `details.current`. Invalid settings return 400 `WORKSTATION_CPU_INVALID`. A save records the old
 and new settings in `engine.workstation_cpu_set` and leaves the last applied percentage intact.
+Every save increments `generation` on `engine_workstation_cpu`.
+
+An administrator can ask the controller to retry applying the saved policy over the socket or
+`POST /api/call/engine.workstation_cpu.retry` with `{ expected }`. Any extra key is rejected with
+400 `WORKSTATION_CPU_INVALID`; a stale `expected` returns 409 `WORKSTATION_CPU_CHANGED` with
+`details.current`. A retry increments `generation` without changing `selection`, `focus`,
+`normal`, `away`, `last_percent`, `updated_by` or `updated_at` (leaving `configured` unchanged),
+records `engine.workstation_cpu_retry`, and announces a live change.
+
+The dispatcher captures `generation` at the start of each controller step and stores it as
+`observed_generation` on `engine_workstation_cpu_status`, so a check started before a newer save or
+retry can never confirm the new request, and an out-of-order older `observed_generation` never
+overwrites a newer one. `writeWorkstationCpuStatus` announces a live change whenever any status
+field or `observed_generation` changes (including a retry that fails with the same error).
+
+`GET /api/engine/projects`, `GET /api/engine/overview` and `GET /api/admin/engine/overview` include
+`workstationCpu` (the saved policy, `configured`, `generation`, and last status with
+`observedGeneration` and `checkedAt`), identical across groups and omitted on a single project's
+page. `GET /api/engine/projects` and the overview banner also include `runningCount` (running runs
+across all groups) for Pause without exposing other groups' run details.
 
 Set the weight separately by hand ([Choose the agents' CPU settings](mixed-load.md) recommends one):
 

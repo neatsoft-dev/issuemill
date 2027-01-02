@@ -37,6 +37,7 @@ export interface WorkstationCpuDeps {
       lastPercent: number | null
       configured: boolean
       paused: boolean
+      generation: number
     }>
     record(percent: number): Promise<void>
     report(status: WorkstationCpuStatus, now: Date): Promise<void>
@@ -82,7 +83,10 @@ export function workstationCpuController(
   }
   return async () => {
     if (pending) throw new Error(pending)
-    const { settings, lastPercent, configured, paused } = await wait(`read`, store.read())
+    const { settings, lastPercent, configured, paused, generation } = await wait(
+      `read`,
+      store.read(),
+    )
     signal?.throwIfAborted()
     const [onlineCpus, sessions, before] = await Promise.all([
       host.onlineCpus(),
@@ -96,6 +100,7 @@ export function workstationCpuController(
       targetPercent: null,
       actualCpus: actualCpus(before, onlineCpus),
       error: null,
+      observedGeneration: generation,
     }
     if (configured && onlineCpus === null) {
       status.error = `the online CPU count could not be read`
