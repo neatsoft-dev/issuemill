@@ -131,13 +131,38 @@ LOCK="$PWD/$HERE/lhci.lock"
 REAL_NODE=$(command -v node)
 install -m 755 "$HERE/measure.sh" "$SCRATCH/node"
 
+LOAD_FILE="${LIGHTHOUSE_LOAD_FILE:-/proc/loadavg}"
+wait_for_load() { # <next_round>
+  local limit="${LIGHTHOUSE_LOAD_WAIT:-60}"
+  local poll="${LIGHTHOUSE_LOAD_POLL:-5}"
+  local threads load start=$SECONDS deadline
+  threads=$(nproc 2>/dev/null || true)
+  [ -r "$LOAD_FILE" ] && [[ "$threads" =~ ^[1-9][0-9]*$ ]] || return 0
+  read -r load _ <"$LOAD_FILE" || return 0
+  [[ "$load" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 0
+  awk -v l="$load" -v t="$threads" 'BEGIN { exit !(l > t) }' || return 0
+  deadline=$((start + limit))
+  echo "waiting up to ${limit}s before round $1: host load $load exceeds $threads threads"
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    sleep "$poll"
+    [ -r "$LOAD_FILE" ] || return 0
+    read -r load _ <"$LOAD_FILE" || return 0
+    [[ "$load" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 0
+    if ! awk -v l="$load" -v t="$threads" 'BEGIN { exit !(l > t) }'; then
+      echo "load dropped to $load after $((SECONDS - start))s (<= $threads threads)"
+      return 0
+    fi
+  done
+  echo "load still $load after ${limit}s (> $threads threads): continuing to round $1"
+}
+
 # Other work on a busy host raises Total Blocking Time and so lowers the performance score; it can
 # never raise a score. So when a round fails only on the performance of a few pages, just those
 # pages are measured again, at most three rounds in all (remeasure.ts decides and rewrites
 # $CONFIG). The script exits with the last round's status.
 for round in 1 2 3; do
   load=-
-  [ ! -r /proc/loadavg ] || read -r load _ </proc/loadavg
+  [ ! -r "$LOAD_FILE" ] || read -r load _ <"$LOAD_FILE"
   echo "round $round: host load $load, $(nproc 2>/dev/null || echo -) threads"
   # A Lighthouse CI that stops before its assert step must not leave the last round's results.
   rm -f .lighthouseci/assertion-results.json
@@ -154,5 +179,6 @@ for round in 1 2 3; do
   [ "$status" -ne 1 ] || [ "$round" -eq 3 ] || again=("$CONFIG")
   deno run --allow-read=".lighthouseci,$CONFIG" --allow-write="$CONFIG" "$HERE/remeasure.ts" \
     .lighthouseci "${again[@]}" || break
+  wait_for_load "$((round + 1))"
 done
 exit "$status"
